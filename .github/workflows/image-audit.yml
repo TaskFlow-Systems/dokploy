@@ -103,12 +103,12 @@ jobs:
           - name: postgres
             # gosu only switches to the postgres user when the container
             # starts. The Postgres 18.7 image, rebuilt on 2026-11-26 and
-            # rechecked on 2026-11-26, now ships gosu 1.20, which is still
+            # rechecked on 2026-12-02, ships gosu 1.20, which is still
             # built with Go 1.24.6 (26 Go stdlib advisories, 1 critical and
             # 25 high); no newer gosu release exists yet. The skip ends on
             # the date below so the scan rechecks gosu again.
             skip-files: usr/local/bin/gosu
-            skip-until: "2026-12-26"
+            skip-until: "2026-12-16"
           - name: redis
     steps:
       - uses: actions/checkout@v7
