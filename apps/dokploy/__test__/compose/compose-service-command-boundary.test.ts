@@ -75,10 +75,13 @@ describe("compose service command boundary", () => {
 		mocks.execAsyncRemote.mockResolvedValue({ stdout: "", stderr: "" });
 	});
 
-	it("rejects unsafe compose paths before start commands", async () => {
+	it("rejects unsafe compose paths before stack start commands", async () => {
 		mocks.composeFindFirst.mockResolvedValue({
 			...composeFixture,
+			composeType: "stack",
 			composePath: "deploy/docker-compose.yml; touch /tmp/pwn",
+			env: "",
+			environment: { env: "", project: { env: "" } },
 		});
 
 		await expect(startCompose("compose-1")).rejects.toThrow(
@@ -89,12 +92,18 @@ describe("compose service command boundary", () => {
 		expect(mocks.execAsync).not.toHaveBeenCalled();
 	});
 
-	it("quotes compose paths in remote start commands", async () => {
+	it("quotes stored app names and ignores composePath in remote docker-compose start commands", async () => {
+		mocks.composeFindFirst.mockResolvedValue({
+			...composeFixture,
+			appName: "compose;id",
+			composePath: "deploy/docker-compose.yml; touch /tmp/pwn",
+		});
+
 		await expect(startCompose("compose-1")).resolves.toBe(true);
 
 		expect(mocks.execAsyncRemote).toHaveBeenCalledWith(
 			"server-1",
-			"cd /srv/dokploy/compose/compose-one/code && env -i PATH=\"$PATH\" docker compose -p compose-one -f 'deploy/docker compose.yml' up -d",
+			'cd /srv/dokploy/compose/compose\\;id && env -i PATH="$PATH" docker compose -p compose\\;id start',
 		);
 	});
 

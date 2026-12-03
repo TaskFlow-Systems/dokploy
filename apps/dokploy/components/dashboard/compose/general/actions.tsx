@@ -171,8 +171,8 @@ export const ComposeActions = ({ composeId }: Props) => {
 										toast.success("Compose started successfully");
 										refetch();
 									})
-									.catch(() => {
-										toast.error("Error starting compose");
+									.catch((err) => {
+										toast.error(err?.message || "Error starting compose");
 									});
 							}}
 						>

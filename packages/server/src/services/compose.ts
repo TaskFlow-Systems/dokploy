@@ -22,10 +22,7 @@ import {
 } from "@dokploy/server/utils/docker/domain";
 import { waitForStackRollout } from "@dokploy/server/utils/docker/stack-rollout";
 import type { ComposeSpecification } from "@dokploy/server/utils/docker/types";
-import {
-	normalizeRelativeFilePath,
-	quoteShellArg,
-} from "@dokploy/server/utils/filesystem/safe-path";
+import { quoteShellArg } from "@dokploy/server/utils/filesystem/safe-path";
 import { notifyInBackground } from "@dokploy/server/utils/notifications/background";
 import { sendBuildErrorNotifications } from "@dokploy/server/utils/notifications/build-error";
 import { getBuildErrorMessage } from "@dokploy/server/utils/notifications/build-error-message";
@@ -80,8 +77,32 @@ export class ExactDeploymentFinalizationError extends Error {
 	}
 }
 
-const normalizeComposeFilePath = (composePath: string) =>
-	normalizeRelativeFilePath(composePath);
+const MISSING_COMPOSE_CONTAINERS_MESSAGE =
+	"Контейнеры стека не найдены - нажмите Deploy";
+
+const isMissingComposeContainersError = (error: unknown): boolean => {
+	if (!error || typeof error !== "object") {
+		return false;
+	}
+	const details = error as {
+		exitCode?: unknown;
+		stderr?: unknown;
+		stdout?: unknown;
+		message?: unknown;
+	};
+	if (typeof details.exitCode === "number" && details.exitCode === 0) {
+		return false;
+	}
+	const output = [details.stderr, details.stdout, details.message]
+		.filter(
+			(part): part is string => typeof part === "string" && part.length > 0,
+		)
+		.join("\n");
+	return (
+		/\bno container found for project\b/i.test(output) ||
+		/\bno containers? to start\b/i.test(output)
+	);
+};
 
 export const createCompose = async (
 	input: z.infer<typeof apiCreateCompose>,
@@ -817,24 +838,31 @@ export const removeCompose = async (
 export const startCompose = async (composeId: string) => {
 	const compose = await findComposeById(composeId);
 	try {
-		const { COMPOSE_PATH } = paths(!!compose.serverId);
-
-		const projectPath = join(COMPOSE_PATH, compose.appName, "code");
-		const path = normalizeComposeFilePath(
-			compose.sourceType === "raw" ? "docker-compose.yml" : compose.composePath,
-		);
-		const baseCommand = `env -i PATH="$PATH" ${quoteShellArgs(["docker", "compose", "-p", compose.appName, "-f", path, "up", "-d"])}`;
-		const quotedProjectPath = quoteShellArg(projectPath);
 		if (compose.composeType === "docker-compose") {
-			if (compose.serverId) {
-				await execAsyncRemote(
-					compose.serverId,
-					`cd ${quotedProjectPath} && ${baseCommand}`,
-				);
-			} else {
-				await execAsync(baseCommand, {
-					cwd: projectPath,
-				});
+			const { COMPOSE_PATH } = paths(!!compose.serverId);
+			const projectPath = join(COMPOSE_PATH, compose.appName);
+			const quotedProjectPath = quoteShellArg(projectPath);
+			const baseCommand = `env -i PATH="$PATH" ${quoteShellArgs(["docker", "compose", "-p", compose.appName, "start"])}`;
+			try {
+				if (compose.serverId) {
+					await execAsyncRemote(
+						compose.serverId,
+						`cd ${quotedProjectPath} && ${baseCommand}`,
+					);
+				} else {
+					await execAsync(baseCommand, {
+						cwd: projectPath,
+					});
+				}
+			} catch (error) {
+				if (isMissingComposeContainersError(error)) {
+					throw new TRPCError({
+						code: "PRECONDITION_FAILED",
+						message: MISSING_COMPOSE_CONTAINERS_MESSAGE,
+						cause: error,
+					});
+				}
+				throw error;
 			}
 		}
 
