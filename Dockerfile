@@ -33,6 +33,8 @@ WORKDIR /usr/src/app
 # Copy workspace manifests first so the dependency install layers stay cached
 # unless dependencies actually change.
 COPY package.json bun.lock ./
+# patchedDependencies in package.json point here; bun install fails without them.
+COPY patches ./patches
 COPY apps/api/package.json ./apps/api/package.json
 COPY apps/dokploy/package.json ./apps/dokploy/package.json
 COPY apps/schedules/package.json ./apps/schedules/package.json
