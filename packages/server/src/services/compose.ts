@@ -9,6 +9,7 @@ import {
 	compose,
 } from "@dokploy/server/db/schema";
 import {
+	buildDockerComposeStartArgs,
 	getBuildComposeCommand,
 	getStackStartCommand,
 } from "@dokploy/server/utils/builders/compose";
@@ -817,15 +818,17 @@ export const removeCompose = async (
 export const startCompose = async (composeId: string) => {
 	const compose = await findComposeById(composeId);
 	try {
-		const { COMPOSE_PATH } = paths(!!compose.serverId);
-
-		const projectPath = join(COMPOSE_PATH, compose.appName, "code");
-		const path = normalizeComposeFilePath(
-			compose.sourceType === "raw" ? "docker-compose.yml" : compose.composePath,
-		);
-		const baseCommand = `env -i PATH="$PATH" ${quoteShellArgs(["docker", "compose", "-p", compose.appName, "-f", path, "up", "-d"])}`;
-		const quotedProjectPath = quoteShellArg(projectPath);
 		if (compose.composeType === "docker-compose") {
+			const { COMPOSE_PATH } = paths(!!compose.serverId);
+			const projectPath = join(COMPOSE_PATH, compose.appName, "code");
+			const path = normalizeComposeFilePath(
+				compose.sourceType === "raw"
+					? "docker-compose.yml"
+					: compose.composePath,
+			);
+			const startArgs = buildDockerComposeStartArgs(compose, path);
+			const baseCommand = `env -i PATH="$PATH" HOME="$HOME" ${quoteShellArgs(startArgs)}`;
+			const quotedProjectPath = quoteShellArg(projectPath);
 			if (compose.serverId) {
 				await execAsyncRemote(
 					compose.serverId,

@@ -231,7 +231,33 @@ const splitComposeChainSegments = (command: string): string[][] => {
 	return segments;
 };
 
-const createCustomDockerCommand = (command: string, appName: string) => {
+const startAllowedValueOptions = new Set([
+	...composeValueOptions,
+	"--ansi",
+	"--progress",
+	"--parallel",
+]);
+
+const startAllowedLongValueOptions = [
+	"--file",
+	"--project-directory",
+	"--env-file",
+	"--profile",
+	"--ansi",
+	"--progress",
+	"--parallel",
+] as const;
+
+const startAllowedBooleanOptions = new Set([
+	"--compatibility",
+	"--compatibility=true",
+	"--compatibility=false",
+]);
+
+const parseValidatedCustomDockerCommandSegments = (
+	command: string,
+	appName: string,
+): string[][] => {
 	const sanitizedCommand = command.trim();
 	if (!sanitizedCommand) {
 		throwInvalidCustomDockerCommand();
@@ -246,7 +272,8 @@ const createCustomDockerCommand = (command: string, appName: string) => {
 		);
 	}
 	const segments = splitComposeChainSegments(sanitizedCommand);
-	const rendered = segments.map((args, index) => {
+	for (let index = 0; index < segments.length; index += 1) {
+		const args = segments[index]!;
 		if (args.length === 0) {
 			throwInvalidCustomDockerCommand();
 		}
@@ -269,9 +296,129 @@ const createCustomDockerCommand = (command: string, appName: string) => {
 				);
 			}
 		}
-		return quoteShellArgs(args);
-	});
-	return rendered.join(" && ");
+	}
+	return segments;
+};
+
+const createCustomDockerCommand = (command: string, appName: string) =>
+	parseValidatedCustomDockerCommandSegments(command, appName)
+		.map((args) => quoteShellArgs(args))
+		.join(" && ");
+
+export const buildDockerComposeStartArgs = (
+	compose: Pick<ComposeNested, "appName"> & { command?: string | null },
+	normalizedComposePath: string,
+): string[] => {
+	const rawCommand = compose.command?.trim();
+	if (!rawCommand) {
+		return [
+			"docker",
+			"compose",
+			"-p",
+			compose.appName,
+			"-f",
+			normalizedComposePath,
+			"up",
+			"-d",
+		];
+	}
+
+	const segments = parseValidatedCustomDockerCommandSegments(
+		rawCommand,
+		compose.appName,
+	);
+	const first = segments[0];
+	if (!first) {
+		return throwInvalidCustomDockerCommand();
+	}
+	const head = first[0];
+	if (head !== "compose" && head !== "docker-compose") {
+		return throwInvalidCustomDockerCommand();
+	}
+
+	const options: string[] = [];
+	let hasProject = false;
+	let hasFile = false;
+
+	for (let index = 1; index < first.length; index += 1) {
+		const current = first[index];
+		if (!current) {
+			return throwInvalidCustomDockerCommand();
+		}
+
+		if (!current.startsWith("-")) {
+			break;
+		}
+
+		if (current === "-p" || current === "--project-name") {
+			const projectName = first[index + 1];
+			if (!projectName || projectName !== compose.appName) {
+				return throwInvalidCustomDockerCommand();
+			}
+			options.push(current, projectName);
+			hasProject = true;
+			index += 1;
+			continue;
+		}
+
+		const longProjectName = getLongOptionValue(current, "--project-name");
+		if (longProjectName !== undefined) {
+			if (longProjectName !== compose.appName) {
+				return throwInvalidCustomDockerCommand();
+			}
+			options.push("--project-name", longProjectName);
+			hasProject = true;
+			continue;
+		}
+
+		if (startAllowedValueOptions.has(current)) {
+			const value = first[index + 1];
+			if (!value) {
+				return throwInvalidCustomDockerCommand();
+			}
+			options.push(current, value);
+			if (current === "-f" || current === "--file") {
+				hasFile = true;
+			}
+			index += 1;
+			continue;
+		}
+
+		let matchedLongValueOption = false;
+		for (const option of startAllowedLongValueOptions) {
+			const value = getLongOptionValue(current, option);
+			if (value !== undefined) {
+				if (!value) {
+					return throwInvalidCustomDockerCommand();
+				}
+				options.push(option, value);
+				if (option === "--file") {
+					hasFile = true;
+				}
+				matchedLongValueOption = true;
+				break;
+			}
+		}
+		if (matchedLongValueOption) {
+			continue;
+		}
+
+		if (startAllowedBooleanOptions.has(current)) {
+			options.push(current);
+			continue;
+		}
+
+		return throwInvalidCustomDockerCommand();
+	}
+
+	if (!hasProject) {
+		options.unshift("-p", compose.appName);
+	}
+	if (!hasFile) {
+		options.push("-f", normalizedComposePath);
+	}
+
+	return ["docker", "compose", ...options, "up", "-d"];
 };
 
 export const createCommand = (compose: ComposeNested, projectPath?: string) => {

@@ -94,7 +94,7 @@ describe("compose service command boundary", () => {
 
 		expect(mocks.execAsyncRemote).toHaveBeenCalledWith(
 			"server-1",
-			"cd /srv/dokploy/compose/compose-one/code && env -i PATH=\"$PATH\" docker compose -p compose-one -f 'deploy/docker compose.yml' up -d",
+			'cd /srv/dokploy/compose/compose-one/code && env -i PATH="$PATH" HOME="$HOME" docker compose -p compose-one -f \'deploy/docker compose.yml\' up -d',
 		);
 	});
 
