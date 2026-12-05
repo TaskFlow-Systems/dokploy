@@ -21,19 +21,26 @@ vulnerabilities:
       - pkg:deb/debian/zstd@1.5.7%2Bdfsg-1
     statement: postgres 18.7, the latest official image (rebuilt 2026-11-26, digest unchanged on 2026-12-02), ships libzstd1 and zstd 1.5.7+dfsg-1; Debian's fix 1.5.7+dfsg-1+deb13u1 waits for their next rebuild. Images built here take it through apt-get upgrade, so the entry matches only the old version.
     expired_at: 2026-12-16
-  # OpenSSL and BusyBox in the Alpine-based Traefik and Redis images. The
-  # entries match only the old package versions, so a rebuilt image drops them.
+  # OpenSSL and BusyBox in the Alpine-based Traefik and Redis images (and
+  # OpenSSL in the Debian-based Postgres image). The entries match only the old
+  # package versions, so a rebuilt image drops them.
   - id: CVE-2026-107494
     purls:
       - pkg:apk/alpine/libcrypto3@3.5.9-r0
       - pkg:apk/alpine/libssl3@3.5.9-r0
-    statement: traefik v3.7.20 (and v3.8.0, the latest; both built 2026-11-24 on Alpine 3.24.4) and redis 8.10.3-alpine (built 2026-11-11 on Alpine 3.23.8) ship OpenSSL 3.5.9-r0; the fix 3.5.10-r0 waits for their next rebuild (rechecked 2026-12-02).
+      - pkg:deb/debian/libssl3t64@3.5.9-1~deb13u1
+      - pkg:deb/debian/openssl@3.5.9-1~deb13u1
+      - pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1
+    statement: traefik v3.7.20 (and v3.8.0, the latest; both built 2026-11-24 on Alpine 3.24.4) and redis 8.10.3-alpine (built 2026-11-11 on Alpine 3.23.8) ship OpenSSL 3.5.9-r0, the fix 3.5.10-r0; postgres 18.7 (rebuilt 2026-11-26, digest unchanged on 2026-12-05) ships Debian's 3.5.9-1~deb13u1, the fix 3.5.10-1~deb13u1. All wait for their next rebuild; redis 8.10.4-alpine (released 2026-12-05) already has the fix (rechecked 2026-12-05).
     expired_at: 2026-12-16
   - id: CVE-2026-124709
     purls:
       - pkg:apk/alpine/libcrypto3@3.5.9-r0
       - pkg:apk/alpine/libssl3@3.5.9-r0
-    statement: traefik v3.7.20 and redis 8.10.3-alpine ship OpenSSL 3.5.9-r0; the fix (3.5.9-r2 on Alpine 3.24, 3.5.10-r0 on 3.23) waits for their next rebuild (rechecked 2026-12-02).
+      - pkg:deb/debian/libssl3t64@3.5.9-1~deb13u1
+      - pkg:deb/debian/openssl@3.5.9-1~deb13u1
+      - pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1
+    statement: traefik v3.7.20 and redis 8.10.3-alpine ship OpenSSL 3.5.9-r0, the fix 3.5.9-r2 on Alpine 3.24 and 3.5.10-r0 on 3.23; postgres 18.7 ships Debian's 3.5.9-1~deb13u1, the fix 3.5.10-1~deb13u1. All wait for their next rebuild; redis 8.10.4-alpine already has the fix (rechecked 2026-12-05).
     expired_at: 2026-12-16
   - id: CVE-2026-140044
     purls:
