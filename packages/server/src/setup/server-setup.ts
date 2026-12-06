@@ -21,6 +21,7 @@ import {
 import slug from "slugify";
 import { Client } from "ssh2";
 import { recreateDirectory } from "../utils/filesystem/directory";
+import { SSH_KEEPALIVE } from "../utils/process/ssh-keepalive";
 import {
 	assertServerDestinationAllowed,
 	resolveServerDestinationHost,
@@ -78,12 +79,12 @@ export const serverSetup = async (
 
 	try {
 		const isBuildServer = server.serverType === "build";
-		onData?.(
-			isBuildServer
-				? "\nInstalling Build Server Dependencies: ✅\n"
-				: "\nInstalling Server Dependencies: ✅\n",
-		);
+		const dependenciesLabel = isBuildServer
+			? "Installing Build Server Dependencies"
+			: "Installing Server Dependencies";
+		onData?.(`\n${dependenciesLabel}: 🔄\n`);
 		await installRequirements(serverId, onData);
+		onData?.(`\n${dependenciesLabel}: ✅\n`);
 
 		if (IS_CLOUD) {
 			onData?.("\nConfiguring Monitoring: 🔄\n");
@@ -201,7 +202,7 @@ case "$OS_TYPE" in
 arch | ubuntu | debian | raspbian | centos | fedora | rhel | ol | rocky | sles | opensuse-leap | opensuse-tumbleweed | almalinux | opencloudos | amzn | alpine) ;;
 *)
 	echo "This script only supports Debian, Redhat, Arch Linux, Alpine Linux, or SLES based operating systems for now."
-	exit
+	exit 1
 	;;
 esac
 
@@ -309,8 +310,10 @@ const installRequirements = async (
 	const isBuildServer = server.serverType === "build";
 
 	return new Promise<void>((resolve, reject) => {
+		let connected = false;
 		client
 			.once("ready", () => {
+				connected = true;
 				const command = server.command || defaultCommand(isBuildServer);
 				client.exec(command, (err, stream) => {
 					if (err) {
@@ -319,9 +322,22 @@ const installRequirements = async (
 						return;
 					}
 					stream
-						.on("close", () => {
+						// The script runs under `set -e` and stops at its first failed
+						// step, so only the exit code tells a finished setup from a
+						// broken one.
+						.on("close", (code: number | null | undefined) => {
 							client.end();
-							resolve();
+							if (code === 0) {
+								resolve();
+								return;
+							}
+							reject(
+								new Error(
+									code === null || code === undefined
+										? "Server setup ended without an exit code: the connection closed or the script was killed"
+										: `Server setup failed with exit code ${code}; the output above shows the step that stopped it`,
+								),
+							);
 						})
 						.on("data", (data: string) => {
 							onData?.(data.toString());
@@ -354,6 +370,21 @@ const installRequirements = async (
 							`Authentication failed: Invalid SSH private key. ${technicalDetail}`,
 						),
 					);
+				} else if (connected) {
+					const technicalDetail = `${err.message} ${err.level ?? ""}`.trim();
+					onData?.(
+						[
+							"",
+							"❌ Lost the connection to your server while setup was running.",
+							"",
+							"Setup did not finish, so the server may be only partly set up. Check that it is reachable, then run the setup again.",
+							"",
+							`Technical details: ${technicalDetail}`,
+						].join("\n"),
+					);
+					reject(
+						new Error(`SSH connection lost during setup: ${technicalDetail}`),
+					);
 				} else {
 					const technicalDetail = `${err.message} ${err.level ?? ""}`.trim();
 					const friendlyMessage = [
@@ -378,6 +409,7 @@ const installRequirements = async (
 				port: server.port,
 				username: server.username,
 				privateKey: server.sshKey?.privateKey,
+				...SSH_KEEPALIVE,
 			});
 	});
 };
@@ -532,7 +564,7 @@ const installUtilities = () => `
 		;;
 	*)
 		echo "This script only supports Debian, Redhat, Arch Linux, or SLES based operating systems for now."
-		exit
+		exit 1
 		;;
 	esac
 `;
