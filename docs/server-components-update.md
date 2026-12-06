@@ -23,7 +23,7 @@
 | Nixpacks | 1.41.0 | последний релиз |
 | Railpack | 0.43.0 | образ фронтенда `railpack-frontend:v0.43.0`; с этой версии проекты без `.dockerignore` и своих исключений не кладут в контекст сборки `node_modules` (Node, Deno) и `venv`/`.venv` (Python) |
 | Buildpacks (pack) | 0.40.10 | последний релиз |
-| RClone | 1.76.0 | последний релиз, архив `downloads.rclone.org`; собран с `golang.org/x/net` 0.62.0 и Go 1.27.3 |
+| RClone | 1.76.0 | последний релиз, архив `downloads.rclone.org`, а если тот не отвечает — тот же архив из релиза rclone на GitHub; собран с `golang.org/x/net` 0.62.0 и Go 1.27.3 |
 
 Postgres и Redis относятся к базе панели. На серверах VPS их нет.
 

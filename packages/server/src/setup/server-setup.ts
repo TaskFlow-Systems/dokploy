@@ -547,7 +547,7 @@ const installUtilities = () => `
 		;;
 	centos | fedora | rhel | ol | rocky | almalinux | opencloudos | amzn)
 		if [ "$OS_TYPE" = "amzn" ]; then
-			$SUDO_CMD dnf install -y wget git git-lfs jq openssl >/dev/null
+			$SUDO_CMD dnf install -y wget git git-lfs jq openssl unzip >/dev/null
 		else
 			if ! command -v dnf >/dev/null; then
 				$SUDO_CMD yum install -y dnf >/dev/null
@@ -560,7 +560,7 @@ const installUtilities = () => `
 		;;
 	sles | opensuse-leap | opensuse-tumbleweed)
 		$SUDO_CMD zypper refresh >/dev/null
-		$SUDO_CMD zypper install -y curl wget git git-lfs jq openssl >/dev/null
+		$SUDO_CMD zypper install -y curl wget git git-lfs jq openssl unzip >/dev/null
 		;;
 	*)
 		echo "This script only supports Debian, Redhat, Arch Linux, or SLES based operating systems for now."
@@ -779,13 +779,43 @@ const createDefaultMiddlewares = () => {
 	return command;
 };
 
-export const rcloneInstallCommand = () => `
+// downloads.rclone.org does not answer from some networks, and the rclone release on
+// GitHub carries the same archives under the same names. A source that is unreachable,
+// stalls or serves something other than the archive gives way to the next one.
+export const RCLONE_DOWNLOAD_BASES = [
+	"https://downloads.rclone.org",
+	"https://github.com/rclone/rclone/releases/download",
+];
+
+export const rcloneInstallCommand = (outcome = "RClone was not installed.") => `
 	RCLONE_RELEASE_ARCH=amd64
 	case "$(uname -m)" in aarch64 | arm64) RCLONE_RELEASE_ARCH=arm64 ;; esac
+	RCLONE_NAME=rclone-v${PINNED_VERSIONS.rclone}-linux-$RCLONE_RELEASE_ARCH
+	if ! command -v unzip >/dev/null 2>&1; then
+		echo "Error: unzip is not installed, so RClone ${PINNED_VERSIONS.rclone} cannot be unpacked; ${outcome}" >&2
+		exit 1
+	fi
 	RCLONE_DIR=$(mktemp -d)
-	curl -fsSL "https://downloads.rclone.org/v${PINNED_VERSIONS.rclone}/rclone-v${PINNED_VERSIONS.rclone}-linux-$RCLONE_RELEASE_ARCH.zip" -o "$RCLONE_DIR/rclone.zip"
-	unzip -q "$RCLONE_DIR/rclone.zip" -d "$RCLONE_DIR"
-	$SUDO_CMD install -m 0755 "$RCLONE_DIR/rclone-v${PINNED_VERSIONS.rclone}-linux-$RCLONE_RELEASE_ARCH/rclone" /usr/bin/rclone
+	rclone_downloaded=0
+	for rclone_base in ${RCLONE_DOWNLOAD_BASES.join(" ")}; do
+		if curl -fsSL --connect-timeout 20 --speed-limit 1024 --speed-time 60 "$rclone_base/v${PINNED_VERSIONS.rclone}/$RCLONE_NAME.zip" -o "$RCLONE_DIR/rclone.zip" &&
+			unzip -qo "$RCLONE_DIR/rclone.zip" -d "$RCLONE_DIR" &&
+			[ -f "$RCLONE_DIR/$RCLONE_NAME/rclone" ]; then
+			rclone_downloaded=1
+			break
+		fi
+		echo "RClone ${PINNED_VERSIONS.rclone} could not be downloaded or unpacked from $rclone_base." >&2
+	done
+	if [ "$rclone_downloaded" != 1 ]; then
+		rm -rf "$RCLONE_DIR"
+		echo "Error: RClone ${PINNED_VERSIONS.rclone} could not be downloaded or unpacked from downloads.rclone.org or GitHub; ${outcome}" >&2
+		exit 1
+	fi
+	if ! $SUDO_CMD install -m 0755 "$RCLONE_DIR/$RCLONE_NAME/rclone" /usr/bin/rclone; then
+		rm -rf "$RCLONE_DIR"
+		echo "Error: RClone ${PINNED_VERSIONS.rclone} could not be copied to /usr/bin/rclone; ${outcome}" >&2
+		exit 1
+	fi
 	rm -rf "$RCLONE_DIR"
 	echo "RClone version ${PINNED_VERSIONS.rclone} installed ✅"
 `;
