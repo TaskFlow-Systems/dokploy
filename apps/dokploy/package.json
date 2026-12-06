@@ -176,7 +176,7 @@
 		"esbuild": "^0.28.2",
 		"lint-staged": "^17.6.3",
 		"memfs": "^4.80.1",
-		"simple-icons": "^16.39.0",
+		"simple-icons": "^16.40.0",
 		"tailwindcss": "^4.3.5",
 		"tsx": "^4.23.15",
 		"typescript": "^7.0.2",
