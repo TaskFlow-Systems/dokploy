@@ -453,17 +453,56 @@ install_toolchain() {
 		curl -sSL "https://github.com/buildpacks/pack/releases/download/v${BUILDPACKS_VERSION}/pack-v${BUILDPACKS_VERSION}-linux${pack_suffix}.tgz" | tar -C /usr/local/bin/ --no-same-owner -xz pack
 	fi
 	if ! tool_version_matches "$RCLONE_VERSION" rclone --version; then
-		if ! command_exists unzip; then
+		install_rclone "$arch"
+	fi
+}
+
+# downloads.rclone.org does not answer from some networks, and the rclone release on
+# GitHub carries the same archives under the same names. A source that is unreachable,
+# stalls or serves something other than the archive gives way to the next one.
+install_rclone() {
+	local arch="$1"
+	local name="rclone-v${RCLONE_VERSION}-linux-${arch}"
+	local rclone_dir="" base="" downloaded=0
+	if ! command_exists unzip; then
+		if command_exists apt-get; then
 			apt-get update -qq
 			DEBIAN_FRONTEND=noninteractive apt-get install -y -qq unzip >/dev/null
+		elif command_exists dnf; then
+			dnf -y -q install unzip
+		elif command_exists zypper; then
+			zypper --non-interactive --quiet install unzip
+		elif command_exists pacman; then
+			pacman -Sy --noconfirm --needed unzip >/dev/null
+		elif command_exists apk; then
+			apk add --no-cache unzip >/dev/null
+		else
+			echo "Error: rclone needs unzip, and no apt-get, dnf, zypper, pacman or apk was found to install it." >&2
+			exit 1
 		fi
-		local rclone_dir=""
-		rclone_dir="$(mktemp -d)"
-		curl -fsSL "https://downloads.rclone.org/v${RCLONE_VERSION}/rclone-v${RCLONE_VERSION}-linux-${arch}.zip" -o "$rclone_dir/rclone.zip"
-		unzip -q "$rclone_dir/rclone.zip" -d "$rclone_dir"
-		install -m 0755 "$rclone_dir/rclone-v${RCLONE_VERSION}-linux-${arch}/rclone" /usr/bin/rclone
-		rm -rf "$rclone_dir"
 	fi
+	rclone_dir="$(mktemp -d)"
+	for base in https://downloads.rclone.org https://github.com/rclone/rclone/releases/download; do
+		if curl -fsSL --connect-timeout 20 --speed-limit 1024 --speed-time 60 \
+			"$base/v${RCLONE_VERSION}/$name.zip" -o "$rclone_dir/rclone.zip" &&
+			unzip -qo "$rclone_dir/rclone.zip" -d "$rclone_dir" &&
+			[ -f "$rclone_dir/$name/rclone" ]; then
+			downloaded=1
+			break
+		fi
+		echo "rclone $RCLONE_VERSION could not be downloaded or unpacked from $base." >&2
+	done
+	if [ "$downloaded" != 1 ]; then
+		rm -rf "$rclone_dir"
+		echo "Error: rclone $RCLONE_VERSION could not be downloaded or unpacked from downloads.rclone.org or GitHub; rclone was not installed." >&2
+		exit 1
+	fi
+	if ! install -m 0755 "$rclone_dir/$name/rclone" /usr/bin/rclone; then
+		rm -rf "$rclone_dir"
+		echo "Error: rclone $RCLONE_VERSION could not be copied to /usr/bin/rclone; rclone was not installed." >&2
+		exit 1
+	fi
+	rm -rf "$rclone_dir"
 }
 
 has_amd64_binfmt() {

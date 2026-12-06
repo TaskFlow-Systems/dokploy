@@ -267,7 +267,7 @@ describe("buildComponentUpdateScript", () => {
 
 		expect(script).toContain(`Updating Docker to ${PINNED_VERSIONS.docker}`);
 		expect(script).toContain(
-			`rclone-v${PINNED_VERSIONS.rclone}-linux-$RCLONE_RELEASE_ARCH.zip`,
+			`RCLONE_NAME=rclone-v${PINNED_VERSIONS.rclone}-linux-$RCLONE_RELEASE_ARCH`,
 		);
 	});
 
@@ -1523,13 +1523,14 @@ describe("buildComponentUpdateScript run order", { timeout: 60_000 }, () => {
 		SPAWN_TEST_TIMEOUT_MS,
 	);
 	it(
-		"fails the update when the RClone download fails",
+		"fails the update when neither downloads.rclone.org nor GitHub gives the RClone archive",
 		() => {
 			const run = runComponentScript(["rclone"], {
-				env: { FAKE_CURL_FAILS_FOR: "downloads.rclone.org" },
+				env: { FAKE_CURL_FAILS_FOR: "rclone" },
 			});
 
 			expect(run.status).not.toBe(0);
+			expect(run.stderr).toContain("; RClone was not changed.");
 			expect(run.stdout).not.toContain("RClone version");
 		},
 		SPAWN_TEST_TIMEOUT_MS,

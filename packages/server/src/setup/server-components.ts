@@ -466,7 +466,7 @@ fi
 `;
 		case "rclone":
 			return `
-${rcloneInstallCommand()}
+${rcloneInstallCommand("RClone was not changed.")}
 `;
 		case "traefik":
 			return `

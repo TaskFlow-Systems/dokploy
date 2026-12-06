@@ -293,13 +293,16 @@ describe("install scripts in the server setup", () => {
 		expect(result.stdout).not.toContain("Railpack version");
 	});
 
-	it("stops the setup when the RClone download fails", () => {
-		const result = runSetupStep(
-			setupStep(defaultCommand(true), 'Installing RClone. "'),
-			"fail",
-		);
+	it("stops the setup when RClone cannot be installed", () => {
+		// Only a deploy server gets RClone; a build server's script has no such step.
+		const step = setupStep(defaultCommand(false), 'Installing RClone. "');
+		expect(step).toContain("RCLONE_NAME=");
+
+		const result = runSetupStep(step, "fail");
 
 		expect(result.status).not.toBe(0);
+		expect(result.stderr).toContain("RClone was not installed.");
+		expect(result.stdout).not.toContain("RClone version");
 	});
 
 	it("stops the setup when the Buildpacks download fails", () => {
