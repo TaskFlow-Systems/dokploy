@@ -174,7 +174,7 @@
 		"@types/ws": "^8.18.2",
 		"drizzle-kit": "^0.31.11",
 		"esbuild": "^0.28.2",
-		"lint-staged": "^17.6.3",
+		"lint-staged": "^17.7.0",
 		"memfs": "^4.80.1",
 		"simple-icons": "^16.40.0",
 		"tailwindcss": "^4.3.5",
