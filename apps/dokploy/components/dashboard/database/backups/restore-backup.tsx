@@ -9,7 +9,7 @@ import {
 	RefreshCw,
 	RotateCcw,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -36,6 +36,7 @@ import {
 import {
 	Form,
 	FormControl,
+	FormDescription,
 	FormField,
 	FormItem,
 	FormLabel,
@@ -206,6 +207,8 @@ export const RestoreBackup = ({
 }: Props) => {
 	const [isOpen, setIsOpen] = useState(false);
 	const [search, setSearch] = useState("");
+	const isWebServerRestore =
+		backupType === "database" && databaseType === "web-server";
 	const [debouncedSearchTerm, setDebouncedSearchTerm] = useState("");
 
 	const { data: destinations = [] } = api.destination.all.useQuery();
@@ -232,23 +235,35 @@ export const RestoreBackup = ({
 	const currentDatabaseType = form.watch("databaseType");
 	const metadata = form.watch("metadata");
 
-	const debouncedSetSearch = debounce((value: string) => {
-		setDebouncedSearchTerm(value);
-	}, 350);
+	// A new debounce on every render would let each keystroke through, and the panel
+	// backup listing walks the whole bucket per query.
+	const debouncedSetSearch = useMemo(
+		() =>
+			debounce((value: string) => {
+				setDebouncedSearchTerm(value);
+			}, 350),
+		[],
+	);
 
 	const handleSearchChange = (value: string) => {
 		setSearch(value);
 		debouncedSetSearch(value);
 	};
 
-	const { data: files = [], isPending } = api.backup.listBackupFiles.useQuery(
+	const {
+		data: files = [],
+		isPending,
+		error: filesError,
+	} = api.backup.listBackupFiles.useQuery(
 		{
 			destinationId: destinationId,
 			search: debouncedSearchTerm,
 			serverId: serverId ?? "",
+			webServerBackups: isWebServerRestore,
 		},
 		{
 			enabled: isOpen && !!destinationId,
+			staleTime: isWebServerRestore ? 60_000 : undefined,
 		},
 	);
 
@@ -462,6 +477,10 @@ export const RestoreBackup = ({
 													<div className="py-6 text-center text-sm">
 														Loading backup files...
 													</div>
+												) : filesError ? (
+													<div className="py-6 text-center text-sm text-destructive">
+														{filesError.message}
+													</div>
 												) : files.length === 0 && search ? (
 													<div className="py-6 text-center text-sm text-muted-foreground">
 														No backup files found for "{search}"
@@ -513,6 +532,14 @@ export const RestoreBackup = ({
 																						Directory
 																					</span>
 																				)}
+																				{isWebServerRestore && file.ModTime && (
+																					<span>
+																						Uploaded:{" "}
+																						{new Date(
+																							file.ModTime,
+																						).toLocaleString()}
+																					</span>
+																				)}
 																				{file.Hashes?.MD5 && (
 																					<span>MD5: {file.Hashes.MD5}</span>
 																				)}
@@ -527,6 +554,14 @@ export const RestoreBackup = ({
 											</Command>
 										</PopoverContent>
 									</Popover>
+									{isWebServerRestore && (
+										<FormDescription>
+											Panel backups from every folder of this destination, the
+											newest 100 first. A panel set up anew writes to a folder
+											of its own, so type the old panel's folder name to find
+											its backups.
+										</FormDescription>
+									)}
 									<FormMessage />
 								</FormItem>
 							)}

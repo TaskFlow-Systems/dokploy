@@ -204,6 +204,14 @@ vi.mock("@dokploy/server/utils/backups/utils", async () => {
 });
 
 vi.mock("@dokploy/server/utils/process/execAsync", () => ({
+	ExecError: class ExecError extends Error {
+		constructor(
+			message: string,
+			readonly stderr = "",
+		) {
+			super(message);
+		}
+	},
 	execAsync: mocks.execAsync,
 	execAsyncRemote: mocks.execAsyncRemote,
 }));
@@ -697,12 +705,35 @@ describe("backup restore route boundary", () => {
 		expect(mocks.restoreWebServerBackup).not.toHaveBeenCalled();
 	});
 
-	it("requires a matching web-server backup schedule before restore side effects", async () => {
+	it("restores a panel backup from any folder of the destination, without a schedule", async () => {
+		mocks.findRestoreBackups.mockResolvedValue([]);
+		const input = {
+			backupFile:
+				"old-panel-schedule/prefix/webserver-backup-2026-11-30T06-00-00-045Z.zip",
+			backupType: "database" as const,
+			databaseId: "",
+			databaseName: "dokploy",
+			databaseType: "web-server" as const,
+			destinationId: "destination-1",
+		};
+
+		await expect(runRestoreSubscription(input, "owner")).resolves.toBe(
+			undefined,
+		);
+
+		expect(mocks.restoreWebServerBackup).toHaveBeenCalledWith(
+			safeDestination,
+			input.backupFile,
+			expect.any(Function),
+		);
+	});
+
+	it("still needs a schedule's folder for a web-server restore file that is not a panel backup", async () => {
 		mocks.findRestoreBackups.mockResolvedValue([]);
 
 		await expect(
 			runRestoreSubscription({
-				backupFile: "dokploy/prefix/webserver-backup-2026-06-22.zip",
+				backupFile: "dokploy/prefix/site-export-2026-06-22.zip",
 				backupType: "database",
 				databaseId: "",
 				databaseName: "dokploy",
@@ -712,6 +743,46 @@ describe("backup restore route boundary", () => {
 		).rejects.toMatchObject({ code: "UNAUTHORIZED" });
 
 		expect(mocks.restoreWebServerBackup).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["climbs out of the bucket", "../webserver-backup-2026-11-30.zip"],
+		[
+			"only passes through a folder named like a backup",
+			"old/webserver-backup-2026-11-30.zip/other.zip",
+		],
+	])(
+		"refuses a web-server restore path that %s",
+		async (_label, backupFile) => {
+			mocks.findRestoreBackups.mockResolvedValue([]);
+
+			await expect(
+				runRestoreSubscription(
+					{
+						backupFile,
+						backupType: "database",
+						databaseId: "",
+						databaseName: "dokploy",
+						databaseType: "web-server",
+						destinationId: "destination-1",
+					},
+					"owner",
+				),
+			).rejects.toThrow();
+
+			expect(mocks.restoreWebServerBackup).not.toHaveBeenCalled();
+		},
+	);
+
+	it("keeps a database restore to its schedule's folder even for a panel backup name", async () => {
+		await expect(
+			runRestoreSubscription({
+				...safePostgresInput,
+				backupFile: "elsewhere/webserver-backup-2026-11-30.sql.gz",
+			}),
+		).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+		expect(mocks.restorePostgresBackup).not.toHaveBeenCalled();
 	});
 
 	it("allows web-server restore files bound to a server backup schedule", async () => {
@@ -740,6 +811,183 @@ describe("backup restore route boundary", () => {
 			input.backupFile,
 			expect.any(Function),
 		);
+	});
+
+	describe("panel backups for a web-server restore", () => {
+		const listing = (
+			files: Array<{ Path: string; ModTime?: string; Size?: number }>,
+		) =>
+			JSON.stringify(
+				files.map((file) => ({
+					Name: file.Path.split("/").at(-1),
+					IsDir: false,
+					Size: file.Size ?? 1024,
+					...file,
+				})),
+			);
+
+		beforeEach(() => {
+			mocks.findDestinationById.mockResolvedValue(safeDestination);
+			mocks.getS3Credentials.mockReturnValue(["--s3-provider", "AWS"]);
+			mocks.findRestoreBackups.mockResolvedValue([]);
+			mocks.findVolumeBackupSchedules.mockResolvedValue([]);
+		});
+
+		it("lists them from every folder of the destination, newest first, without a schedule", async () => {
+			mocks.execAsync.mockResolvedValue({
+				stdout: listing([
+					{
+						Path: "new-panel/webserver-backup-2026-12-01T00-00-00-000Z.zip",
+						ModTime: "2026-12-01T00:00:05Z",
+					},
+					{
+						Path: "old-panel/prefix/webserver-backup-2026-11-30T06-00-00-045Z.zip",
+						ModTime: "2026-11-30T06:00:09Z",
+					},
+					{
+						Path: "old-panel/prefix/webserver-backup-2026-11-30T07-00-00-012Z.zip",
+						ModTime: "2026-11-30T07:00:08Z",
+					},
+					{ Path: "undated/webserver-backup-2026-01-01.zip" },
+				]),
+			});
+
+			const files = await createCaller("owner").listBackupFiles({
+				destinationId: "destination-1",
+				search: "",
+				webServerBackups: true,
+			});
+
+			expect(files.map((file) => file.Path)).toEqual([
+				"new-panel/webserver-backup-2026-12-01T00-00-00-000Z.zip",
+				"old-panel/prefix/webserver-backup-2026-11-30T07-00-00-012Z.zip",
+				"old-panel/prefix/webserver-backup-2026-11-30T06-00-00-045Z.zip",
+				"undated/webserver-backup-2026-01-01.zip",
+			]);
+			expect(mocks.execAsync).toHaveBeenCalledWith(expect.any(String), {
+				maxBuffer: 32 * 1024 * 1024,
+			});
+			const command = mocks.execAsync.mock.calls[0]?.[0] as string;
+			// shell-quote parses the escaped * as a glob, which parseShellArgs drops.
+			const args = parse(command.replace(/\s+2>\/dev\/null$/, "")).map(
+				(part) =>
+					typeof part === "string"
+						? part
+						: "pattern" in part
+							? part.pattern
+							: "",
+			);
+			expect(args.slice(0, 2)).toEqual(["rclone", "lsjson"]);
+			expect(args).toContain(":s3:dokploy-backups");
+			expect(args).toEqual(
+				expect.arrayContaining([
+					"--recursive",
+					"--files-only",
+					"--use-server-modtime",
+				]),
+			);
+			expect(args[args.indexOf("--include") + 1]).toBe(
+				"webserver-backup-*.zip",
+			);
+		});
+
+		it("filters them by the search text and keeps the newest 100", async () => {
+			mocks.execAsync.mockResolvedValue({
+				stdout: listing(
+					Array.from({ length: 120 }, (_, index) => ({
+						Path: `old-panel/webserver-backup-${String(index).padStart(3, "0")}.zip`,
+						ModTime: new Date(Date.UTC(2026, 10, 1, 0, index)).toISOString(),
+					})),
+				),
+			});
+
+			const all = await createCaller().listBackupFiles({
+				destinationId: "destination-1",
+				search: "",
+				webServerBackups: true,
+			});
+			const found = await createCaller().listBackupFiles({
+				destinationId: "destination-1",
+				search: "OLD-PANEL/webserver-backup-007",
+				webServerBackups: true,
+			});
+
+			expect(all).toHaveLength(100);
+			expect(all[0]?.Path).toBe("old-panel/webserver-backup-119.zip");
+			expect(all.at(-1)?.Path).toBe("old-panel/webserver-backup-020.zip");
+			expect(found.map((file) => file.Path)).toEqual([
+				"old-panel/webserver-backup-007.zip",
+			]);
+		});
+
+		it("refuses them for another organization's destination before listing", async () => {
+			mocks.findDestinationById.mockResolvedValue({
+				...safeDestination,
+				organizationId: "org-2",
+			});
+
+			await expect(
+				createCaller("owner").listBackupFiles({
+					destinationId: "destination-1",
+					search: "",
+					webServerBackups: true,
+				}),
+			).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+			expect(mocks.execAsync).not.toHaveBeenCalled();
+		});
+
+		it("reports a failed listing as an error, not as an empty list", async () => {
+			const { ExecError } = await import(
+				"@dokploy/server/utils/process/execAsync"
+			);
+			mocks.execAsync.mockRejectedValue(
+				new (
+					ExecError as unknown as new (
+						message: string,
+						stderr: string,
+					) => Error
+				)("Command failed", "NoSuchBucket: The bucket does not exist"),
+			);
+
+			await expect(
+				createCaller("owner").listBackupFiles({
+					destinationId: "destination-1",
+					search: "",
+					webServerBackups: true,
+				}),
+			).rejects.toMatchObject({
+				code: "BAD_REQUEST",
+				message: "Error listing backup files",
+			});
+		});
+
+		it("refuses them to a member before listing anything", async () => {
+			await expect(
+				createCaller("member").listBackupFiles({
+					destinationId: "destination-1",
+					search: "",
+					webServerBackups: true,
+				}),
+			).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+			expect(mocks.execAsync).not.toHaveBeenCalled();
+			expect(mocks.findDestinationById).not.toHaveBeenCalled();
+		});
+
+		it("lists them only on the panel, never through a server", async () => {
+			await expect(
+				createCaller("owner").listBackupFiles({
+					destinationId: "destination-1",
+					search: "",
+					serverId: "server-1",
+					webServerBackups: true,
+				}),
+			).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+			expect(mocks.execAsync).not.toHaveBeenCalled();
+			expect(mocks.execAsyncRemote).not.toHaveBeenCalled();
+		});
 	});
 
 	it("quotes destination fields when listing backup files", async () => {
