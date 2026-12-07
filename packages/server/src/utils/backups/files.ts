@@ -114,17 +114,23 @@ const getErrorDetail = (error: unknown) =>
 
 const modTime = (file: RcloneFile) => Date.parse(file.ModTime ?? "") || 0;
 
-export const listBackupFilesByBackupId = async (
-	ctx: PermissionCtx,
-	backupId: string,
-): Promise<RcloneFile[]> => {
-	const { backup, destination, serverId, path } = await resolveBackupAccess(
-		ctx,
-		backupId,
-	);
-	const include =
-		backup.databaseType === "web-server" ? "*.zip" : "*.{sql.gz,bson.gz}";
+// Newest upload first. --use-server-modtime takes the upload time from the listing
+// itself; without it rclone asks S3 for every object's own metadata.
+export const listRcloneBackupObjects = async ({
+	destination,
+	path,
+	include,
+	recursive = false,
+	serverId = null,
+}: {
+	destination: Parameters<typeof buildRcloneS3Command>[1];
+	path: string;
+	include: string;
+	recursive?: boolean;
+	serverId?: string | null;
+}): Promise<RcloneFile[]> => {
 	const command = buildRcloneS3Command("lsjson", destination, [
+		...(recursive ? ["--recursive"] : []),
 		"--files-only",
 		"--no-mimetype",
 		"--use-server-modtime",
@@ -148,6 +154,23 @@ export const listBackupFilesByBackupId = async (
 			message: "Error listing backup files",
 		});
 	}
+};
+
+export const listBackupFilesByBackupId = async (
+	ctx: PermissionCtx,
+	backupId: string,
+): Promise<RcloneFile[]> => {
+	const { backup, destination, serverId, path } = await resolveBackupAccess(
+		ctx,
+		backupId,
+	);
+	return listRcloneBackupObjects({
+		destination,
+		path,
+		include:
+			backup.databaseType === "web-server" ? "*.zip" : "*.{sql.gz,bson.gz}",
+		serverId,
+	});
 };
 
 export const getBackupDownloadUrl = async (

@@ -38,6 +38,7 @@ import {
 	checkServicePermissionAndAccess,
 } from "@dokploy/server/services/permission";
 import { runComposeBackup } from "@dokploy/server/utils/backups/compose";
+import { listRcloneBackupObjects } from "@dokploy/server/utils/backups/files";
 import {
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
@@ -391,14 +392,33 @@ const restoreServiceFieldByDatabaseType = {
 	postgres: "postgresId",
 } as const;
 
+// A new panel's schedule writes under a new random appName, so after a move the old
+// panel's backups sit in a folder no schedule here points at. A web-server restore
+// replaces the whole panel and is open only to owners and admins, so for it a panel
+// backup counts in any folder of the destination. That includes a backup another
+// panel wrote to the same bucket, which its admins could not reach before.
+const WEB_SERVER_BACKUP_FILE_NAME = /^webserver-backup-[^/]*\.zip$/;
+const WEB_SERVER_BACKUP_LISTING_LIMIT = 100;
+
+const isWebServerBackupInput = (
+	input: Pick<RestoreBackupInput, "backupType" | "databaseType">,
+) => input.backupType === "database" && input.databaseType === "web-server";
+
 const assertRestoreBackupObjectBound = async (
 	input: RestoreBackupInput,
 	databaseId: string,
 ) => {
-	const { objectPath } = normalizeRestoreBackupFile(
+	const { fileName, objectPath } = normalizeRestoreBackupFile(
 		input.backupFile,
 		getRestoreObjectExtension(input),
 	);
+
+	if (
+		isWebServerBackupInput(input) &&
+		WEB_SERVER_BACKUP_FILE_NAME.test(fileName)
+	) {
+		return;
+	}
 
 	const sharedWhere = [
 		eq(backups.destinationId, input.destinationId),
@@ -575,6 +595,26 @@ const assertBackupListingServerAccess = async (
 
 	await checkPermission(ctx, { server: ["execute"] });
 	await checkPermission(ctx, { backup: ["create"] });
+};
+
+const listWebServerBackupFiles = async (
+	destination: Parameters<typeof buildRcloneS3Command>[1],
+	search: string,
+) => {
+	const files = await listRcloneBackupObjects({
+		destination,
+		path: getRcloneS3Destination(destination),
+		include: "webserver-backup-*.zip",
+		recursive: true,
+	});
+	const searchTerm = search.trim().toLowerCase();
+	return files
+		.filter(
+			(file) =>
+				WEB_SERVER_BACKUP_FILE_NAME.test(file.Name) &&
+				(!searchTerm || file.Path.toLowerCase().includes(searchTerm)),
+		)
+		.slice(0, WEB_SERVER_BACKUP_LISTING_LIMIT);
 };
 
 const getBackupListingScopes = (allowedPrefixes: string[], search: string) => {
@@ -1055,9 +1095,23 @@ export const backupRouter = createTRPCRouter({
 				destinationId: z.string(),
 				search: z.string(),
 				serverId: z.string().optional(),
+				webServerBackups: z.boolean().optional(),
 			}),
 		)
 		.query(async ({ input, ctx }) => {
+			if (input.webServerBackups) {
+				assertWebServerBackupsAvailable();
+				assertOwnerOrAdmin(
+					ctx,
+					"You don't have access to restore server backups.",
+				);
+				if (input.serverId) {
+					throw new TRPCError({
+						code: "BAD_REQUEST",
+						message: "Server backups are listed by the panel, not by a server.",
+					});
+				}
+			}
 			await assertBackupListingServerAccess(ctx, input.serverId);
 
 			const destination = await assertRcloneS3DestinationAllowed(
@@ -1067,6 +1121,9 @@ export const backupRouter = createTRPCRouter({
 				),
 			);
 			try {
+				if (input.webServerBackups) {
+					return await listWebServerBackupFiles(destination, input.search);
+				}
 				const allowedPrefixes = await getAccessibleBackupListingPrefixes(
 					ctx,
 					input.destinationId,
@@ -1192,11 +1249,11 @@ export const backupRouter = createTRPCRouter({
 				ctx.session.activeOrganizationId,
 			);
 
-			const isWebServerRestore =
-				input.backupType === "database" && input.databaseType === "web-server";
+			const isWebServerRestore = isWebServerBackupInput(input);
 			const databaseId = input.databaseId.trim();
 
 			if (isWebServerRestore) {
+				assertWebServerBackupsAvailable();
 				assertOwnerOrAdmin(
 					ctx,
 					"You don't have access to restore server backups.",
