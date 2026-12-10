@@ -73,7 +73,6 @@ import {
 	refreshDiskUsage,
 	reloadDockerResource,
 	removeOldDokployImages,
-	removeShadowedLetsEncryptCertificates,
 	resolveDockerDiskUsageDetailLimit,
 	sendDockerCleanupNotifications,
 	setupGPUSupport,
@@ -405,22 +404,14 @@ export const settingsRouter = createTRPCRouter({
 				hosts: z.array(z.string().min(1)).min(1),
 			}),
 		)
-		.mutation(async ({ input, ctx }) => {
-			assertNotCloudPanelHost(input.serverId);
-			await assertSettingsServerAccess(ctx, input.serverId);
-			const removed = await removeShadowedLetsEncryptCertificates(
-				input.serverId ?? null,
-				ctx.session.activeOrganizationId,
-				input.hosts,
-			);
-			if (removed.length > 0) {
-				await audit(ctx, {
-					action: "update",
-					resourceType: "settings",
-					resourceName: "dokploy-traefik",
-				});
-			}
-			return removed;
+		// Upstream's fix rewrites acme.json and restarts Traefik outside the
+		// Traefik operation lock, so it stays off until it goes through that lock.
+		.mutation(async (): Promise<string[]> => {
+			throw new TRPCError({
+				code: "PRECONDITION_FAILED",
+				message:
+					"Fixing certificate conflicts is not available in this build yet. Remove the old certificate in Domains instead.",
+			});
 		}),
 	toggleDashboard: adminProcedure
 		.input(apiEnableDashboard)
