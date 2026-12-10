@@ -753,9 +753,10 @@ export const createDefaultServerTraefikConfig = () => {
 	const serviceURLDefault = `http://${appName}:${process.env.PORT || 3000}`;
 	const config: FileConfig = {
 		http: {
-			routers: isProduction
+			// Traefik rejects an empty `routers: {}` and then loads none of the dynamic files.
+			...(isProduction
 				? {}
-				: { [LOCALHOST_ROUTER_NAME]: { ...LOCALHOST_ROUTER } },
+				: { routers: { [LOCALHOST_ROUTER_NAME]: { ...LOCALHOST_ROUTER } } }),
 			services: {
 				[`${appName}-service-app`]: {
 					loadBalancer: {

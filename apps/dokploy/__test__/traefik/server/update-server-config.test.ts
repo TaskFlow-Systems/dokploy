@@ -191,8 +191,54 @@ describe("default dokploy.docker.localhost router (#5036)", () => {
 		createDefaultServerTraefikConfig();
 
 		const config: FileConfig = loadOrCreateConfig("dokploy");
-		expect(config.http?.routers).toEqual({});
+		expect(config.http?.routers).toBeUndefined();
+		const written = vol.readFileSync(configPath(), "utf8");
+		expect(written).not.toContain("routers");
+		expect(written).not.toContain("dokploy.docker.localhost");
 		expect(config.http?.services?.["dokploy-service-app"]).toEqual(service);
+	});
+
+	test("Leaves an existing dokploy.yml byte for byte as it was", () => {
+		const existing = `# Edited by hand, keep this comment.
+http:
+  routers:
+    dokploy-router-app:
+      rule: Host(\`dokploy.docker.localhost\`) && PathPrefix(\`/\`)
+      service: dokploy-service-app
+      entryPoints:
+        - web # inline comment
+      middlewares:
+        - extra-auth
+  middlewares:
+    extra-auth:
+      basicAuth:
+        users:
+          - "admin:$apr1$hash"
+  services:
+    dokploy-service-app:
+      loadBalancer:
+        servers:
+          - url: http://dokploy:3000
+        passHostHeader: true
+`;
+		vol.reset();
+		vol.mkdirSync(dynamicPath(), { recursive: true });
+		vol.writeFileSync(configPath(), existing);
+
+		createDefaultServerTraefikConfig();
+
+		expect(vol.readFileSync(configPath(), "utf8")).toBe(existing);
+	});
+
+	test("Leaves an existing empty routers map as it was", () => {
+		const existing = "http:\n  routers: {}\n";
+		vol.reset();
+		vol.mkdirSync(dynamicPath(), { recursive: true });
+		vol.writeFileSync(configPath(), existing);
+
+		createDefaultServerTraefikConfig();
+
+		expect(vol.readFileSync(configPath(), "utf8")).toBe(existing);
 	});
 
 	test("Setting a panel domain on a new install creates the router", () => {
