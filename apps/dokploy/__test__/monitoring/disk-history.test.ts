@@ -73,6 +73,9 @@ const readLines = async (file: string) =>
 		.filter(Boolean)
 		.map((line) => JSON.parse(line));
 
+// Each test imports the sampler afresh, and that import now loads most of the server.
+vi.setConfig({ hookTimeout: 30_000 });
+
 describe("disk history sampler", () => {
 	let history: DiskHistoryModule;
 

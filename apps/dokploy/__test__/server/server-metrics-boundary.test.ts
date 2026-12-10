@@ -95,6 +95,8 @@ vi.mock("@dokploy/server", () => ({
 	deleteServer: mocks.deleteServer,
 	findServerById: mocks.findServerById,
 	findServersByUserId: mocks.findServersByUserId,
+	findPlanServersByUserId: mocks.findServersByUserId,
+	findCloudServerByServerId: vi.fn(async () => undefined),
 	findUserById: mocks.findUserById,
 	getAccessibleServerIds: mocks.getAccessibleServerIds,
 	getDokployUrl: mocks.getDokployUrl,
@@ -147,6 +149,8 @@ vi.mock("@dokploy/server/index", () => ({
 	deleteServer: mocks.deleteServer,
 	findServerById: mocks.findServerById,
 	findServersByUserId: mocks.findServersByUserId,
+	findPlanServersByUserId: mocks.findServersByUserId,
+	findCloudServerByServerId: vi.fn(async () => undefined),
 	findUserById: mocks.findUserById,
 	getAccessibleServerIds: mocks.getAccessibleServerIds,
 	getDokployUrl: mocks.getDokployUrl,
@@ -178,6 +182,11 @@ vi.mock("@dokploy/server/index", () => ({
 
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: vi.fn(),
+}));
+
+vi.mock("@dokploy/server/services/sensitive-action", () => ({
+	isSensitiveActionAllowed: vi.fn(async () => true),
+	SENSITIVE_VERIFICATION_REQUIRED: "SENSITIVE_VERIFICATION_REQUIRED",
 }));
 
 vi.mock("@dokploy/server/services/permission", () => ({

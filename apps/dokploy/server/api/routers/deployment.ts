@@ -13,6 +13,7 @@ import {
 	findScheduleById,
 	findVolumeBackupById,
 	getAccessibleServerIds,
+	getScheduleServiceId,
 	IS_CLOUD,
 	markDeploymentOperationDispatched,
 	removeDeployment,
@@ -145,7 +146,9 @@ const assertScheduleDeploymentReadAccess = async (
 		return;
 	}
 
-	const serviceId = schedule.applicationId || schedule.composeId;
+	// By scheduleType, like runCommand: a stray id left on the row must not
+	// pick the service whose access is checked.
+	const serviceId = getScheduleServiceId(schedule);
 	if (serviceId) {
 		await checkServicePermissionAndAccess(ctx, serviceId, {
 			deployment: ["read"],

@@ -9,8 +9,10 @@ import { onWebSocketConnection, readUpgradePathname } from "./connection";
 import { containerBelongsToService } from "./container-ownership";
 import { canAccessDockerLogsWebSocket } from "./docker-permission";
 import { verifyWebSocketOrigin } from "./origin";
+import { hasPlanOverWss } from "./plan";
 import { spawnPty } from "./pty";
 import {
+	auditWssConnection,
 	getShell,
 	isValidContainerId,
 	isValidSearch,
@@ -50,6 +52,11 @@ export const setupDockerContainerLogsWebSocketServer = (
 		const runType = url.searchParams.get("runType");
 		const serviceId = url.searchParams.get("serviceId");
 		const { user, session } = await validateRequest(req);
+		auditWssConnection(ws, req, { user, session });
+		if (!(await hasPlanOverWss(user, session))) {
+			ws.close(4003, "Subscribe to a plan to use Dokploy");
+			return;
+		}
 
 		if (!user || !session) {
 			ws.close();

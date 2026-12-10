@@ -16,6 +16,7 @@ import { redactRcloneCredentials } from "./redact";
 import {
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
+	getBackupFilesInclude,
 	getBackupFolder,
 	getRcloneS3Destination,
 } from "./utils";
@@ -33,7 +34,7 @@ export interface RcloneFile {
 	};
 }
 
-const BACKUP_FILE_NAME = /^[^/.][^/]*\.(sql\.gz|bson\.gz|zip)$/;
+const BACKUP_FILE_NAME = /^[^/.][^/]*\.(sql\.gz|bson\.gz|zip)(\.bin)?$/;
 
 export const getBackupServerId = (backup: BackupSchedule) =>
 	backup.postgres?.serverId ??
@@ -167,8 +168,7 @@ export const listBackupFilesByBackupId = async (
 	return listRcloneBackupObjects({
 		destination,
 		path,
-		include:
-			backup.databaseType === "web-server" ? "*.zip" : "*.{sql.gz,bson.gz}",
+		include: getBackupFilesInclude(backup),
 		serverId,
 	});
 };

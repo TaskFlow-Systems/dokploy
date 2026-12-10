@@ -31,6 +31,11 @@ vi.mock("@dokploy/server", () => ({
 	writeVolumeFile: mocks.writeVolumeFile,
 }));
 
+vi.mock("@dokploy/server/services/sensitive-action", () => ({
+	isSensitiveActionAllowed: vi.fn(async () => true),
+	SENSITIVE_VERIFICATION_REQUIRED: "SENSITIVE_VERIFICATION_REQUIRED",
+}));
+
 vi.mock("@dokploy/server/services/permission", () => ({
 	checkPermission: mocks.checkPermission,
 	findMemberByUserId: mocks.findMemberByUserId,

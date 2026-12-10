@@ -13,6 +13,7 @@
 		"dokploy:build": "bun run --filter './apps/dokploy' build",
 		"dokploy:start": "bun run --filter './apps/dokploy' start",
 		"test": "bun run --filter './apps/dokploy' test",
+		"test:real": "bun run --filter './apps/dokploy' test:real",
 		"server:script": "bun run --filter './packages/server' switch:dev",
 		"server:dev": "bun run --filter './packages/server' dev",
 		"server:build": "bun run --filter './packages/server' build",

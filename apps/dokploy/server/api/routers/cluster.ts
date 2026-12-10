@@ -13,7 +13,11 @@ import { z } from "zod";
 import { audit } from "@/server/api/utils/audit";
 import { assertLocalHostAccess } from "@/server/api/utils/local-host-access";
 import { getLocalServerIp } from "@/server/wss/terminal";
-import { createTRPCRouter, withPermission } from "../trpc";
+import {
+	createTRPCRouter,
+	requireSensitiveVerification,
+	withPermission,
+} from "../trpc";
 
 const dockerNodeIdentifierRegex = /^[a-zA-Z0-9._-]+$/;
 
@@ -75,6 +79,7 @@ export const clusterRouter = createTRPCRouter({
 		}),
 
 	removeWorker: withPermission("server", "delete")
+		.use(requireSensitiveVerification)
 		.input(
 			z.object({
 				nodeId: z.string(),

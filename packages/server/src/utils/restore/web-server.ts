@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import { IS_CLOUD, paths } from "@dokploy/server/constants";
 import type { Destination } from "@dokploy/server/services/destination";
+import { reloginAllRegistries } from "@dokploy/server/services/registry";
 import {
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
@@ -244,6 +245,18 @@ export const restoreWebServerBackup = async (
 			await execAsync(
 				`docker exec ${quoteRestoreShellArg(postgresContainerId)} rm /tmp/database.sql`,
 			);
+
+			// Docker credentials are not part of the backup, restore them from the DB
+			emit("Re-authenticating registries...");
+			try {
+				await reloginAllRegistries(emit);
+			} catch (error) {
+				emit(
+					`Warning: could not re-authenticate registries: ${
+						error instanceof Error ? error.message : "unknown error"
+					}`,
+				);
+			}
 
 			emit("Restore completed successfully!");
 		} finally {

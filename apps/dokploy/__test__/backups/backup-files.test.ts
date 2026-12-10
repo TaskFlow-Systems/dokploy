@@ -184,9 +184,32 @@ describe("listBackupFilesByBackupId", () => {
 		const [serverId, command] = mocks.execAsyncRemote.mock.calls[0] ?? [];
 		expect(serverId).toBe("server-1");
 		expect(command.replace(/\\/g, "")).toContain(
-			"--use-server-modtime --include *.{sql.gz,bson.gz} dokploys3:bucket/pg-app/db/",
+			"--use-server-modtime --include {web-*,[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T_]*}.{sql.gz,bson.gz,sql.gz.bin,bson.gz.bin} dokploys3:bucket/pg-app/db/",
 		);
 		expect(mocks.execAsync).not.toHaveBeenCalled();
+	});
+
+	it("lists plain and encrypted files raw", async () => {
+		mocks.findDestinationById.mockResolvedValue({
+			...destination,
+			encryptionEnabled: true,
+			encryptionKey: "0123456789abcdef",
+		});
+		mocks.execAsync.mockResolvedValue({
+			stdout: JSON.stringify([
+				{ Name: "old.sql.gz", ModTime: "2026-01-01T00:00:00Z" },
+				{ Name: "new.sql.gz.bin", ModTime: "2026-01-02T00:00:00Z" },
+			]),
+			stderr: "",
+		});
+		const files = await listBackupFilesByBackupId(ctx, "backup-1");
+		expect(files.map((file) => file.Name)).toEqual([
+			"new.sql.gz.bin",
+			"old.sql.gz",
+		]);
+		const [command] = mocks.execAsync.mock.calls[0] ?? [];
+		expect(command).not.toContain("--crypt-");
+		expect(command).not.toContain(":crypt:");
 	});
 
 	it("returns an empty list when the folder does not exist", async () => {
@@ -203,15 +226,20 @@ describe("listBackupFilesByBackupId", () => {
 });
 
 describe("getBackupDownloadUrl", () => {
-	it.each(["../x.sql.gz", "a/b.sql.gz", ".hidden.sql.gz", "x.txt"])(
-		"rejects %s",
-		async (fileName) => {
-			await expect(
-				getBackupDownloadUrl(ctx, "backup-1", fileName),
-			).rejects.toMatchObject({ code: "BAD_REQUEST" });
-			expect(mocks.execAsync).not.toHaveBeenCalled();
-		},
-	);
+	it.each([
+		"../x.sql.gz",
+		"a/b.sql.gz",
+		".hidden.sql.gz",
+		"x.txt",
+		"x.bin",
+		"x.sql.gz.bin.bin",
+		"x.tar.bin",
+	])("rejects %s", async (fileName) => {
+		await expect(
+			getBackupDownloadUrl(ctx, "backup-1", fileName),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(mocks.execAsync).not.toHaveBeenCalled();
+	});
 
 	it("returns the presigned url from rclone link", async () => {
 		mocks.execAsync.mockResolvedValue({
@@ -227,6 +255,18 @@ describe("getBackupDownloadUrl", () => {
 		expect(command).toContain("rclone link --expire 15m");
 		expect(command.replace(/\\/g, "")).toContain(
 			"dokploys3:bucket/pg-app/db/x.sql.gz",
+		);
+	});
+
+	it("presigns encrypted files as they are stored", async () => {
+		mocks.execAsync.mockResolvedValue({
+			stdout: "https://s3.local/bucket/pg-app/db/x.sql.gz.bin\n",
+			stderr: "",
+		});
+		await getBackupDownloadUrl(ctx, "backup-1", "x.sql.gz.bin");
+		const [command] = mocks.execAsync.mock.calls[0] ?? [];
+		expect(command.replace(/\\/g, "")).toContain(
+			"dokploys3:bucket/pg-app/db/x.sql.gz.bin",
 		);
 	});
 

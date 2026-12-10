@@ -26,7 +26,11 @@ import {
 	apiUpdateRegistry,
 	registry,
 } from "@/server/db/schema";
-import { createTRPCRouter, withPermission } from "../trpc";
+import {
+	createTRPCRouter,
+	requireSensitiveVerification,
+	withPermission,
+} from "../trpc";
 
 const assertRegistryServerAccess = async (
 	ctx: {
@@ -94,6 +98,7 @@ const sanitizeRegistryTestError = (
 
 export const registryRouter = createTRPCRouter({
 	create: withPermission("registry", "create")
+		.use(requireSensitiveVerification)
 		.input(apiCreateRegistry)
 		.mutation(async ({ ctx, input }) => {
 			assertCloudRegistryTestServer(input.serverId);
@@ -108,6 +113,7 @@ export const registryRouter = createTRPCRouter({
 			return redactSecretFields(reg, ["password"]);
 		}),
 	remove: withPermission("registry", "delete")
+		.use(requireSensitiveVerification)
 		.input(apiRemoveRegistry)
 		.mutation(async ({ ctx, input }) => {
 			const registry = await findRegistryById(input.registryId);
@@ -128,6 +134,7 @@ export const registryRouter = createTRPCRouter({
 			]);
 		}),
 	update: withPermission("registry", "update")
+		.use(requireSensitiveVerification)
 		.input(apiUpdateRegistry)
 		.mutation(async ({ input, ctx }) => {
 			const { registryId, ...rest } = input;

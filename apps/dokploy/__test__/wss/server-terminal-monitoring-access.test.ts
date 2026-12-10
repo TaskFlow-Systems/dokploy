@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@dokploy/server", () => ({
+	isAuditStreamEnabled: () => false,
 	IS_CLOUD: false,
 	docker: {
 		listContainers: mocks.listContainers,

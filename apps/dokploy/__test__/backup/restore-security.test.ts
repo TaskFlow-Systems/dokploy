@@ -161,6 +161,11 @@ vi.mock("@dokploy/server/services/destination", () => ({
 	findDestinationById: mocks.findDestinationById,
 }));
 
+vi.mock("@dokploy/server/services/sensitive-action", () => ({
+	isSensitiveActionAllowed: vi.fn(async () => true),
+	SENSITIVE_VERIFICATION_REQUIRED: "SENSITIVE_VERIFICATION_REQUIRED",
+}));
+
 vi.mock("@dokploy/server/services/permission", () => ({
 	checkPermission: mocks.checkPermission,
 	checkServicePermissionAndAccess: mocks.checkServicePermissionAndAccess,

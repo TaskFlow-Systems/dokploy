@@ -19,7 +19,7 @@ vi.mock("@dokploy/server/utils/process/execAsync", async (importOriginal) => {
 		...actual,
 		execAsyncRemote: vi.fn(async (_serverId: string, command: string) => {
 			await delay();
-			const file = command.match(/^cat '?([^']+)'?$/)?.[1];
+			const file = command.match(/cat '?([^';\s]+)/)?.[1];
 			return { stdout: (file && remoteFiles.get(file)) || "", stderr: "" };
 		}),
 		writeFileRemote: vi.fn(
@@ -30,6 +30,12 @@ vi.mock("@dokploy/server/utils/process/execAsync", async (importOriginal) => {
 		),
 	};
 });
+
+// Loading the real cloud-server service while execAsync is being mocked pulls
+// the traefik helpers in through an import cycle, bound to the unmocked module.
+vi.mock("@dokploy/server/services/cloud-server", () => ({
+	isNotCloudServer: vi.fn(),
+}));
 
 const appName = "race-app";
 

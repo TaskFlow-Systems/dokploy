@@ -75,6 +75,7 @@ describe("schedule command boundary", () => {
 	it("quotes remote application docker exec command and log paths", async () => {
 		mocks.findScheduleById.mockResolvedValue({
 			appName: "schedule-one",
+			applicationId: "application-1",
 			application: { appName: "app-one", serverId: "server-1" },
 			command: "echo 'done'; touch /tmp/pwn $(id)",
 			shellType: "bash",
@@ -165,6 +166,7 @@ describe("schedule command boundary", () => {
 	it("runs only the container command for application schedules", async () => {
 		mocks.findScheduleById.mockResolvedValue({
 			appName: "schedule-one",
+			applicationId: "application-1",
 			application: { appName: "app-one", serverId: null },
 			command: "echo done",
 			shellType: "sh",

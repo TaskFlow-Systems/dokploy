@@ -60,6 +60,11 @@ vi.mock("@dokploy/server/db", () => ({
 	db: dbMocks,
 }));
 
+vi.mock("@dokploy/server/services/sensitive-action", () => ({
+	isSensitiveActionAllowed: vi.fn(async () => true),
+	SENSITIVE_VERIFICATION_REQUIRED: "SENSITIVE_VERIFICATION_REQUIRED",
+}));
+
 vi.mock("@dokploy/server/services/permission", () => ({
 	addNewEnvironment: vi.fn(),
 	checkEnvironmentAccess: permissionMocks.checkEnvironmentAccess,
@@ -413,9 +418,12 @@ describe("environment secret boundary", () => {
 			expect.anything(),
 			{ environmentEnvVars: ["read", "write"] },
 		);
-		expect(serverMocks.duplicateEnvironment).toHaveBeenCalledWith({
-			environmentId: "env-1",
-			name: "copy",
-		});
+		expect(serverMocks.duplicateEnvironment).toHaveBeenCalledWith(
+			{
+				environmentId: "env-1",
+				name: "copy",
+			},
+			"user-1",
+		);
 	});
 });

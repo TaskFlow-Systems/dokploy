@@ -34,6 +34,7 @@ vi.mock("@dokploy/server/db", () => ({
 			applications: { findFirst: vi.fn() },
 			compose: { findFirst: vi.fn() },
 			previewDeployments: { findFirst: vi.fn() },
+			registry: { findMany: vi.fn().mockResolvedValue([]) },
 			server: {
 				findFirst: vi.fn().mockResolvedValue({ buildTimeoutMinutes: 60 }),
 			},

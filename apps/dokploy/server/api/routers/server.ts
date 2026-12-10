@@ -5,6 +5,9 @@ import {
 	createSshKey,
 	defaultCommand,
 	deleteServer,
+	findCloudServerByServerId,
+	findCloudServerIds,
+	findPlanServersByUserId,
 	findServerById,
 	findUserById,
 	generateSSHKey,
@@ -34,6 +37,7 @@ import {
 	UPDATABLE_COMPONENTS,
 	updateServerById,
 	updateServerComponents,
+	updateUser,
 } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
 import {
@@ -57,6 +61,7 @@ import { updateServersBasedOnQuantity } from "@/pages/api/stripe/webhook";
 import {
 	createTRPCRouter,
 	protectedProcedure,
+	requireSensitiveVerification,
 	withPermission,
 } from "@/server/api/trpc";
 import { audit } from "@/server/api/utils/audit";
@@ -74,7 +79,6 @@ import {
 	mariadb,
 	mongo,
 	mysql,
-	organization,
 	postgres,
 	redis,
 	server,
@@ -83,6 +87,7 @@ import { assertBuildsConcurrencyAllowed } from "@/server/queues/concurrency";
 import {
 	canOwnerCreateMoreServers,
 	createServerWithSideEffects,
+	readServerSetupLog,
 } from "@/server/utils/connect-server";
 import { applyDockerCleanupSchedule } from "@/server/utils/docker-cleanup";
 import { cancelScheduleJobsByOwner } from "@/server/utils/schedule-jobs";
@@ -286,11 +291,15 @@ export const serverRouter = createTRPCRouter({
 	generateConnectCommand: withPermission("server", "create")
 		.input(apiGenerateConnectCommand)
 		.mutation(async ({ ctx, input }) => {
+			const onboarding = IS_CLOUD && input.onboarding;
 			if (!(await canOwnerCreateMoreServers(ctx.user.ownerId))) {
 				throw new TRPCError({
 					code: "BAD_REQUEST",
 					message: "You cannot create more servers",
 				});
+			}
+			if (onboarding) {
+				await updateUser(ctx.user.id, { serverConnectFailure: null });
 			}
 			const organizationId = ctx.session.activeOrganizationId;
 			const keys = await generateSSHKey("ed25519");
@@ -316,6 +325,7 @@ export const serverRouter = createTRPCRouter({
 					expiresAt,
 					serverType: input.serverType,
 					enableDockerCleanup: input.enableDockerCleanup,
+					onboarding,
 				},
 				keys.privateKey,
 			);
@@ -335,6 +345,31 @@ export const serverRouter = createTRPCRouter({
 			return connected ?? null;
 		}),
 
+	connectFailure: withPermission("server", "create").query(async ({ ctx }) => {
+		const currentUser = await findUserById(ctx.user.id);
+		return currentUser.serverConnectFailure;
+	}),
+
+	setupLog: withPermission("server", "read")
+		.input(apiFindOneServer)
+		.query(async ({ ctx, input }) => {
+			const target = await findServerById(input.serverId);
+			if (target.organizationId !== ctx.session.activeOrganizationId) {
+				throw new TRPCError({
+					code: "UNAUTHORIZED",
+					message: "You are not authorized to access this server",
+				});
+			}
+			const accessibleIds = await getAccessibleServerIds(ctx.session);
+			if (!accessibleIds.has(input.serverId)) {
+				throw new TRPCError({
+					code: "UNAUTHORIZED",
+					message: "You are not authorized to access this server",
+				});
+			}
+			return readServerSetupLog(input.serverId);
+		}),
+
 	one: withPermission("server", "read")
 		.input(apiFindOneServer)
 		.query(async ({ input, ctx }) => {
@@ -347,7 +382,10 @@ export const serverRouter = createTRPCRouter({
 				});
 			}
 
-			return redactServer(server);
+			return {
+				...redactServer(server),
+				isCloudServer: !!(await findCloudServerByServerId(server.serverId)),
+			};
 		}),
 	getDefaultCommand: withPermission("server", "read")
 		.input(apiFindOneServer)
@@ -412,7 +450,12 @@ export const serverRouter = createTRPCRouter({
 			.orderBy(desc(server.createdAt))
 			.groupBy(server.serverId);
 
-		return redactServers(result.filter((s) => accessibleIds.has(s.serverId)));
+		const cloudServerIds = await findCloudServerIds(
+			ctx.session.activeOrganizationId,
+		);
+		return redactServers(
+			result.filter((s) => accessibleIds.has(s.serverId)),
+		).map((s) => ({ ...s, isCloudServer: cloudServerIds.has(s.serverId) }));
 	}),
 	allForPermissions: withPermission("member", "update")
 		.use(async ({ ctx, next }) => {
@@ -438,16 +481,8 @@ export const serverRouter = createTRPCRouter({
 			});
 		}),
 	count: protectedProcedure.query(async ({ ctx }) => {
-		const organizations = await db.query.organization.findMany({
-			where: eq(organization.ownerId, ctx.user.id),
-			with: {
-				servers: true,
-			},
-		});
-
-		const servers = organizations.flatMap((org) => org.servers);
-
-		return servers.length ?? 0;
+		const servers = await findPlanServersByUserId(ctx.user.id);
+		return servers.length;
 	}),
 	withSSHKey: protectedProcedure.query(async ({ ctx }) => {
 		const accessibleIds = await getAccessibleServerIds(ctx.session);
@@ -834,11 +869,27 @@ export const serverRouter = createTRPCRouter({
 			}
 		}),
 	remove: withPermission("server", "delete")
+		.use(requireSensitiveVerification)
 		.input(apiRemoveServer)
 		.mutation(async ({ input, ctx }) => {
 			try {
 				await assertServerAccess(ctx, input.serverId);
 				const currentServer = await findServerById(input.serverId);
+				if (currentServer.organizationId !== ctx.session.activeOrganizationId) {
+					throw new TRPCError({
+						code: "UNAUTHORIZED",
+						message: "You are not authorized to delete this server",
+					});
+				}
+
+				if (await findCloudServerByServerId(input.serverId)) {
+					throw new TRPCError({
+						code: "BAD_REQUEST",
+						message:
+							"This server is a Cloud Server. Terminate it from Billing → Cloud Servers.",
+					});
+				}
+
 				const activeServers = await haveActiveServices(input.serverId);
 
 				if (activeServers) {
@@ -895,6 +946,22 @@ export const serverRouter = createTRPCRouter({
 						message: "Server is inactive",
 					});
 				}
+
+				// Connection settings belong to the droplet; changing them would orphan the server the customer pays for.
+				if (
+					(await findCloudServerByServerId(input.serverId)) &&
+					(input.ipAddress !== server.ipAddress ||
+						input.port !== server.port ||
+						input.username !== server.username ||
+						input.sshKeyId !== server.sshKeyId)
+				) {
+					throw new TRPCError({
+						code: "BAD_REQUEST",
+						message:
+							"The IP, port, username and SSH key of a Cloud Server can't be changed.",
+					});
+				}
+
 				await assertServerSshKeyUseAllowed(ctx, input.sshKeyId);
 				if (input.command !== undefined) {
 					await assertServerExecuteAllowed(ctx);

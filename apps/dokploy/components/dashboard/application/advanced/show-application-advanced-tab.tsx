@@ -1,4 +1,5 @@
 import { ShowClusterSettings } from "@/components/dashboard/application/advanced/cluster/show-cluster-settings";
+import { ShowHighAvailability } from "@/components/dashboard/application/advanced/cluster/show-high-availability";
 import { AddCommand } from "@/components/dashboard/application/advanced/general/add-command";
 import { ShowPorts } from "@/components/dashboard/application/advanced/ports/show-port";
 import { ShowRedirects } from "@/components/dashboard/application/advanced/redirects/show-redirects";
@@ -16,6 +17,7 @@ export const ShowApplicationAdvancedTab = ({
 }) => (
 	<>
 		<AddCommand applicationId={applicationId} />
+		<ShowHighAvailability applicationId={applicationId} />
 		<ShowClusterSettings id={applicationId} type="application" />
 		<ShowBuildServer applicationId={applicationId} />
 		<ShowResources id={applicationId} type="application" />

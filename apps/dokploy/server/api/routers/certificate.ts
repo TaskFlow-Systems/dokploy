@@ -2,6 +2,7 @@ import {
 	assertServerAccess,
 	createCertificate,
 	findCertificateById,
+	findShadowedHostsSafely,
 	getAccessibleServerIds,
 	IS_CLOUD,
 	removeCertificateById,
@@ -64,7 +65,13 @@ export const certificateRouter = createTRPCRouter({
 				resourceId: cert.certificateId,
 				resourceName: cert.name,
 			});
-			return redactSecretFields(cert, ["privateKey"]);
+			return {
+				...redactSecretFields(cert, ["privateKey"]),
+				certificateConflicts: await findShadowedHostsSafely(
+					cert.serverId ?? null,
+					{ organizationId: ctx.session.activeOrganizationId },
+				),
+			};
 		}),
 
 	one: withPermission("certificate", "read")
@@ -141,6 +148,12 @@ export const certificateRouter = createTRPCRouter({
 				delete updates.privateKey;
 			}
 			const updated = await updateCertificate(input.certificateId, updates);
-			return redactSecretFields(updated, ["privateKey"]);
+			return {
+				...redactSecretFields(updated, ["privateKey"]),
+				certificateConflicts: await findShadowedHostsSafely(
+					updated.serverId ?? null,
+					{ organizationId: ctx.session.activeOrganizationId },
+				),
+			};
 		}),
 });

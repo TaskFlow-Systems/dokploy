@@ -66,6 +66,7 @@ import {
 } from "./deployment";
 import { generateApplyPatchesCommand } from "./patch";
 import { validUniqueServerAppName } from "./project";
+import { loginOrganizationRegistries } from "./registry";
 export type Compose = typeof compose.$inferSelect;
 
 export class ExactDeploymentFinalizationError extends Error {
@@ -207,6 +208,7 @@ export const findComposeById = async (composeId: string) => {
 						columns: {
 							accessKey: false,
 							secretAccessKey: false,
+							encryptionKey: false,
 						},
 					},
 					deployments: true,
@@ -624,6 +626,11 @@ export const deployCompose = async ({
 			await runBuildCommand(downWithLog);
 		}
 
+		await loginOrganizationRegistries(
+			compose.environment.project.organizationId,
+			compose.serverId,
+			deployment.logPath,
+		);
 		command = "set -e;";
 		if (operation) {
 			const currentCompose = await findComposeById(composeId);
@@ -765,6 +772,11 @@ export const rebuildCompose = async ({
 			await runBuildCommand(downWithLog);
 		}
 
+		await loginOrganizationRegistries(
+			compose.environment.project.organizationId,
+			compose.serverId,
+			deployment.logPath,
+		);
 		command = "set -e;";
 		command += await getBuildComposeCommand(compose);
 		commandWithLog = `(${command}) >> ${deployment.logPath} 2>&1`;

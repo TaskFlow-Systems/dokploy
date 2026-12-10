@@ -22,6 +22,8 @@ import {
 	HealthCheckSwarmSchema,
 	type LabelsSwarm,
 	LabelsSwarmSchema,
+	type LogDriverSwarm,
+	LogDriverSwarmSchema,
 	type NetworkSwarm,
 	NetworkSwarmSchema,
 	type PlacementSwarm,
@@ -44,6 +46,7 @@ import {
 	DATABASE_PASSWORD_REGEX,
 	encryptedText,
 	generateAppName,
+	optionalShmSizeSchema,
 } from "./utils";
 
 export const mariadb = pgTable("mariadb", {
@@ -70,6 +73,7 @@ export const mariadb = pgTable("mariadb", {
 	memoryLimit: text("memoryLimit"),
 	cpuReservation: text("cpuReservation"),
 	cpuLimit: text("cpuLimit"),
+	shmSize: text("shmSize"),
 	//
 	externalPort: integer("externalPort"),
 	applicationStatus: applicationStatus("applicationStatus")
@@ -85,6 +89,7 @@ export const mariadb = pgTable("mariadb", {
 	networkSwarm: json("networkSwarm").$type<NetworkSwarm[]>(),
 	stopGracePeriodSwarm: bigint("stopGracePeriodSwarm", { mode: "number" }),
 	endpointSpecSwarm: json("endpointSpecSwarm").$type<EndpointSpecSwarm>(),
+	logDriverSwarm: json("logDriverSwarm").$type<LogDriverSwarm>(),
 	ulimitsSwarm: json("ulimitsSwarm").$type<UlimitsSwarm>(),
 	replicas: integer("replicas").default(1).notNull(),
 	createdAt: text("createdAt")
@@ -94,6 +99,7 @@ export const mariadb = pgTable("mariadb", {
 	environmentId: text("environmentId")
 		.notNull()
 		.references(() => environments.environmentId, { onDelete: "cascade" }),
+	assignedTo: text("assignedTo"),
 	serverId: text("serverId").references(() => server.serverId, {
 		onDelete: "cascade",
 	}),
@@ -148,6 +154,7 @@ const createSchema = createInsertSchema(mariadb, {
 	memoryLimit: z.string().nullable().optional(),
 	cpuReservation: z.string().nullable().optional(),
 	cpuLimit: z.string().nullable().optional(),
+	shmSize: optionalShmSizeSchema.nullable(),
 	environmentId: z.string(),
 	applicationStatus: z.enum(["idle", "running", "done", "error"]).optional(),
 	externalPort: z.number().nullable().optional(),
@@ -163,6 +170,7 @@ const createSchema = createInsertSchema(mariadb, {
 	networkSwarm: NetworkSwarmSchema.nullable().optional(),
 	stopGracePeriodSwarm: z.number().nullable().optional(),
 	endpointSpecSwarm: EndpointSpecSwarmSchema.nullable().optional(),
+	logDriverSwarm: LogDriverSwarmSchema.nullable().optional(),
 	ulimitsSwarm: UlimitsSwarmSchema.nullable().optional(),
 	networkIds: z.array(z.string()).nullable().optional(),
 	detachDokployNetwork: z.boolean().optional(),
@@ -225,7 +233,7 @@ export const apiUpdateMariaDB = createSchema
 		mariadbId: z.string().min(1),
 		dockerImage: z.string().optional(),
 	})
-	.omit({ serverId: true, environmentId: true });
+	.omit({ serverId: true, environmentId: true, assignedTo: true });
 
 export const apiRebuildMariadb = createSchema
 	.pick({

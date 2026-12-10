@@ -730,9 +730,19 @@ export const initializeTraefikService = async ({
 	}
 };
 
+const LOCALHOST_ROUTER_NAME = "dokploy-router-app";
+const LOCALHOST_ROUTER = {
+	rule: "Host(`dokploy.docker.localhost`) && PathPrefix(`/`)",
+	service: "dokploy-service-app",
+	entryPoints: ["web"],
+};
+
+// An existing dokploy.yml is never read or rewritten here: it may carry the
+// owner's own edits, and a rewrite at start would drop its comments.
 export const createDefaultServerTraefikConfig = () => {
 	const { DYNAMIC_TRAEFIK_PATH } = paths();
 	const configFilePath = path.join(DYNAMIC_TRAEFIK_PATH, "dokploy.yml");
+	const isProduction = process.env.NODE_ENV === "production";
 
 	if (existsSync(configFilePath)) {
 		console.log("Default traefik config already exists");
@@ -743,13 +753,9 @@ export const createDefaultServerTraefikConfig = () => {
 	const serviceURLDefault = `http://${appName}:${process.env.PORT || 3000}`;
 	const config: FileConfig = {
 		http: {
-			routers: {
-				[`${appName}-router-app`]: {
-					rule: `Host(\`${appName}.docker.localhost\`) && PathPrefix(\`/\`)`,
-					service: `${appName}-service-app`,
-					entryPoints: ["web"],
-				},
-			},
+			routers: isProduction
+				? {}
+				: { [LOCALHOST_ROUTER_NAME]: { ...LOCALHOST_ROUTER } },
 			services: {
 				[`${appName}-service-app`]: {
 					loadBalancer: {

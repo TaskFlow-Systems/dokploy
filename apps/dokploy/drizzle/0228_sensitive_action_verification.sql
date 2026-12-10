@@ -1,0 +1,2 @@
+ALTER TABLE "organization" ADD COLUMN IF NOT EXISTS "require_sensitive_action_verification" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "session" ADD COLUMN IF NOT EXISTS "sensitive_verified_at" timestamp;

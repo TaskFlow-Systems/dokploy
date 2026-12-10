@@ -21,6 +21,8 @@ import { WebSocketServer } from "ws";
 import { rejectApiKeySession } from "./api-key";
 import { onWebSocketConnection, readUpgradePathname } from "./connection";
 import { verifyWebSocketOrigin } from "./origin";
+import { hasPlanOverWss } from "./plan";
+import { auditWssConnection } from "./utils";
 
 const getDeploymentLogPathRoot = (
 	deployment: Awaited<ReturnType<typeof findDeploymentById>>,
@@ -115,6 +117,11 @@ export const setupDeploymentLogsWebSocketServer = (
 		const logPath = url.searchParams.get("logPath");
 		const deploymentId = url.searchParams.get("deploymentId");
 		const { user, session } = await validateRequest(req);
+		auditWssConnection(ws, req, { user, session });
+		if (!(await hasPlanOverWss(user, session))) {
+			ws.close(4003, "Subscribe to a plan to use Dokploy");
+			return;
+		}
 
 		// Client may have disconnected during the await; a later close handler would never fire.
 		if (ws.readyState !== ws.OPEN) {

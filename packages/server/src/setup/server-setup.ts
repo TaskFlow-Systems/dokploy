@@ -1,3 +1,4 @@
+import { createWriteStream } from "node:fs";
 import path from "node:path";
 import { IS_CLOUD, paths } from "@dokploy/server/constants";
 import { getDokployUrl } from "@dokploy/server/services/admin";
@@ -59,7 +60,7 @@ export const slugify = (text: string | undefined) => {
 
 export const serverSetup = async (
 	serverId: string,
-	onData?: (data: any) => void,
+	onLog?: (data: any) => void,
 ) => {
 	const server = await findServerById(serverId);
 	await assertServerDestinationAllowed(server);
@@ -76,6 +77,15 @@ export const serverSetup = async (
 		title: "Setup Server",
 		description: "Setup Server",
 	});
+
+	// Kept on disk too: a setup started by the connect command has no client
+	// listening, and the onboarding screen reads its progress from here.
+	const logFile = createWriteStream(deployment.logPath, { flags: "a" });
+	logFile.on("error", () => {});
+	const onData = (data: any) => {
+		logFile.write(String(data));
+		onLog?.(data);
+	};
 
 	try {
 		const isBuildServer = server.serverType === "build";
@@ -113,12 +123,15 @@ export const serverSetup = async (
 		await updateDeploymentStatus(deployment.deploymentId, "done");
 
 		onData?.("\nSetup Server: ✅\n");
+		return true;
 	} catch (err) {
 		console.log(err);
 
 		await updateDeploymentStatus(deployment.deploymentId, "error");
 		onData?.(`${err} ❌\n`);
 		throw err;
+	} finally {
+		logFile.end();
 	}
 };
 
@@ -254,6 +267,7 @@ ${buildProbeShieldInstallStep()}
 
 echo -e "10. Setting up Traefik Instance"
 ${createTraefikInstance()}
+${enableTraefikBootStart()}
 
 echo -e "11. Installing Nixpacks"
 ${installNixpacks()}
@@ -915,6 +929,31 @@ ${installScriptDownload({ label, name, urls, outcome: `${label} was not installe
 			exit 1
 		fi
 		rm -f "$${name}_installer"
+`;
+
+// Docker can start dokploy-traefik at boot before swarm has created
+// dokploy-network; that start fails once and is never retried (#5960).
+export const enableTraefikBootStart = () => `
+	if [ -d /run/systemd/system ]; then
+		$SUDO_CMD tee /etc/systemd/system/dokploy-traefik.service > /dev/null <<'EOF'
+[Unit]
+Description=Start dokploy-traefik once the swarm network exists
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'for i in $$(seq 1 90); do if docker network inspect dokploy-network >/dev/null 2>&1; then docker start dokploy-traefik >/dev/null 2>&1 && exit 0; fi; sleep 2; done; exit 1'
+
+[Install]
+WantedBy=multi-user.target
+EOF
+		$SUDO_CMD systemctl daemon-reload
+		$SUDO_CMD systemctl enable dokploy-traefik.service > /dev/null 2>&1
+		echo "Traefik start at boot enabled ✅"
+	else
+		echo "Traefik start at boot skipped, systemd not found"
+	fi
 `;
 
 const installNixpacks = () => `

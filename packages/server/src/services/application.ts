@@ -11,6 +11,7 @@ import {
 	type ApplicationNested,
 	getBuildCommand,
 	getImageName,
+	type MechanizeOptions,
 	mechanizeDockerContainer,
 	resolvePushedImageRef,
 	waitForApplicationRollout,
@@ -61,6 +62,7 @@ import { generateApplyPatchesCommand } from "./patch";
 import {
 	findPreviewDeploymentById,
 	updatePreviewDeployment,
+	withPreviewDeploymentLock,
 } from "./preview-deployment";
 import { validUniqueServerAppName } from "./project";
 export type Application = typeof applications.$inferSelect;
@@ -279,20 +281,37 @@ const resolveDigestPinForRollout = async (
 	return undefined;
 };
 
+/**
+ * Resolves to `false` when a preview was removed while it was building: its
+ * service is then neither created nor updated, so there is no rollout to wait
+ * for, and the removal has already taken the preview's deployments.
+ */
 const rollOutApplication = async (
 	application: ApplicationNested,
 	logPath: string,
 	buildServerId: string | null,
+	previewDeploymentId?: string,
 ) => {
 	const imageOverride = await resolveDigestPinForRollout(
 		application,
 		logPath,
 		buildServerId,
 	);
-	await mechanizeDockerContainer(
+	// The removal of a preview takes the same row lock around its service
+	// removal, so a build that ends during a removal cannot create the service
+	// again after it was removed.
+	const withServiceMutation = previewDeploymentId
+		? (mutate: () => Promise<true>) =>
+				withPreviewDeploymentLock(previewDeploymentId, mutate)
+		: undefined;
+	const options: MechanizeOptions = {};
+	if (imageOverride) options.imageOverride = imageOverride;
+	if (withServiceMutation) options.withServiceMutation = withServiceMutation;
+	const applied = await mechanizeDockerContainer(
 		application,
-		imageOverride ? { imageOverride } : undefined,
+		Object.keys(options).length > 0 ? options : undefined,
 	);
+	if (applied === false) return false;
 	await appendToBuildLog(
 		buildServerId,
 		logPath,
@@ -304,6 +323,7 @@ const rollOutApplication = async (
 		logPath,
 		"The service runs the new version ✅",
 	);
+	return true;
 };
 
 // `reload` replaces the task like a deployment does. Without the wait a reload
@@ -638,7 +658,13 @@ export const deployPreviewApplication = async ({
 				application.appName,
 			);
 			await runBuildCommand(commandWithLog);
-			await rollOutApplication(application, deployment.logPath, serverId);
+			const isActive = await rollOutApplication(
+				application,
+				deployment.logPath,
+				serverId,
+				previewDeploymentId,
+			);
+			if (!isActive) return false;
 		}
 		await updateDeploymentStatus(deployment.deploymentId, "done");
 		await updatePreviewDeployment(previewDeploymentId, {
@@ -731,7 +757,13 @@ export const rebuildPreviewApplication = async ({
 			application.appName,
 		);
 		await runBuildCommand(commandWithLog);
-		await rollOutApplication(application, deployment.logPath, serverId);
+		const isActive = await rollOutApplication(
+			application,
+			deployment.logPath,
+			serverId,
+			previewDeploymentId,
+		);
+		if (!isActive) return false;
 
 		await updateDeploymentStatus(deployment.deploymentId, "done");
 		await updatePreviewDeployment(previewDeploymentId, {

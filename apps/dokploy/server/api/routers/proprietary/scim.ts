@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import { auth } from "@dokploy/server/lib/auth";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { createTRPCRouter, enterpriseProcedure } from "@/server/api/trpc";
+import {
+	createTRPCRouter,
+	enterpriseProcedure,
+	requireSensitiveVerification,
+} from "@/server/api/trpc";
 
 const SCIM_SCOPES = [
 	"scim.users.read",
@@ -68,6 +72,7 @@ export const scimRouter = createTRPCRouter({
 		}
 	}),
 	createConnection: enterpriseProcedure
+		.use(requireSensitiveVerification)
 		.input(z.object({ expiresInDays: expiresInDaysSchema }))
 		.mutation(async ({ ctx, input }) => {
 			ctx.res.setHeader("Cache-Control", "no-store");
@@ -92,6 +97,7 @@ export const scimRouter = createTRPCRouter({
 			}
 		}),
 	rotateCredential: enterpriseProcedure
+		.use(requireSensitiveVerification)
 		.input(
 			z.object({
 				connectionId: connectionIdSchema,
@@ -143,6 +149,7 @@ export const scimRouter = createTRPCRouter({
 			}
 		}),
 	decommissionConnection: enterpriseProcedure
+		.use(requireSensitiveVerification)
 		.input(z.object({ connectionId: connectionIdSchema }))
 		.mutation(async ({ ctx, input }) => {
 			try {
