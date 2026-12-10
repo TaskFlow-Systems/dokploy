@@ -6,6 +6,7 @@ import { keepLatestNBackups } from "@dokploy/server/utils/backups";
 import {
 	getBackupFileName,
 	getBackupFilesInclude,
+	getBackupFolder,
 	getMysqlBackupCommand,
 	normalizeS3Path,
 } from "@dokploy/server/utils/backups/utils";
@@ -163,6 +164,26 @@ describe("getBackupFilesInclude", () => {
 				databaseType: "web-server",
 			} as never),
 		).toBe("{*.zip,*.zip.bin}");
+	});
+});
+
+describe("getBackupFolder", () => {
+	test("puts the service appName before the normalized prefix", () => {
+		expect(
+			getBackupFolder({
+				appName: "backup-a",
+				prefix: " /daily/reports/ ",
+				postgres: { appName: "postgres-app" },
+			} as never),
+		).toBe("postgres-app/daily/reports/");
+		expect(
+			getBackupFolder({
+				appName: "backup-a",
+				prefix: "/",
+				compose: { appName: "compose-app" },
+				serviceName: "db",
+			} as never),
+		).toBe("compose-app_db/");
 	});
 });
 
