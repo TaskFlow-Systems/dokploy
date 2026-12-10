@@ -27,19 +27,29 @@ vi.mock("@dokploy/server", () => ({
 	isAuditStreamEnabled: () => false,
 	IS_CLOUD: false,
 	docker: { listContainers: vi.fn(async () => []) },
+	emitAuditEvent: vi.fn(),
 	execAsync: mocks.execAsync,
+	execInSandbox: vi.fn(),
+	findAccessibleSandbox: vi.fn(),
 	findDeploymentById: vi.fn(),
 	findServerById: mocks.findServerById,
 	getAccessibleServerIds: vi.fn(async () => new Set()),
 	getHostSystemStats: mocks.getHostSystemStats,
 	getLastAdvancedStatsFile: vi.fn(async () => ({})),
 	recordAdvancedStats: vi.fn(async () => {}),
+	redactAuditValue: vi.fn((value: unknown) => value),
+	requestAuditFields: vi.fn(() => ({})),
 	resolveTrustedOriginsForAuthRequest: vi.fn(async () => []),
 	validateRequest: mocks.validateRequest,
 }));
 
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: mocks.validateRequest,
+}));
+
+// Off by default, and then its server registers nothing to test.
+vi.mock("@dokploy/server/lib/sandbox-flag", () => ({
+	SANDBOXES_ENABLED: true,
 }));
 
 vi.mock("@dokploy/server/services/deployment-log-access", () => ({
@@ -141,6 +151,9 @@ const { setupDrawerLogsWebSocketServer } = await import(
 const { setupDeploymentLogsWebSocketServer } = await import(
 	"../../server/wss/listen-deployment"
 );
+const { setupSandboxExecWebSocketServer } = await import(
+	"../../server/wss/sandbox-exec"
+);
 const { setupTerminalWebSocketServer } = await import(
 	"../../server/wss/terminal"
 );
@@ -171,8 +184,8 @@ const CONTAINER_TERMINAL =
 const CONTAINER_LOGS =
 	"/docker-container-logs?containerId=abcdef123456&serverId=server-1";
 
-// Each path with what its client can read: the stats and tRPC clients parse
-// every message as JSON, so plain text would only throw there.
+// Each path with what its client can read: the stats, tRPC and sandbox clients
+// parse every message as JSON, so plain text would only throw there.
 const SOCKETS = [
 	[TERMINAL, "text"],
 	[CONTAINER_TERMINAL, "text"],
@@ -180,6 +193,7 @@ const SOCKETS = [
 	["/listen-deployment?deploymentId=deployment-1", "text"],
 	["/listen-docker-stats-monitoring?appName=web", "json"],
 	["/drawer-logs", "json"],
+	["/sandbox-exec?sandboxId=sandbox-1", "json"],
 ] as const;
 
 const never = () => new Promise<never>(() => {});
@@ -265,6 +279,7 @@ describe("websocket handler failures", () => {
 		setupDockerContainerTerminalWebSocketServer(server);
 		setupTerminalWebSocketServer(server);
 		setupDockerStatsMonitoringSocketServer(server);
+		setupSandboxExecWebSocketServer(server);
 		closeUnknownUpgradePaths(server, { dev: false });
 		await new Promise<void>((resolve) => {
 			server.listen(0, "127.0.0.1", () => resolve());

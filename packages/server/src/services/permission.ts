@@ -26,6 +26,7 @@ import {
 	ownerRole,
 	statements,
 } from "../lib/access-control";
+import { SANDBOXES_ENABLED } from "../lib/sandbox-flag";
 
 type Statements = typeof statements;
 type Resource = keyof Statements;
@@ -92,6 +93,13 @@ export const checkPermission = async (
 	ctx: PermissionCtx,
 	permissions: Permissions,
 ) => {
+	if (!SANDBOXES_ENABLED && "sandbox" in permissions) {
+		throw new TRPCError({
+			code: "FORBIDDEN",
+			message: "Sandboxes are disabled on this panel",
+		});
+	}
+
 	const { id: userId } = ctx.user;
 	const { activeOrganizationId: organizationId } = ctx.session;
 	const memberRecord = await findMemberByUserId(userId, organizationId);
@@ -304,6 +312,10 @@ export const resolvePermissions = async (
 	for (const [resource, actions] of Object.entries(statements)) {
 		const resourcePerms = {} as Record<string, boolean>;
 		for (const action of actions) {
+			if (resource === "sandbox" && !SANDBOXES_ENABLED) {
+				resourcePerms[action] = false;
+				continue;
+			}
 			if (isPrivilegedRole && enterpriseOnlyResources.has(resource)) {
 				resourcePerms[action] = true;
 				continue;

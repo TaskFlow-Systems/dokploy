@@ -8,10 +8,13 @@ import {
 	requestAuditFields,
 	validateRequest,
 } from "@dokploy/server";
+import { SANDBOXES_ENABLED } from "@dokploy/server/lib/sandbox-flag";
 import { checkPermission } from "@dokploy/server/services/permission";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 import { apiExecSandbox, SANDBOX_DEFAULTS } from "@/server/db/schema";
+import { onJsonWebSocketConnection, readUpgradePathname } from "./connection";
+import { verifyWebSocketOrigin } from "./origin";
 import { hasPlanOverWss } from "./plan";
 import { auditWssConnection } from "./utils";
 
@@ -33,10 +36,19 @@ const send = (ws: WebSocket, message: ServerMessage) => {
 export const setupSandboxExecWebSocketServer = (
 	server: http.Server<typeof http.IncomingMessage, typeof http.ServerResponse>,
 ) => {
-	const wss = new WebSocketServer({ noServer: true, path: "/sandbox-exec" });
+	// Unregistered, the path gets the 404 of closeUnknownUpgradePaths.
+	if (!SANDBOXES_ENABLED) {
+		return;
+	}
+
+	const wss = new WebSocketServer({
+		noServer: true,
+		verifyClient: verifyWebSocketOrigin,
+		path: "/sandbox-exec",
+	});
 
 	server.on("upgrade", (req, socket, head) => {
-		const { pathname } = new URL(req.url || "", `http://${req.headers.host}`);
+		const pathname = readUpgradePathname(req, socket);
 		if (pathname === "/sandbox-exec") {
 			wss.handleUpgrade(req, socket, head, (ws) => {
 				wss.emit("connection", ws, req);
@@ -44,7 +56,7 @@ export const setupSandboxExecWebSocketServer = (
 		}
 	});
 
-	wss.on("connection", async (ws, req) => {
+	onJsonWebSocketConnection(wss, async (ws, req) => {
 		const url = new URL(req.url || "", `http://${req.headers.host}`);
 		const sandboxId = url.searchParams.get("sandboxId");
 		if (!sandboxId) {
@@ -108,6 +120,9 @@ export const setupSandboxExecWebSocketServer = (
 						...requestAuditFields(req, null, null),
 					});
 					ws.close(4003, "Not authorized");
+					return;
+				}
+				if (ws.readyState !== ws.OPEN) {
 					return;
 				}
 				const { sandbox } = access;
@@ -177,6 +192,9 @@ export const setupSandboxExecWebSocketServer = (
 
 		const access = await authorize();
 		auditWssConnection(ws, req, access ?? {});
+		if (ws.readyState !== ws.OPEN) {
+			return;
+		}
 		if (!access) {
 			ws.close(4003, "Not authorized");
 			return;
