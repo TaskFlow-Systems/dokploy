@@ -225,7 +225,7 @@ export const buildMongo = async (rawMongo: MongoNested) => {
 							Command: ["/bin/bash"],
 							Args: [
 								"-c",
-								`${REPLICA_SET_STARTUP_SCRIPT}\n${command ?? 'wait "$MONGOD_PID"'}`,
+								`${REPLICA_SET_STARTUP_SCRIPT}\n${command?.trim() || 'wait "$MONGOD_PID"'}`,
 							],
 						}
 					: {}),
