@@ -12,7 +12,6 @@ import {
 import { standardSchemaResolver as zodResolver } from "@hookform/resolvers/standard-schema";
 import {
 	CheckCircle2,
-	KeyRound,
 	MinusCircle,
 	PenBoxIcon,
 	PlusIcon,
@@ -38,7 +37,6 @@ import {
 import {
 	Form,
 	FormControl,
-	FormDescription,
 	FormField,
 	FormItem,
 	FormLabel,
@@ -54,7 +52,6 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { api } from "@/utils/api";
 import { S3_PROVIDERS } from "./constants";
@@ -78,8 +75,6 @@ const addDestination = z.object({
 			}),
 		)
 		.optional(),
-	encryptionEnabled: z.boolean(),
-	encryptionKey: z.string(),
 });
 
 type AddDestination = z.infer<typeof addDestination>;
@@ -184,14 +179,9 @@ export const HandleDestinations = ({ destinationId }: Props) => {
 			secretAccessKey: "",
 			endpoint: "",
 			additionalFlags: [],
-			encryptionEnabled: false,
-			encryptionKey: "",
 		},
 		resolver: zodResolver(addDestination),
 	});
-
-	const hasStoredKey = typeof destination?.encryptionKey === "string";
-	const encryptionEnabled = form.watch("encryptionEnabled");
 
 	const { fields, append, remove } = useFieldArray({
 		control: form.control,
@@ -210,8 +200,6 @@ export const HandleDestinations = ({ destinationId }: Props) => {
 				endpoint: destination.endpoint,
 				additionalFlags:
 					destination.additionalFlags?.map((f) => ({ value: f })) ?? [],
-				encryptionEnabled: destination.encryptionEnabled,
-				encryptionKey: destination.encryptionKey ?? "",
 			});
 		} else {
 			form.reset();
@@ -219,16 +207,6 @@ export const HandleDestinations = ({ destinationId }: Props) => {
 	}, [form, form.reset, form.formState.isSubmitSuccessful, destination]);
 
 	const onSubmit = async (data: AddDestination) => {
-		if (
-			!hasStoredKey &&
-			data.encryptionEnabled &&
-			data.encryptionKey.length < 16
-		) {
-			form.setError("encryptionKey", {
-				message: "The encryption key must be at least 16 characters",
-			});
-			return;
-		}
 		await mutateAsync({
 			provider: data.provider || "",
 			accessKey: data.accessKeyId,
@@ -239,11 +217,6 @@ export const HandleDestinations = ({ destinationId }: Props) => {
 			secretAccessKey: data.secretAccessKey,
 			destinationId: destinationId || "",
 			additionalFlags: data.additionalFlags?.map((f) => f.value) ?? [],
-			encryptionEnabled: data.encryptionEnabled,
-			encryptionKey:
-				hasStoredKey || !data.encryptionEnabled
-					? undefined
-					: data.encryptionKey,
 		})
 			.then(async () => {
 				toast.success(`Destination ${destinationId ? "Updated" : "Created"}`);
@@ -541,86 +514,6 @@ export const HandleDestinations = ({ destinationId }: Props) => {
 								/>
 							))}
 						</div>
-						<FormField
-							control={form.control}
-							name="encryptionEnabled"
-							render={({ field }) => (
-								<FormItem className="flex flex-row items-center justify-between rounded-lg border p-3">
-									<div className="space-y-0.5">
-										<FormLabel>Encrypt backups</FormLabel>
-										<FormDescription>
-											Encrypts backups before they are uploaded to this
-											destination.
-										</FormDescription>
-									</div>
-									<FormControl>
-										<Switch
-											checked={field.value}
-											onCheckedChange={field.onChange}
-										/>
-									</FormControl>
-								</FormItem>
-							)}
-						/>
-						{(encryptionEnabled || hasStoredKey) && (
-							<>
-								<FormField
-									control={form.control}
-									name="encryptionKey"
-									render={({ field }) => (
-										<FormItem>
-											<FormLabel>Encryption Key</FormLabel>
-											<div className="flex items-center gap-2">
-												<FormControl>
-													<Input
-														type="password"
-														enableCopyButton
-														readOnly={hasStoredKey}
-														placeholder="At least 16 characters"
-														{...field}
-													/>
-												</FormControl>
-												{!hasStoredKey && (
-													<Button
-														type="button"
-														variant="secondary"
-														onClick={() =>
-															form.setValue(
-																"encryptionKey",
-																Array.from(
-																	crypto.getRandomValues(new Uint8Array(32)),
-																	(byte) => byte.toString(16).padStart(2, "0"),
-																).join(""),
-																{ shouldValidate: true },
-															)
-														}
-													>
-														<KeyRound className="size-4" />
-														Generate
-													</Button>
-												)}
-											</div>
-											<FormDescription>
-												{hasStoredKey
-													? "The key cannot be changed once saved. To use a different key, create a new destination."
-													: "Generate a key or paste your own. It cannot be changed once saved."}
-											</FormDescription>
-											<FormMessage />
-										</FormItem>
-									)}
-								/>
-								<AlertBlock type="warning">
-									Store this key outside Dokploy. Without it, encrypted backups
-									cannot be restored.
-								</AlertBlock>
-								{encryptionEnabled && (
-									<AlertBlock type="info">
-										New backups are encrypted; existing backups stay as they
-										are.
-									</AlertBlock>
-								)}
-							</>
-						)}
 					</form>
 
 					{connectionReport && (

@@ -7,18 +7,7 @@ import {
 	getS3Credentials,
 	getUploadRemote,
 } from "@dokploy/server/utils/backups/utils";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
-const mocks = vi.hoisted(() => ({
-	execAsync: vi.fn(),
-	execAsyncRemote: vi.fn(),
-}));
-
-vi.mock("@dokploy/server/utils/process/execAsync", async (importOriginal) => ({
-	...(await importOriginal<object>()),
-	execAsync: mocks.execAsync,
-	execAsyncRemote: mocks.execAsyncRemote,
-}));
+import { describe, expect, it } from "vitest";
 
 const RCLONE_OBSCURE_KEY = Buffer.from(
 	"9c935b48730a554d6bfd7c63c886a92bd390198eb8128afbf4de162b8b95f638",
@@ -151,89 +140,5 @@ describe("redactRcloneCredentials", () => {
 		);
 		expect(redacted).not.toContain(password);
 		expect(redacted).toContain('--crypt-password="[REDACTED]"');
-	});
-});
-
-describe("mongo restore of an encrypted backup", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-		mocks.execAsync.mockResolvedValue({ stdout: "", stderr: "" });
-	});
-
-	const mongo = {
-		appName: "mongo-app",
-		databaseUser: "user",
-		databasePassword: "pass",
-		serverId: null,
-	} as never;
-
-	it("gunzips the decrypted file name, not the .bin one", async () => {
-		const { restoreMongoBackup } = await import(
-			"@dokploy/server/utils/restore/mongo"
-		);
-		await restoreMongoBackup(
-			mongo,
-			destination({ encryptionKey: KEY }),
-			{
-				databaseName: "db",
-				backupFile: "mongo-app/app-2026.bson.gz.bin",
-			} as never,
-			() => {},
-		);
-		const command = (mocks.execAsync.mock.calls[0]?.[0] as string).replace(
-			/\\/g,
-			"",
-		);
-		expect(command).toContain(" :crypt:mongo-app/app-2026.bson.gz /tmp");
-		expect(command).toContain("gunzip -f app-2026.bson.gz &&");
-		expect(command).not.toContain("bson.gz.bin");
-	});
-
-	it("does the same for compose backups with mongo metadata", async () => {
-		const { restoreComposeBackup } = await import(
-			"@dokploy/server/utils/restore/compose"
-		);
-		await restoreComposeBackup(
-			{
-				appName: "compose-app",
-				serverId: null,
-				composeType: "docker-compose",
-			} as never,
-			destination({ encryptionKey: KEY }),
-			{
-				databaseName: "db",
-				databaseType: "mongo",
-				backupFile: "compose-app_mongo/app-2026.bson.gz.bin",
-				metadata: {
-					serviceName: "mongo",
-					mongo: { databaseUser: "user", databasePassword: "pass" },
-				},
-			} as never,
-			() => {},
-		);
-		const command = (mocks.execAsync.mock.calls[0]?.[0] as string).replace(
-			/\\/g,
-			"",
-		);
-		expect(command).toContain("gunzip -f app-2026.bson.gz &&");
-		expect(command).not.toContain("bson.gz.bin");
-	});
-
-	it("leaves plain mongo backups untouched", async () => {
-		const { restoreMongoBackup } = await import(
-			"@dokploy/server/utils/restore/mongo"
-		);
-		await restoreMongoBackup(
-			mongo,
-			destination({ encryptionEnabled: true, encryptionKey: KEY }),
-			{ databaseName: "db", backupFile: "mongo-app/app-2026.bson.gz" } as never,
-			() => {},
-		);
-		const command = (mocks.execAsync.mock.calls[0]?.[0] as string).replace(
-			/\\/g,
-			"",
-		);
-		expect(command).toContain(":s3:bucket/mongo-app/app-2026.bson.gz");
-		expect(command).not.toContain("--crypt-");
 	});
 });

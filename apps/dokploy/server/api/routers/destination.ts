@@ -57,19 +57,26 @@ const assertDestinationServerAccess = async (
 };
 
 // The encryption key is a secret like the access key: the API never hands it
-// out, and an update that sends the placeholder back keeps the stored one.
+// out.
 const DESTINATION_SECRET_FIELDS = ["secretAccessKey", "encryptionKey"];
 
-const assertEncryptionKeyPresent = (
-	encryptionEnabled: boolean | undefined,
-	encryptionKey: string | null | undefined,
-) => {
-	if (encryptionEnabled && !encryptionKey) {
+// The fork's backup, restore and retention commands have no encryption path
+// yet, so a destination marked as encrypted would still get plain backups;
+// neither encryption field is stored.
+const withoutBackupEncryption = <
+	T extends { encryptionEnabled?: boolean; encryptionKey?: string },
+>({
+	encryptionEnabled,
+	encryptionKey: _encryptionKey,
+	...input
+}: T) => {
+	if (encryptionEnabled) {
 		throw new TRPCError({
 			code: "BAD_REQUEST",
-			message: "An encryption key is required to encrypt backups",
+			message: "Backup encryption is not available in this build yet",
 		});
 	}
+	return input;
 };
 
 const normalizeDestinationEndpointInput = async <
@@ -89,9 +96,10 @@ export const destinationRouter = createTRPCRouter({
 		.use(requireSensitiveVerification)
 		.input(apiCreateDestination)
 		.mutation(async ({ input, ctx }) => {
-			assertEncryptionKeyPresent(input.encryptionEnabled, input.encryptionKey);
+			const plainInput = withoutBackupEncryption(input);
 			try {
-				const destinationInput = await normalizeDestinationEndpointInput(input);
+				const destinationInput =
+					await normalizeDestinationEndpointInput(plainInput);
 				const result = await createDestination(
 					destinationInput,
 					ctx.session.activeOrganizationId,
@@ -223,7 +231,8 @@ export const destinationRouter = createTRPCRouter({
 	update: withPermission("destination", "create")
 		.use(requireSensitiveVerification)
 		.input(apiUpdateDestination)
-		.mutation(async ({ input, ctx }) => {
+		.mutation(async ({ input: requestInput, ctx }) => {
+			const input = withoutBackupEncryption(requestInput);
 			try {
 				const destination = await findDestinationById(input.destinationId);
 				if (destination.organizationId !== ctx.session.activeOrganizationId) {
@@ -235,28 +244,10 @@ export const destinationRouter = createTRPCRouter({
 				const secretAccessKey = isRedactedSecretValue(input.secretAccessKey)
 					? destination.secretAccessKey
 					: input.secretAccessKey;
-				const encryptionKey = isRedactedSecretValue(input.encryptionKey)
-					? destination.encryptionKey
-					: input.encryptionKey;
-				if (
-					destination.encryptionKey &&
-					encryptionKey !== undefined &&
-					encryptionKey !== destination.encryptionKey
-				) {
-					throw new TRPCError({
-						code: "BAD_REQUEST",
-						message: "The encryption key cannot be changed",
-					});
-				}
-				assertEncryptionKeyPresent(
-					input.encryptionEnabled,
-					encryptionKey ?? destination.encryptionKey,
-				);
 				const destinationInput = await normalizeDestinationEndpointInput(input);
 				const result = await updateDestinationById(input.destinationId, {
 					...destinationInput,
 					secretAccessKey,
-					encryptionKey: destination.encryptionKey ? undefined : encryptionKey,
 					organizationId: ctx.session.activeOrganizationId,
 				});
 				await audit(ctx, {

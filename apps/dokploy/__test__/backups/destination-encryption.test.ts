@@ -68,16 +68,6 @@ beforeEach(() => {
 });
 
 describe("destination.create", () => {
-	it("rejects encryption without a key with a readable message", async () => {
-		await expect(
-			caller.create({ ...fields, encryptionEnabled: true }),
-		).rejects.toMatchObject({
-			code: "BAD_REQUEST",
-			message: "An encryption key is required to encrypt backups",
-		});
-		expect(mocks.createDestination).not.toHaveBeenCalled();
-	});
-
 	it("rejects keys shorter than 16 characters", async () => {
 		await expect(
 			caller.create({
@@ -99,18 +89,6 @@ describe("destination.create", () => {
 		).rejects.toMatchObject({ code: "BAD_REQUEST" });
 		expect(mocks.createDestination).not.toHaveBeenCalled();
 	});
-
-	it("creates an encrypted destination", async () => {
-		await caller.create({
-			...fields,
-			encryptionEnabled: true,
-			encryptionKey: KEY,
-		});
-		expect(mocks.createDestination).toHaveBeenCalledWith(
-			expect.objectContaining({ encryptionEnabled: true, encryptionKey: KEY }),
-			"org-a",
-		);
-	});
 });
 
 describe("destination.update", () => {
@@ -125,80 +103,5 @@ describe("destination.update", () => {
 		const [, data] = mocks.updateDestinationById.mock.calls[0] ?? [];
 		expect(data.encryptionEnabled).toBeUndefined();
 		expect(data.encryptionKey).toBeUndefined();
-	});
-
-	it("refuses to change a stored key", async () => {
-		mocks.findDestinationById.mockResolvedValue(
-			stored({ encryptionEnabled: true, encryptionKey: KEY }),
-		);
-		await expect(
-			update({ encryptionKey: "another-key-of-16-chars" }),
-		).rejects.toMatchObject({
-			code: "BAD_REQUEST",
-			message: "The encryption key cannot be changed",
-		});
-		expect(mocks.updateDestinationById).not.toHaveBeenCalled();
-	});
-
-	it("accepts the same stored key", async () => {
-		mocks.findDestinationById.mockResolvedValue(
-			stored({ encryptionEnabled: true, encryptionKey: KEY }),
-		);
-		await update({ encryptionEnabled: true, encryptionKey: KEY });
-		expect(mocks.updateDestinationById).toHaveBeenCalled();
-	});
-
-	it("keeps the key when encryption is turned off", async () => {
-		mocks.findDestinationById.mockResolvedValue(
-			stored({ encryptionEnabled: true, encryptionKey: KEY }),
-		);
-		await update({ encryptionEnabled: false });
-		const [, data] = mocks.updateDestinationById.mock.calls[0] ?? [];
-		expect(data.encryptionEnabled).toBe(false);
-		expect(data.encryptionKey).toBeUndefined();
-	});
-
-	it("re-enables with the stored key", async () => {
-		mocks.findDestinationById.mockResolvedValue(stored({ encryptionKey: KEY }));
-		await update({ encryptionEnabled: true });
-		const [, data] = mocks.updateDestinationById.mock.calls[0] ?? [];
-		expect(data.encryptionEnabled).toBe(true);
-	});
-
-	it("rejects enabling without any key", async () => {
-		mocks.findDestinationById.mockResolvedValue(stored());
-		await expect(update({ encryptionEnabled: true })).rejects.toMatchObject({
-			code: "BAD_REQUEST",
-			message: "An encryption key is required to encrypt backups",
-		});
-	});
-
-	it("sets the first key", async () => {
-		mocks.findDestinationById.mockResolvedValue(stored());
-		await update({ encryptionEnabled: true, encryptionKey: KEY });
-		const [, data] = mocks.updateDestinationById.mock.calls[0] ?? [];
-		expect(data.encryptionKey).toBe(KEY);
-	});
-});
-
-describe("destination.one / all", () => {
-	it("returns the decrypted key", async () => {
-		mocks.findDestinationById.mockResolvedValue(stored({ encryptionKey: KEY }));
-		const result = await caller.one({ destinationId: "dest-1" });
-		expect(result.encryptionKey).toBe(KEY);
-	});
-
-	it("never hands out ciphertext as the key", async () => {
-		mocks.findDestinationById.mockResolvedValue(
-			stored({ encryptionKey: "enc:v1:AAAA" }),
-		);
-		const result = await caller.one({ destinationId: "dest-1" });
-		expect(result.encryptionKey).toBe("");
-		mocks.findMany.mockResolvedValue([
-			stored({ encryptionKey: "enc:v1:AAAA" }),
-			stored({ destinationId: "dest-2" }),
-		]);
-		const all = await caller.all();
-		expect(all.map((d) => d.encryptionKey)).toEqual(["", null]);
 	});
 });
