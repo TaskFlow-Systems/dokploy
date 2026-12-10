@@ -758,6 +758,7 @@ export const backupRouter = createTRPCRouter({
 					resourceType: "backup",
 					resourceId: backup.backupId,
 				});
+				return redactBackupScheduleSecrets(backup);
 			} catch (error) {
 				if (error instanceof TRPCError) {
 					throw error;

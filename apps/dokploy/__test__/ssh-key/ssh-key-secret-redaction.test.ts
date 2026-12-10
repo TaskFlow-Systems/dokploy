@@ -116,6 +116,27 @@ describe("ssh key router secret redaction", () => {
 		});
 	});
 
+	it("returns the created key without its private key", async () => {
+		mocks.createSshKey.mockResolvedValue(sshKeyRecord);
+
+		const result = await createCaller().create({
+			name: "deploy",
+			description: "deploy key",
+			privateKey:
+				"-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n",
+			publicKey: "ssh-ed25519 public",
+			organizationId: "org-1",
+		});
+
+		expect(result?.sshKeyId).toBe("ssh-key-1");
+		expect(result?.privateKey).toBe(REDACTED_SECRET_VALUE);
+		expect(JSON.stringify(result)).not.toContain("private-key");
+		expect(mocks.audit).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.objectContaining({ resourceId: "ssh-key-1" }),
+		);
+	});
+
 	it("redacts private keys from delete responses", async () => {
 		const result = await createCaller().remove({ sshKeyId: "ssh-key-1" });
 

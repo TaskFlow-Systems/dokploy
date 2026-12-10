@@ -409,9 +409,9 @@ describe("backup destination ownership boundary", () => {
 			organizationId: "org-1",
 		});
 
-		await expect(createCaller().create(safeCreateBackupInput)).resolves.toBe(
-			undefined,
-		);
+		await expect(
+			createCaller().create(safeCreateBackupInput),
+		).resolves.toMatchObject({ backupId: "backup-1" });
 
 		expect(mocks.createBackup).toHaveBeenCalledWith(safeCreateBackupInput);
 	});
@@ -475,7 +475,7 @@ describe("backup destination ownership boundary", () => {
 
 		await expect(
 			createCaller("admin").create(safeWebServerCreateBackupInput),
-		).resolves.toBe(undefined);
+		).resolves.toMatchObject({ backupId: "backup-1" });
 
 		expect(mocks.createBackup).toHaveBeenCalledWith(
 			safeWebServerCreateBackupInput,
@@ -1546,6 +1546,58 @@ describe("backup read redaction", () => {
 			"repo-token",
 			"compose-refresh-token",
 			"metadata-password",
+		]) {
+			expect(serialized).not.toContain(secret);
+		}
+	});
+
+	it("returns the created backup without database or destination secrets", async () => {
+		mocks.createBackup.mockResolvedValue({ backupId: "backup-1" });
+		mocks.findDestinationById.mockResolvedValue(safeDestination);
+		mocks.findBackupById.mockResolvedValue({
+			backupId: "backup-1",
+			backupType: "database",
+			databaseType: "postgres",
+			destinationId: "destination-1",
+			enabled: false,
+			postgresId: "postgres-1",
+			schedule: "0 0 * * *",
+			metadata: {
+				mariadb: { databasePassword: "metadata-password" },
+			},
+			postgres: {
+				postgresId: "postgres-1",
+				appName: "app-one",
+				databasePassword: "postgres-password",
+				env: "PGPASSWORD=postgres-env-secret",
+			},
+			destination: {
+				destinationId: "destination-1",
+				name: "s3",
+				bucket: "dokploy-backups",
+			},
+		});
+
+		const backup = await createCaller().create(safeCreateBackupInput);
+
+		expect(backup).toMatchObject({
+			backupId: "backup-1",
+			postgres: {
+				appName: "app-one",
+				databasePassword: REDACTED_SECRET_VALUE,
+				env: REDACTED_SECRET_VALUE,
+			},
+			metadata: {
+				mariadb: { databasePassword: REDACTED_SECRET_VALUE },
+			},
+		});
+		const serialized = JSON.stringify(backup);
+		for (const secret of [
+			"postgres-password",
+			"postgres-env-secret",
+			"metadata-password",
+			safeDestination.accessKey,
+			safeDestination.secretAccessKey,
 		]) {
 			expect(serialized).not.toContain(secret);
 		}
