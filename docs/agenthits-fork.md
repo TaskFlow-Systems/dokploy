@@ -59,6 +59,15 @@ update`. CLI update использует отдельный `update.sh` и пр�
 pinned image tag из
 `ghcr.io/agenthits/dokploy`.
 
+Часть новых функций официального Dokploy в этой сборке выключена:
+
+- Песочницы (sandboxes) выключены. Они включаются только переменной
+  `DOKPLOY_SANDBOXES_ENABLED=true` у сервиса панели `dokploy`.
+- Шифрование бэкапов в настройках destination пока включить нельзя: панель
+  отвечает отказом.
+- Кнопка "Fix Certificate Conflicts" отвечает отказом. Обнаружение перекрытых
+  сертификатов и предупреждения о них работают.
+
 ## English
 
 AgentHits Dokploy is a fork of official Dokploy, built from the `AgentHits-Dev`
@@ -118,3 +127,12 @@ updates, use the dashboard update button or `install-agenthits.sh update`. The
 CLI update path uses the separate `update.sh` module and skips pulling again
 when the current service already runs the latest digest. For rollback, use a
 pinned image tag from `ghcr.io/agenthits/dokploy`.
+
+Some new features of official Dokploy are off in this build:
+
+- Sandboxes are off. They are switched on only by
+  `DOKPLOY_SANDBOXES_ENABLED=true` on the panel's `dokploy` service.
+- Backup encryption cannot be enabled in the destination settings yet: the
+  panel refuses it.
+- The "Fix Certificate Conflicts" button answers with a refusal. Detection of
+  shadowed certificates and the warnings about them work.
