@@ -1,5 +1,3 @@
-import path from "node:path";
-import { paths } from "@dokploy/server/constants";
 import {
 	createDeploymentVolumeBackup,
 	updateDeploymentStatus,
@@ -183,22 +181,6 @@ export const runVolumeBackup = async (volumeBackupId: string) => {
 			}),
 		);
 	} catch (error) {
-		const { VOLUME_BACKUPS_PATH } = paths(!!serverId);
-		const volumeBackupPath = path.join(
-			VOLUME_BACKUPS_PATH,
-			volumeBackup.appName,
-		);
-		// delete all the .tar files
-		const command = `rm -rf ${quoteShellArgument(volumeBackupPath)}/*.tar`;
-		try {
-			if (serverId) {
-				await execAsyncRemote(serverId, command);
-			} else {
-				await execAsync(command);
-			}
-		} catch (cleanupError) {
-			console.error("Failed to remove the partial volume backup", cleanupError);
-		}
 		await updateDeploymentStatus(deployment.deploymentId, "error");
 
 		// Send error notification

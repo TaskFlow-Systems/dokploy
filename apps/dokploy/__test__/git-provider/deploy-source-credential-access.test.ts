@@ -168,6 +168,7 @@ vi.mock("@dokploy/server/services/git-provider", () => ({
 
 vi.mock("@dokploy/server/services/permission", () => ({
 	addNewService: permissionMocks.addNewService,
+	assertNoTraefikLabels: vi.fn(async () => undefined),
 	checkPermission: permissionMocks.checkPermission,
 	checkServiceAccess: permissionMocks.checkServiceAccess,
 	checkServicePermissionAndAccess:

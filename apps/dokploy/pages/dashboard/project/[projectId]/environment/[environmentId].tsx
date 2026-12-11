@@ -55,6 +55,7 @@ import { AlertBlock } from "@/components/shared/alert-block";
 import { DateTooltip } from "@/components/shared/date-tooltip";
 import { DialogAction } from "@/components/shared/dialog-action";
 import { FocusShortcutInput } from "@/components/shared/focus-shortcut-input";
+import { SERVICE_TYPE_OPTIONS } from "@/components/shared/service-type-icon";
 import { StatusTooltip } from "@/components/shared/status-tooltip";
 import {
 	AlertDialog,
@@ -124,6 +125,7 @@ import {
 import { cn } from "@/lib/utils";
 import { appRouter } from "@/server/api/root";
 import { api } from "@/utils/api";
+import { useServiceActions } from "@/utils/hooks/use-service-actions";
 import { useWhitelabeling } from "@/utils/hooks/use-whitelabeling";
 
 export type Services = {
@@ -446,17 +448,6 @@ const EnvironmentPage = (
 	const applications = extractServicesFromEnvironment(currentEnvironment);
 
 	const [searchQuery, setSearchQuery] = useState("");
-	const serviceTypes = [
-		{ value: "application", label: "Application", icon: GlobeIcon },
-		{ value: "postgres", label: "PostgreSQL", icon: PostgresqlIcon },
-		{ value: "mariadb", label: "MariaDB", icon: MariadbIcon },
-		{ value: "mongo", label: "MongoDB", icon: MongodbIcon },
-		{ value: "mysql", label: "MySQL", icon: MysqlIcon },
-		{ value: "redis", label: "Redis", icon: RedisIcon },
-		{ value: "compose", label: "Compose", icon: CircuitBoard },
-		{ value: "libsql", label: "Libsql", icon: LibsqlIcon },
-	];
-
 	const [selectedTypes, setSelectedTypes] = useState<string[]>([]);
 	const [openCombobox, setOpenCombobox] = useState(false);
 	const [selectedServices, setSelectedServices] = useState<string[]>([]);
@@ -488,68 +479,24 @@ const EnvironmentPage = (
 		);
 	};
 
-	const composeActions = {
-		start: api.compose.start.useMutation(),
-		stop: api.compose.stop.useMutation(),
-		move: api.compose.move.useMutation(),
-		delete: api.compose.delete.useMutation(),
-		deploy: api.compose.deploy.useMutation(),
-	};
-
-	const applicationActions = {
-		start: api.application.start.useMutation(),
-		stop: api.application.stop.useMutation(),
-		move: api.application.move.useMutation(),
-		delete: api.application.delete.useMutation(),
-		deploy: api.application.deploy.useMutation(),
-	};
-
-	const postgresActions = {
-		start: api.postgres.start.useMutation(),
-		stop: api.postgres.stop.useMutation(),
-		move: api.postgres.move.useMutation(),
-		delete: api.postgres.remove.useMutation(),
-		deploy: api.postgres.deploy.useMutation(),
-	};
-
-	const mysqlActions = {
-		start: api.mysql.start.useMutation(),
-		stop: api.mysql.stop.useMutation(),
-		move: api.mysql.move.useMutation(),
-		delete: api.mysql.remove.useMutation(),
-		deploy: api.mysql.deploy.useMutation(),
-	};
-
-	const mariadbActions = {
-		start: api.mariadb.start.useMutation(),
-		stop: api.mariadb.stop.useMutation(),
-		move: api.mariadb.move.useMutation(),
-		delete: api.mariadb.remove.useMutation(),
-		deploy: api.mariadb.deploy.useMutation(),
-	};
-
-	const redisActions = {
-		start: api.redis.start.useMutation(),
-		stop: api.redis.stop.useMutation(),
-		move: api.redis.move.useMutation(),
-		delete: api.redis.remove.useMutation(),
-		deploy: api.redis.deploy.useMutation(),
-	};
-
-	const mongoActions = {
-		start: api.mongo.start.useMutation(),
-		stop: api.mongo.stop.useMutation(),
-		move: api.mongo.move.useMutation(),
-		delete: api.mongo.remove.useMutation(),
-		deploy: api.mongo.deploy.useMutation(),
-	};
-
-	const libsqlActions = {
-		start: api.libsql.start.useMutation(),
-		stop: api.libsql.stop.useMutation(),
-		move: api.libsql.move.useMutation(),
-		delete: api.libsql.remove.useMutation(),
-		deploy: api.libsql.deploy.useMutation(),
+	const { runServiceAction } = useServiceActions();
+	// The shared hook sends no `force`, which a deployment past a deploy freeze needs.
+	const forceDeployApplication = api.application.deploy.useMutation();
+	const forceDeployCompose = api.compose.deploy.useMutation();
+	const deployService = (service: Services, force: boolean) => {
+		if (force && service.type === "application") {
+			return forceDeployApplication.mutateAsync({
+				applicationId: service.id,
+				force: true,
+			});
+		}
+		if (force && service.type === "compose") {
+			return forceDeployCompose.mutateAsync({
+				composeId: service.id,
+				force: true,
+			});
+		}
+		return runServiceAction("deploy", service);
 	};
 
 	const handleBulkStart = async () => {
@@ -560,34 +507,7 @@ const EnvironmentPage = (
 				const service = filteredServices.find((s) => s.id === serviceId);
 				if (!service) continue;
 
-				switch (service.type) {
-					case "application":
-						await applicationActions.start.mutateAsync({
-							applicationId: serviceId,
-						});
-						break;
-					case "compose":
-						await composeActions.start.mutateAsync({ composeId: serviceId });
-						break;
-					case "postgres":
-						await postgresActions.start.mutateAsync({ postgresId: serviceId });
-						break;
-					case "mysql":
-						await mysqlActions.start.mutateAsync({ mysqlId: serviceId });
-						break;
-					case "mariadb":
-						await mariadbActions.start.mutateAsync({ mariadbId: serviceId });
-						break;
-					case "redis":
-						await redisActions.start.mutateAsync({ redisId: serviceId });
-						break;
-					case "mongo":
-						await mongoActions.start.mutateAsync({ mongoId: serviceId });
-						break;
-					case "libsql":
-						await libsqlActions.start.mutateAsync({ libsqlId: serviceId });
-						break;
-				}
+				await runServiceAction("start", service);
 				success++;
 			} catch {
 				toast.error(`Error starting service ${serviceId}`);
@@ -610,34 +530,7 @@ const EnvironmentPage = (
 				const service = filteredServices.find((s) => s.id === serviceId);
 				if (!service) continue;
 
-				switch (service.type) {
-					case "application":
-						await applicationActions.stop.mutateAsync({
-							applicationId: serviceId,
-						});
-						break;
-					case "compose":
-						await composeActions.stop.mutateAsync({ composeId: serviceId });
-						break;
-					case "postgres":
-						await postgresActions.stop.mutateAsync({ postgresId: serviceId });
-						break;
-					case "mysql":
-						await mysqlActions.stop.mutateAsync({ mysqlId: serviceId });
-						break;
-					case "mariadb":
-						await mariadbActions.stop.mutateAsync({ mariadbId: serviceId });
-						break;
-					case "redis":
-						await redisActions.stop.mutateAsync({ redisId: serviceId });
-						break;
-					case "mongo":
-						await mongoActions.stop.mutateAsync({ mongoId: serviceId });
-						break;
-					case "libsql":
-						await libsqlActions.stop.mutateAsync({ libsqlId: serviceId });
-						break;
-				}
+				await runServiceAction("stop", service);
 				success++;
 			} catch {
 				toast.error(`Error stopping service ${serviceId}`);
@@ -670,56 +563,9 @@ const EnvironmentPage = (
 				if (!service) continue;
 
 				// TODO: Update move APIs to use targetEnvironmentId instead of targetProjectId
-				switch (service.type) {
-					case "application":
-						await applicationActions.move.mutateAsync({
-							applicationId: serviceId,
-							targetEnvironmentId: selectedTargetEnvironment,
-						});
-						break;
-					case "compose":
-						await composeActions.move.mutateAsync({
-							composeId: serviceId,
-							targetEnvironmentId: selectedTargetEnvironment,
-						});
-						break;
-					case "postgres":
-						await postgresActions.move.mutateAsync({
-							postgresId: serviceId,
-							targetEnvironmentId: selectedTargetEnvironment,
-						});
-						break;
-					case "mysql":
-						await mysqlActions.move.mutateAsync({
-							mysqlId: serviceId,
-							targetEnvironmentId: selectedTargetEnvironment,
-						});
-						break;
-					case "mariadb":
-						await mariadbActions.move.mutateAsync({
-							mariadbId: serviceId,
-							targetEnvironmentId: selectedTargetEnvironment,
-						});
-						break;
-					case "redis":
-						await redisActions.move.mutateAsync({
-							redisId: serviceId,
-							targetEnvironmentId: selectedTargetEnvironment,
-						});
-						break;
-					case "mongo":
-						await mongoActions.move.mutateAsync({
-							mongoId: serviceId,
-							targetEnvironmentId: selectedTargetEnvironment,
-						});
-						break;
-					case "libsql":
-						await libsqlActions.move.mutateAsync({
-							libsqlId: serviceId,
-							targetEnvironmentId: selectedTargetEnvironment,
-						});
-						break;
-				}
+				await runServiceAction("move", service, {
+					targetEnvironmentId: selectedTargetEnvironment,
+				});
 				await utils.environment.one.invalidate({
 					environmentId,
 				});
@@ -751,49 +597,7 @@ const EnvironmentPage = (
 				const service = filteredServices.find((s) => s.id === serviceId);
 				if (!service) continue;
 
-				switch (service.type) {
-					case "application":
-						await applicationActions.delete.mutateAsync({
-							applicationId: serviceId,
-						});
-						break;
-					case "compose":
-						await composeActions.delete.mutateAsync({
-							composeId: serviceId,
-							deleteVolumes,
-						});
-						break;
-					case "postgres":
-						await postgresActions.delete.mutateAsync({
-							postgresId: serviceId,
-						});
-						break;
-					case "mysql":
-						await mysqlActions.delete.mutateAsync({
-							mysqlId: serviceId,
-						});
-						break;
-					case "mariadb":
-						await mariadbActions.delete.mutateAsync({
-							mariadbId: serviceId,
-						});
-						break;
-					case "redis":
-						await redisActions.delete.mutateAsync({
-							redisId: serviceId,
-						});
-						break;
-					case "mongo":
-						await mongoActions.delete.mutateAsync({
-							mongoId: serviceId,
-						});
-						break;
-					case "libsql":
-						await libsqlActions.delete.mutateAsync({
-							libsqlId: serviceId,
-						});
-						break;
-				}
+				await runServiceAction("delete", service, { deleteVolumes });
 				await utils.environment.one.invalidate({
 					environmentId,
 				});
@@ -838,50 +642,10 @@ const EnvironmentPage = (
 					continue;
 				}
 
-				switch (service.type) {
-					case "application":
-						await applicationActions.deploy.mutateAsync({
-							applicationId: serviceId,
-							...(forceFrozen && service.deployFreeze ? { force: true } : {}),
-						});
-						break;
-					case "compose":
-						await composeActions.deploy.mutateAsync({
-							composeId: serviceId,
-							...(forceFrozen && service.deployFreeze ? { force: true } : {}),
-						});
-						break;
-					case "postgres":
-						await postgresActions.deploy.mutateAsync({
-							postgresId: serviceId,
-						});
-						break;
-					case "mysql":
-						await mysqlActions.deploy.mutateAsync({
-							mysqlId: serviceId,
-						});
-						break;
-					case "mariadb":
-						await mariadbActions.deploy.mutateAsync({
-							mariadbId: serviceId,
-						});
-						break;
-					case "redis":
-						await redisActions.deploy.mutateAsync({
-							redisId: serviceId,
-						});
-						break;
-					case "mongo":
-						await mongoActions.deploy.mutateAsync({
-							mongoId: serviceId,
-						});
-						break;
-					case "libsql":
-						await libsqlActions.deploy.mutateAsync({
-							libsqlId: serviceId,
-						});
-						break;
-				}
+				await deployService(
+					service,
+					forceFrozen && Boolean(service.deployFreeze),
+				);
 				success++;
 			} catch (error) {
 				failed++;
@@ -912,57 +676,11 @@ const EnvironmentPage = (
 		setIsBulkActionLoading(false);
 	};
 
-	const getServiceActions = (service: Services) => {
-		switch (service.type) {
-			case "application":
-				return applicationActions;
-			case "compose":
-				return composeActions;
-			case "postgres":
-				return postgresActions;
-			case "mysql":
-				return mysqlActions;
-			case "mariadb":
-				return mariadbActions;
-			case "redis":
-				return redisActions;
-			case "mongo":
-				return mongoActions;
-			default:
-				return null;
-		}
-	};
-
-	const getServiceIdKey = (service: Services) => {
-		switch (service.type) {
-			case "application":
-				return "applicationId";
-			case "compose":
-				return "composeId";
-			case "postgres":
-				return "postgresId";
-			case "mysql":
-				return "mysqlId";
-			case "mariadb":
-				return "mariadbId";
-			case "redis":
-				return "redisId";
-			case "mongo":
-				return "mongoId";
-			default:
-				return null;
-		}
-	};
-
 	const handleServiceAction = async (
 		service: Services,
 		action: "start" | "stop" | "deploy",
 		options?: { force?: boolean },
 	) => {
-		const actions = getServiceActions(service);
-		const idKey = getServiceIdKey(service);
-		if (!actions || !idKey) return;
-
 		const actionLabels = {
 			start: { loading: "Starting", success: "started", error: "starting" },
 			stop: { loading: "Stopping", success: "stopped", error: "stopping" },
@@ -981,10 +699,11 @@ const EnvironmentPage = (
 
 		toast.promise(
 			(async () => {
-				await actions[action].mutateAsync({
-					[idKey]: service.id,
-					...(forceDeploy ? { force: true } : {}),
-				} as any);
+				if (action === "deploy") {
+					await deployService(service, forceDeploy);
+				} else {
+					await runServiceAction(action, service);
+				}
 			})(),
 			{
 				loading: `${labels.loading} ${service.name}...`,
@@ -1009,16 +728,9 @@ const EnvironmentPage = (
 		service: Services,
 		deleteVolumes = false,
 	) => {
-		const actions = getServiceActions(service);
-		const idKey = getServiceIdKey(service);
-		if (!actions || !idKey) return;
-
 		toast.promise(
 			(async () => {
-				await actions.delete.mutateAsync({
-					[idKey]: service.id,
-					...(service.type === "compose" ? { deleteVolumes } : {}),
-				} as any);
+				await runServiceAction("delete", service, { deleteVolumes });
 			})(),
 			{
 				loading: `Deleting ${service.name}...`,
@@ -1135,13 +847,13 @@ const EnvironmentPage = (
 				</title>
 			</Head>
 			<div className="w-full">
-				<Card className="h-full bg-sidebar p-2.5 rounded-xl">
+				<Card className="h-full bg-sidebar p-1.5 sm:p-2.5 rounded-xl">
 					<div className="rounded-xl bg-background shadow-md">
-						<div className="flex justify-between gap-4 w-full items-center flex-wrap p-6">
-							<CardHeader className="p-0">
-								<CardTitle className="text-xl flex flex-row gap-2 items-center">
-									<FolderInput className="size-6 text-muted-foreground self-center" />
-									<p className="text-base font-medium max-w-[250px] truncate">
+						<div className="flex justify-between gap-4 w-full items-center flex-wrap p-4 sm:p-6">
+							<CardHeader className="p-0 min-w-0 flex-1">
+								<CardTitle className="text-xl flex flex-row gap-2 items-center min-w-0">
+									<FolderInput className="size-6 shrink-0 text-muted-foreground self-center" />
+									<p className="text-base font-medium max-w-[110px] sm:max-w-[250px] truncate">
 										{currentEnvironment.project.name}
 									</p>
 									<AdvancedEnvironmentSelector
@@ -1214,7 +926,7 @@ const EnvironmentPage = (
 								</div>
 							</div>
 						</div>
-						<CardContent className="space-y-2 py-8 border-t gap-4 flex flex-col min-h-[60vh]">
+						<CardContent className="space-y-2 px-3 sm:px-6 py-8 border-t gap-4 flex flex-col min-h-[60vh]">
 							<>
 								<DeployFreezeBanner
 									serviceType="environment"
@@ -1646,7 +1358,7 @@ const EnvironmentPage = (
 													<CommandList>
 														<CommandEmpty>No type found.</CommandEmpty>
 														<CommandGroup>
-															{serviceTypes.map((type) => (
+															{SERVICE_TYPE_OPTIONS.map((type) => (
 																<CommandItem
 																	key={type.value}
 																	onSelect={() => {

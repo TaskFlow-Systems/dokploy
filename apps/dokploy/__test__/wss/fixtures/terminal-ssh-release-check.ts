@@ -54,6 +54,10 @@ Bun?.plugin({
 		build.module("@dokploy/server", () => ({
 			exports: {
 				IS_CLOUD: false,
+				isAuditStreamEnabled: () => false,
+				emitAuditEvent: () => {},
+				redactAuditValue: (value: unknown) => value,
+				requestAuditFields: () => ({}),
 				paths: () => ({}),
 				execAsync: async () => ({ stdout: "", stderr: "" }),
 				findServerById: async () => server,
@@ -78,12 +82,13 @@ Bun?.plugin({
 				"export const canAccessTerminalOverWss = async () => true;",
 			"server-permission.ts":
 				"export const canAccessServerTerminalWebSocket = async () => true;",
+			"plan.ts": "export const hasPlanOverWss = async () => true;",
 			"../utils/docker.ts": "export const getDockerHost = async () => '';",
 		};
 		build.onLoad(
 			{
 				filter:
-					/(server[\\/]wss[\\/](authorize|server-permission)|server[\\/]utils[\\/]docker)\.ts$/,
+					/(server[\\/]wss[\\/](authorize|plan|server-permission)|server[\\/]utils[\\/]docker)\.ts$/,
 			},
 			(args) => {
 				const key = Object.keys(stubs).find((name) =>

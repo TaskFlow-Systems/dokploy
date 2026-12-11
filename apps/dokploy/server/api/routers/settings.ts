@@ -21,6 +21,8 @@ import {
 	dockerRow,
 	filterProtectedTraefikEntries,
 	findServerById,
+	findShadowedHostsSafely,
+	findShadowedLetsEncryptHosts,
 	getAgentHitsUpdateCommand,
 	getAgentHitsUpdateImage,
 	getDiskUsageHistory,
@@ -142,6 +144,7 @@ import {
 	enterpriseOwnerProcedure,
 	protectedProcedure,
 	publicProcedure,
+	requireSensitiveVerification,
 	withPermission,
 } from "../trpc";
 
@@ -384,6 +387,32 @@ export const settingsRouter = createTRPCRouter({
 			}
 			return await readHostDockerUpgradeStatus();
 		}),
+	certificateConflicts: adminProcedure
+		.input(apiServerSchema)
+		.query(async ({ input, ctx }) => {
+			assertNotCloudPanelHost(input?.serverId);
+			await assertSettingsServerAccess(ctx, input?.serverId);
+			return findShadowedLetsEncryptHosts(
+				input?.serverId ?? null,
+				ctx.session.activeOrganizationId,
+			);
+		}),
+	fixCertificateConflicts: adminProcedure
+		.input(
+			z.object({
+				serverId: z.string().optional(),
+				hosts: z.array(z.string().min(1)).min(1),
+			}),
+		)
+		// Upstream's fix rewrites acme.json and restarts Traefik outside the
+		// Traefik operation lock, so it stays off until it goes through that lock.
+		.mutation(async (): Promise<string[]> => {
+			throw new TRPCError({
+				code: "PRECONDITION_FAILED",
+				message:
+					"Fixing certificate conflicts is not available in this build yet. Remove the old certificate in Domains instead.",
+			});
+		}),
 	toggleDashboard: adminProcedure
 		.input(apiEnableDashboard)
 		.mutation(async ({ input, ctx }) => {
@@ -463,6 +492,7 @@ export const settingsRouter = createTRPCRouter({
 			return true;
 		}),
 	cleanUnusedVolumes: adminProcedure
+		.use(requireSensitiveVerification)
 		.input(apiServerSchema)
 		.mutation(async ({ input, ctx }) => {
 			assertNotCloudPanelHost(input?.serverId);
@@ -504,6 +534,7 @@ export const settingsRouter = createTRPCRouter({
 			});
 		}),
 	cleanDockerPrune: adminProcedure
+		.use(requireSensitiveVerification)
 		.input(apiServerSchema)
 		.mutation(async ({ input, ctx }) => {
 			assertNotCloudPanelHost(input?.serverId);
@@ -519,6 +550,7 @@ export const settingsRouter = createTRPCRouter({
 			return true;
 		}),
 	cleanAll: adminProcedure
+		.use(requireSensitiveVerification)
 		.input(apiServerSchema)
 		.mutation(async ({ input, ctx }) => {
 			assertNotCloudPanelHost(input?.serverId);
@@ -571,6 +603,7 @@ export const settingsRouter = createTRPCRouter({
 			return await getDiskUsageHistory(input.period, input.utcOffsetMinutes);
 		}),
 	saveSSHPrivateKey: adminProcedure
+		.use(requireSensitiveVerification)
 		.input(apiSaveSSHKey)
 		.mutation(async ({ input, ctx }) => {
 			if (IS_CLOUD) {
@@ -627,22 +660,29 @@ export const settingsRouter = createTRPCRouter({
 				resourceType: "settings",
 				resourceName: "assign-domain-server",
 			});
-			return redactWebServerSettings(settings);
+			return {
+				...redactWebServerSettings(settings),
+				certificateConflicts: await findShadowedHostsSafely(null, {
+					host: input.host,
+				}),
+			};
 		}),
-	cleanSSHPrivateKey: adminProcedure.mutation(async ({ ctx }) => {
-		if (IS_CLOUD) {
+	cleanSSHPrivateKey: adminProcedure
+		.use(requireSensitiveVerification)
+		.mutation(async ({ ctx }) => {
+			if (IS_CLOUD) {
+				return true;
+			}
+			await updateWebServerSettings({
+				sshPrivateKey: null,
+			});
+			await audit(ctx, {
+				action: "delete",
+				resourceType: "settings",
+				resourceName: "ssh-private-key",
+			});
 			return true;
-		}
-		await updateWebServerSettings({
-			sshPrivateKey: null,
-		});
-		await audit(ctx, {
-			action: "delete",
-			resourceType: "settings",
-			resourceName: "ssh-private-key",
-		});
-		return true;
-	}),
+		}),
 	updateDockerCleanup: adminProcedure
 		.input(apiUpdateDockerCleanup)
 		.mutation(async ({ input, ctx }) => {
@@ -809,6 +849,7 @@ export const settingsRouter = createTRPCRouter({
 		}),
 
 	updateEnforceSSO: enterpriseOwnerProcedure
+		.use(requireSensitiveVerification)
 		.input(z.object({ enforceSSO: z.boolean() }))
 		.mutation(async ({ input, ctx }) => {
 			if (IS_CLOUD) {
@@ -1175,6 +1216,7 @@ export const settingsRouter = createTRPCRouter({
 					"licenseKey",
 					"organization",
 					"previewDeployment",
+					"sandbox",
 				],
 			});
 

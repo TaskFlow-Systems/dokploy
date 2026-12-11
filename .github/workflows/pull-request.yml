@@ -142,10 +142,12 @@ jobs:
           for file in "${docker_1[@]}"; do
             [ -f "$file" ] || { echo "::error::$file is listed for docker-1 but does not exist"; exit 1; }
           done
+          # vitest.config.ts leaves *.real.test.ts out unless VITEST_REAL=true, so a
+          # real-Docker part without it would find no test files.
           case "$PART" in
             unit) files=(--exclude '**/*.real.test.ts') ;;
-            docker-1) files=("${docker_1[@]}") ;;
-            docker-2) mapfile -t files < <(git ls-files '*.real.test.ts' | grep -vxF -f <(printf '%s\n' "${docker_1[@]}")) ;;
+            docker-1) export VITEST_REAL=true; files=("${docker_1[@]}") ;;
+            docker-2) export VITEST_REAL=true; mapfile -t files < <(git ls-files '*.real.test.ts' | grep -vxF -f <(printf '%s\n' "${docker_1[@]}")) ;;
           esac
           ./node_modules/.bin/vitest run --config __test__/vitest.config.ts "${files[@]}"
 

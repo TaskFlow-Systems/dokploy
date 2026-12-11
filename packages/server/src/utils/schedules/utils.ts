@@ -7,6 +7,7 @@ import {
 	updateDeploymentStatus,
 } from "@dokploy/server/services/deployment";
 import {
+	assertScheduleTarget,
 	findScheduleById,
 	findSchedulesByOwner,
 	getScheduleDirectory,
@@ -67,6 +68,7 @@ export const removeScheduleJobsByOwner = async (owner: {
 };
 
 export const runCommand = async (scheduleId: string) => {
+	const schedule = await findScheduleById(scheduleId);
 	const {
 		application,
 		command,
@@ -76,7 +78,9 @@ export const runCommand = async (scheduleId: string) => {
 		serviceName,
 		appName,
 		serverId,
-	} = await findScheduleById(scheduleId);
+	} = schedule;
+	// Rows stored before create/update validated the target can carry extra ids.
+	assertScheduleTarget(schedule);
 
 	const deployment = await createDeploymentSchedule({
 		scheduleId,

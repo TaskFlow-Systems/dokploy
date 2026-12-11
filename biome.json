@@ -14,7 +14,8 @@
 			"!!**/dist",
 			"!!**/node_modules",
 			"!**/drizzle",
-			"!packages/server/package.json"
+			"!packages/server/package.json",
+			"!packages/server/src/utils/digitalocean-api.ts"
 		],
 		"maxSize": 2097152
 	},

@@ -27,7 +27,10 @@ import {
 	addNewService,
 	checkPermission,
 	checkServiceAccess,
+	getDomainRestriction,
 	hasPermission,
+	isDomainAllowed,
+	templateDomainInput,
 } from "@dokploy/server/services/permission";
 import {
 	assertAIProviderApiUrlAllowed,
@@ -485,12 +488,18 @@ ${logs}`,
 				environmentId: input.environmentId,
 			});
 
+			const skippedDomains: string[] = [];
 			if (input.domains && input.domains?.length > 0) {
+				const restriction = await getDomainRestriction(ctx);
 				for (const domain of input.domains) {
+					const domainInput = templateDomainInput(domain, restriction);
+					if (!isDomainAllowed(restriction, domainInput)) {
+						skippedDomains.push(domainInput.host);
+						continue;
+					}
 					await createDomain({
-						...domain,
+						...domainInput,
 						domainType: "compose",
-						certificateType: "none",
 						composeId: compose.composeId,
 					});
 				}
@@ -510,6 +519,6 @@ ${logs}`,
 
 			await addNewService(ctx, compose.composeId);
 
-			return null;
+			return { skippedDomains };
 		}),
 });

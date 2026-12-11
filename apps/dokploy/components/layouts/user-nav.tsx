@@ -46,14 +46,16 @@ export const UserNav = () => {
 							)}
 						</AvatarFallback>
 					</Avatar>
-					<div className="grid flex-1 text-left text-sm leading-tight">
-						<span className="truncate font-semibold">Account</span>
+					<div className="grid flex-1 text-left text-sm leading-tight transition-opacity duration-200 ease-linear group-data-[collapsible=icon]:opacity-0">
+						<span className="truncate font-semibold group-data-[collapsible=icon]:text-clip">
+							Account
+						</span>
 						{/* The line keeps its height before the email arrives, so "Account" does not move. */}
 						<span className="block h-4 truncate text-xs">
 							{data?.user?.email}
 						</span>
 					</div>
-					<ChevronsUpDown className="ml-auto size-4" />
+					<ChevronsUpDown className="ml-auto size-4 transition-opacity duration-200 ease-linear group-data-[collapsible=icon]:opacity-0" />
 				</SidebarMenuButton>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent

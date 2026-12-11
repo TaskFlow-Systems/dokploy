@@ -7,20 +7,33 @@
  * need to use are documented accordingly near the end.
  */
 
+import { IS_CLOUD } from "@dokploy/server/constants";
 // import { getServerAuthSession } from "@/server/auth";
 import { db } from "@dokploy/server/db";
 import type { statements } from "@dokploy/server/lib/access-control";
+import {
+	emitAuditEvent,
+	isAuditStreamEnabled,
+	redactAuditValue,
+	requestAuditFields,
+} from "@dokploy/server/lib/audit-stream";
 import { validateRequest } from "@dokploy/server/lib/auth";
+import { isInstanceOwner } from "@dokploy/server/services/admin";
 import { resetKnownSecretMatcherCache } from "@dokploy/server/services/known-secrets";
 import {
 	checkPermission,
 	resolvePermissions,
 } from "@dokploy/server/services/permission";
 import { hasValidLicense } from "@dokploy/server/services/proprietary/license-key";
+import {
+	isSensitiveActionAllowed,
+	SENSITIVE_VERIFICATION_REQUIRED,
+} from "@dokploy/server/services/sensitive-action";
 import type { OpenApiMeta } from "@dokploy/trpc-openapi";
 import { initTRPC, TRPCError } from "@trpc/server";
 import type { CreateNextContextOptions } from "@trpc/server/adapters/next";
 import type { Session, User } from "better-auth";
+import { nanoid } from "nanoid";
 import superjson from "superjson";
 import { ZodError } from "zod";
 import {
@@ -30,6 +43,8 @@ import {
 	scrubApiKeyResult,
 } from "@/server/api/utils/api-key-output-guard";
 import { isApiKeySession } from "@/server/api/utils/api-key-session";
+import { hasPlanAccess } from "@/server/utils/billing";
+import { shouldAuditProcedure } from "./utils/audit";
 
 type Resource = keyof typeof statements;
 type ActionOf<R extends Resource> = (typeof statements)[R][number];
@@ -204,7 +219,89 @@ const apiKeyOutputGuard = t.middleware(
 	},
 );
 
-const baseProcedure = t.procedure.use(apiKeyOutputGuard);
+// Outermost, so a call the API-key guard refuses is audited too.
+const auditedProcedure = t.procedure
+	.use(async ({ ctx, path, type, getRawInput, next }) => {
+		if (!isAuditStreamEnabled()) return next();
+		const auditRequestId = nanoid();
+		const startedAt = Date.now();
+		const result = await next({ ctx: { auditRequestId } });
+		const errorCode = result.ok ? undefined : result.error.code;
+		if (shouldAuditProcedure(path, type, errorCode)) {
+			// The procedure already ran; a logging failure must not turn it into a 500.
+			try {
+				const input = await getRawInput().catch(() => undefined);
+				emitAuditEvent({
+					source: "trpc",
+					path,
+					type,
+					ok: result.ok,
+					errorCode,
+					durationMs: Date.now() - startedAt,
+					requestId: auditRequestId,
+					input: redactAuditValue(input),
+					...requestAuditFields(ctx.req, ctx.session, ctx.user),
+				});
+			} catch (error) {
+				console.error("[audit-stream] Failed to audit procedure:", error);
+			}
+		}
+		return result;
+	})
+	.use(apiKeyOutputGuard);
+
+const ROUTERS_WITHOUT_PLAN = ["stripe.", "cloudServer.", "sensitiveAction."];
+
+const PATHS_WITHOUT_PLAN = new Set([
+	"user.get",
+	"user.session",
+	"user.getPermissions",
+	"user.haveRootAccess",
+	"user.hasPassword",
+	"user.getInvitations",
+	"user.update",
+	"user.listSessions",
+	"user.revokeSession",
+	"user.listPasskeys",
+	"user.requestAccountDeletionCode",
+	"user.deleteAccount",
+	"organization.all",
+	"organization.one",
+	"organization.active",
+	"organization.setDefault",
+	"whitelabeling.get",
+	"whitelabeling.getPublic",
+	"settings.isCloud",
+	"settings.getDokployVersion",
+	"settings.getPostHogConfig",
+	"licenseKey.haveValidLicenseKey",
+	"project.onboardingStatus",
+	"project.saveOnboardingStep",
+	"project.completeOnboarding",
+	"server.count",
+	"server.withSSHKey",
+]);
+
+const planProcedure = auditedProcedure.use(async ({ ctx, path, next }) => {
+	if (
+		!IS_CLOUD ||
+		!ctx.user?.ownerId ||
+		!ctx.session?.activeOrganizationId ||
+		PATHS_WITHOUT_PLAN.has(path) ||
+		ROUTERS_WITHOUT_PLAN.some((router) => path.startsWith(router))
+	) {
+		return next();
+	}
+	if (
+		!(await hasPlanAccess(ctx.user.ownerId, ctx.session.activeOrganizationId))
+	) {
+		throw new TRPCError({
+			code: "FORBIDDEN",
+			message: "Subscribe to a plan in Settings → Billing to use Dokploy",
+		});
+	}
+	return next();
+});
 
 /**
  * Public (unauthenticated) procedure
@@ -213,7 +310,7 @@ const baseProcedure = t.procedure.use(apiKeyOutputGuard);
  * guarantee that a user querying is authorized, but you can still access user session data if they
  * are logged in.
  */
-export const publicProcedure = baseProcedure;
+export const publicProcedure = auditedProcedure;
 
 /**
  * Protected (authenticated) procedure
@@ -223,7 +320,7 @@ export const publicProcedure = baseProcedure;
  *
  * @see https://trpc.io/docs/procedures
  */
-export const protectedProcedure = baseProcedure.use(({ ctx, next }) => {
+export const protectedProcedure = planProcedure.use(({ ctx, next }) => {
 	if (!ctx.session || !ctx.user) {
 		throw noSessionError();
 	}
@@ -237,24 +334,7 @@ export const protectedProcedure = baseProcedure.use(({ ctx, next }) => {
 	});
 });
 
-export const cliProcedure = baseProcedure.use(({ ctx, next }) => {
-	if (!ctx.session || !ctx.user) {
-		throw noSessionError();
-	}
-	if (ctx.user.role !== "owner" && ctx.user.role !== "admin") {
-		throw new TRPCError({ code: "UNAUTHORIZED" });
-	}
-	return next({
-		ctx: {
-			// infers the `session` as non-nullable
-			session: ctx.session,
-			user: ctx.user,
-			// session: { ...ctx.session, user: ctx.user },
-		},
-	});
-});
-
-export const adminProcedure = baseProcedure.use(({ ctx, next }) => {
+export const cliProcedure = planProcedure.use(({ ctx, next }) => {
 	if (!ctx.session || !ctx.user) {
 		throw noSessionError();
 	}
@@ -271,7 +351,24 @@ export const adminProcedure = baseProcedure.use(({ ctx, next }) => {
 	});
 });
 
-export const ownerProcedure = baseProcedure.use(({ ctx, next }) => {
+export const adminProcedure = planProcedure.use(({ ctx, next }) => {
+	if (!ctx.session || !ctx.user) {
+		throw noSessionError();
+	}
+	if (ctx.user.role !== "owner" && ctx.user.role !== "admin") {
+		throw new TRPCError({ code: "UNAUTHORIZED" });
+	}
+	return next({
+		ctx: {
+			// infers the `session` as non-nullable
+			session: ctx.session,
+			user: ctx.user,
+			// session: { ...ctx.session, user: ctx.user },
+		},
+	});
+});
+
+export const ownerProcedure = planProcedure.use(({ ctx, next }) => {
 	if (!ctx.session || !ctx.user) {
 		throw noSessionError();
 	}
@@ -291,7 +388,7 @@ export const ownerProcedure = baseProcedure.use(({ ctx, next }) => {
  * Does NOT call the license server on every request; full validation (haveValidLicenseKey)
  * is used in the UI gate and when activating/validating keys.
  */
-export const enterpriseProcedure = baseProcedure.use(async ({ ctx, next }) => {
+export const enterpriseProcedure = planProcedure.use(async ({ ctx, next }) => {
 	if (!ctx.session || !ctx.user) {
 		throw noSessionError();
 	}
@@ -318,11 +415,50 @@ export const enterpriseProcedure = baseProcedure.use(async ({ ctx, next }) => {
 	});
 });
 
+export const selfHostedProcedure = protectedProcedure.use(({ next }) => {
+	if (IS_CLOUD) {
+		throw new TRPCError({
+			code: "BAD_REQUEST",
+			message: "This is not available on Dokploy Cloud",
+		});
+	}
+	return next();
+});
+
+export const instanceOwnerProcedure = selfHostedProcedure.use(
+	async ({ ctx, next }) => {
+		if (!(await isInstanceOwner(ctx.user.id))) {
+			throw new TRPCError({
+				code: "FORBIDDEN",
+				message: "Only the instance owner can do this",
+			});
+		}
+		return next();
+	},
+);
+
+export const requireSensitiveVerification = t.middleware(
+	async ({ ctx, next }) => {
+		const allowed = await isSensitiveActionAllowed({
+			sessionId: ctx.session?.id,
+			// Decided by the session validateRequest built, as the API-key guard does.
+			isApiKeyRequest: isApiKeySession(ctx.session),
+		});
+		if (!allowed) {
+			throw new TRPCError({
+				code: "FORBIDDEN",
+				message: SENSITIVE_VERIFICATION_REQUIRED,
+			});
+		}
+		return next();
+	},
+);
+
 /**
  * Requires owner role AND enterprise enabled with a license key in DB.
  * Use for instance-wide policy settings that the UI exposes only to owners.
  */
-export const enterpriseOwnerProcedure = baseProcedure.use(
+export const enterpriseOwnerProcedure = planProcedure.use(
 	async ({ ctx, next }) => {
 		if (!ctx.session || !ctx.user) {
 			throw noSessionError();

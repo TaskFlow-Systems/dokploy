@@ -21,6 +21,7 @@ import {
 } from "@dokploy/server";
 import {
 	addNewService,
+	assertNoTraefikLabels,
 	checkEnvironmentAccess,
 	checkServiceAccess,
 	checkServicePermissionAndAccess,
@@ -34,7 +35,11 @@ import {
 import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { createTRPCRouter, protectedProcedure } from "@/server/api/trpc";
+import {
+	createTRPCRouter,
+	protectedProcedure,
+	requireSensitiveVerification,
+} from "@/server/api/trpc";
 import { audit } from "@/server/api/utils/audit";
 import { assertTargetEnvironmentAccess } from "@/server/api/utils/placement-access";
 import {
@@ -355,6 +360,7 @@ export const libsqlRouter = createTRPCRouter({
 			return redactDatabaseServiceSecrets(libsql);
 		}),
 	remove: protectedProcedure
+		.use(requireSensitiveVerification)
 		.input(apiFindOneLibsql)
 		.mutation(async ({ input, ctx }) => {
 			await checkServiceAccess(ctx, input.libsqlId, "delete");
@@ -460,6 +466,9 @@ export const libsqlRouter = createTRPCRouter({
 			await checkServicePermissionAndAccess(ctx, libsqlId, {
 				service: ["create"],
 			});
+			await assertNoTraefikLabels(ctx, rest.labelsSwarm, () =>
+				findLibsqlById(libsqlId),
+			);
 			const currentLibsql = await findLibsqlById(libsqlId);
 			const libsql = await updateLibsqlById(libsqlId, {
 				...preserveSecretPlaceholderFields(rest, currentLibsql, [

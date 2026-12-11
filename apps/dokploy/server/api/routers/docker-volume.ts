@@ -15,7 +15,11 @@ import { z } from "zod";
 import { audit } from "@/server/api/utils/audit";
 import { isLocalSystemDockerVolume } from "@/server/api/utils/local-docker-access";
 import { assertProtectedResourceAccess } from "@/server/api/utils/protected-resource-access";
-import { createTRPCRouter, withPermission } from "../trpc";
+import {
+	createTRPCRouter,
+	requireSensitiveVerification,
+	withPermission,
+} from "../trpc";
 import { assertDockerServerAccess } from "./docker";
 
 export const volumeNameRegex = /^[a-zA-Z0-9.\-_]+$/;
@@ -142,6 +146,7 @@ export const dockerVolumeRouter = createTRPCRouter({
 		}),
 
 	deleteVolumeFile: withPermission("docker", "delete")
+		.use(requireSensitiveVerification)
 		.input(
 			z.object({
 				volumeName: z
@@ -188,6 +193,7 @@ export const dockerVolumeRouter = createTRPCRouter({
 		}),
 
 	removeVolume: withPermission("docker", "delete")
+		.use(requireSensitiveVerification)
 		.input(
 			z.object({
 				volumeName: z

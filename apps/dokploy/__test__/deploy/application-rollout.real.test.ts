@@ -42,19 +42,24 @@ vi.mock("@dokploy/server/db", () => {
 	};
 	chain.where = () => chain;
 	chain.returning = () => Promise.resolve([{}]);
-	return {
-		db: {
-			update: vi.fn(() => chain),
-			query: {
-				applications: { findFirst: vi.fn() },
-				previewDeployments: { findFirst: vi.fn() },
-				rollbacks: { findFirst: vi.fn() },
-				webServerSettings: {
-					findFirst: vi.fn().mockResolvedValue({ buildTimeoutMinutes: 60 }),
-				},
+	const lockedRow: Record<string, unknown> = {};
+	lockedRow.from = () => lockedRow;
+	lockedRow.where = () => lockedRow;
+	lockedRow.for = () => Promise.resolve([{ id: "preview" }]);
+	const db = {
+		update: vi.fn(() => chain),
+		select: vi.fn(() => lockedRow),
+		transaction: vi.fn((run: (tx: unknown) => unknown): unknown => run(db)),
+		query: {
+			applications: { findFirst: vi.fn() },
+			previewDeployments: { findFirst: vi.fn() },
+			rollbacks: { findFirst: vi.fn() },
+			webServerSettings: {
+				findFirst: vi.fn().mockResolvedValue({ buildTimeoutMinutes: 60 }),
 			},
 		},
 	};
+	return { db };
 });
 
 vi.mock("@dokploy/server/services/deployment", () => {

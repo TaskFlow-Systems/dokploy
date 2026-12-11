@@ -62,6 +62,7 @@ describe("certificate service command boundary", () => {
 		mocks.execAsyncRemote.mockResolvedValue({ stdout: "", stderr: "" });
 		mocks.paths.mockReturnValue({
 			CERTIFICATES_PATH: "/srv/dokploy/traefik/dynamic/certificates",
+			DYNAMIC_TRAEFIK_PATH: "/srv/dokploy/traefik/dynamic",
 		});
 		mocks.dbInsert.mockReturnValue(createReturningChain([certificate]));
 		mocks.dbDelete.mockReturnValue(deleteReturningChain([certificate]));
@@ -170,7 +171,7 @@ describe("certificate service command boundary", () => {
 
 		expect(mocks.execAsyncRemote).toHaveBeenCalledWith(
 			"server-1",
-			"rm -rf -- /srv/dokploy/traefik/dynamic/certificates/cert-one",
+			"rm -rf -- /srv/dokploy/traefik/dynamic/certificates/cert-one && { touch -c -- /srv/dokploy/traefik/dynamic || true; }",
 		);
 	});
 });

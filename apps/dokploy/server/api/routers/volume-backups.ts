@@ -50,7 +50,12 @@ import {
 	schedule,
 	updateJob,
 } from "@/server/utils/backup";
-import { createTRPCRouter, protectedProcedure, withPermission } from "../trpc";
+import {
+	createTRPCRouter,
+	protectedProcedure,
+	requireSensitiveVerification,
+	withPermission,
+} from "../trpc";
 
 type VolumeBackupServiceFields = {
 	serviceType?: PlacementServiceType | null;
@@ -423,6 +428,7 @@ export const volumeBackupsRouter = createTRPCRouter({
 			return redactServiceRelationSecrets(vb);
 		}),
 	delete: protectedProcedure
+		.use(requireSensitiveVerification)
 		.input(
 			z.object({
 				volumeBackupId: z.string().min(1),
@@ -581,6 +587,7 @@ export const volumeBackupsRouter = createTRPCRouter({
 			return true;
 		}),
 	restoreVolumeBackupWithLogs: withPermission("volumeBackup", "restore")
+		.use(requireSensitiveVerification)
 		.meta({
 			openapi: {
 				enabled: false,

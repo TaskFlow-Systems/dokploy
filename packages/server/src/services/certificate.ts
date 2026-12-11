@@ -14,6 +14,10 @@ import { stringify } from "yaml";
 import type { z } from "zod";
 import { encodeBase64 } from "../utils/docker/utils";
 import { execAsyncRemote } from "../utils/process/execAsync";
+import {
+	getRemoteTraefikReloadCommand,
+	reloadTraefikDynamicConfig,
+} from "../utils/traefik/reload";
 
 export type Certificate = typeof certificates.$inferSelect;
 
@@ -95,12 +99,14 @@ export const removeCertificateById = async (certificateId: string) => {
 	const certDir = resolveCertificateDir(certificate);
 
 	if (certificate.serverId) {
+		const { DYNAMIC_TRAEFIK_PATH } = paths(true);
 		await execAsyncRemote(
 			certificate.serverId,
-			`rm -rf -- ${quoteShellArg(certDir)}`,
+			`rm -rf -- ${quoteShellArg(certDir)} && ${getRemoteTraefikReloadCommand(DYNAMIC_TRAEFIK_PATH)}`,
 		);
 	} else {
 		await removeDirectoryIfExistsContent(certDir);
+		reloadTraefikDynamicConfig();
 	}
 
 	const result = await db
@@ -141,12 +147,14 @@ const createCertificateFiles = async (certificate: Certificate) => {
 	if (certificate.serverId) {
 		const certificateData = encodeBase64(certificate.certificateData);
 		const privateKey = encodeBase64(certificate.privateKey);
-		const command = `
-			mkdir -p ${quoteShellArg(certDir)};
-			printf %s ${quoteShellArg(certificateData)} | base64 -d > ${quoteShellArg(crtPath)};
-			printf %s ${quoteShellArg(privateKey)} | base64 -d > ${quoteShellArg(keyPath)};
-			printf %s ${quoteShellArg(yamlConfig)} > ${quoteShellArg(configFile)};
-		`;
+		const { DYNAMIC_TRAEFIK_PATH } = paths(true);
+		const command = [
+			`mkdir -p ${quoteShellArg(certDir)}`,
+			`printf %s ${quoteShellArg(certificateData)} | base64 -d > ${quoteShellArg(crtPath)}`,
+			`printf %s ${quoteShellArg(privateKey)} | base64 -d > ${quoteShellArg(keyPath)}`,
+			`printf %s ${quoteShellArg(yamlConfig)} > ${quoteShellArg(configFile)}`,
+			getRemoteTraefikReloadCommand(DYNAMIC_TRAEFIK_PATH),
+		].join(" && ");
 
 		await execAsyncRemote(certificate.serverId, command);
 	} else {
@@ -158,6 +166,8 @@ const createCertificateFiles = async (certificate: Certificate) => {
 		fs.writeFileSync(keyPath, certificate.privateKey);
 
 		fs.writeFileSync(configFile, yamlConfig);
+
+		reloadTraefikDynamicConfig();
 	}
 };
 

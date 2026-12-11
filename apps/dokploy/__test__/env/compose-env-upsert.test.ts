@@ -58,7 +58,10 @@ const exactMocks = vi.hoisted(() => ({
 
 vi.mock("@dokploy/server/db", () => ({
 	db: {
-		query: { compose: { findFirst: dbMocks.findFirst } },
+		query: {
+			compose: { findFirst: dbMocks.findFirst },
+			registry: { findMany: async () => [] },
+		},
 		transaction: dbMocks.transaction,
 		update: dbMocks.update,
 	},

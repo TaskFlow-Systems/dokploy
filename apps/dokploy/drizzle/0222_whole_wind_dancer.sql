@@ -1,0 +1,1 @@
+ALTER TABLE "application" ADD COLUMN IF NOT EXISTS "previewForwardAuthEnabled" boolean DEFAULT false NOT NULL;

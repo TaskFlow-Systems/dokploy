@@ -3,7 +3,6 @@ import {
 	docker,
 	execAsync,
 	getHostSystemStats,
-	getLastAdvancedStatsFile,
 	IS_CLOUD,
 	recordAdvancedStats,
 	validateRequest,
@@ -19,6 +18,7 @@ import {
 } from "./connection";
 import { findServiceAppName } from "./container-ownership";
 import { verifyWebSocketOrigin } from "./origin";
+import { hasPlanOverWss } from "./plan";
 import { canAccessMonitoringWebSocket } from "./server-permission";
 
 type AppType = "application" | "stack" | "docker-compose";
@@ -105,6 +105,10 @@ export const setupDockerStatsMonitoringSocketServer = (
 			| "docker-compose";
 		const serviceId = url.searchParams.get("serviceId");
 		const { user, session } = await validateRequest(req);
+		if (!(await hasPlanOverWss(user, session))) {
+			ws.close(4003, "Subscribe to a plan to use Dokploy");
+			return;
+		}
 
 		if (!appName) {
 			ws.close(4000, "appName no provided");
@@ -177,14 +181,19 @@ export const setupDockerStatsMonitoringSocketServer = (
 			return;
 		}
 
+		let isPolling = false;
+
 		const intervalId = setInterval(async () => {
+			if (isPolling || ws.readyState !== ws.OPEN) {
+				return;
+			}
+			isPolling = true;
 			try {
 				// Special case: when monitoring "dokploy", get host system stats instead of container stats
 				if (appName === "dokploy" && !serviceId) {
 					const stat = await getHostSystemStats();
 
-					await recordAdvancedStats(stat, appName);
-					const data = await getLastAdvancedStatsFile(appName);
+					const data = await recordAdvancedStats(stat, appName);
 
 					ws.send(
 						JSON.stringify({
@@ -239,8 +248,7 @@ export const setupDockerStatsMonitoringSocketServer = (
 				}
 				const stat = JSON.parse(stdout);
 
-				await recordAdvancedStats(stat, appName);
-				const data = await getLastAdvancedStatsFile(appName);
+				const data = await recordAdvancedStats(stat, appName);
 
 				ws.send(
 					JSON.stringify({
@@ -250,6 +258,8 @@ export const setupDockerStatsMonitoringSocketServer = (
 			} catch (error) {
 				// @ts-expect-error
 				ws.close(4000, toCloseReason(`Error: ${error.message}`));
+			} finally {
+				isPolling = false;
 			}
 		}, 1300);
 

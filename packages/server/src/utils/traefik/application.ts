@@ -128,22 +128,18 @@ export const loadOrCreateConfigRemote = async (
 ) => {
 	const { DYNAMIC_TRAEFIK_PATH } = paths(true);
 	const fileConfig: FileConfig = { http: { routers: {}, services: {} } };
-	const configPath = path.join(DYNAMIC_TRAEFIK_PATH, `${appName}.yml`);
-	try {
-		const { stdout } = await execAsyncRemote(
-			serverId,
-			`cat ${quote([configPath])}`,
-		);
+	const configPath = quote([path.join(DYNAMIC_TRAEFIK_PATH, `${appName}.yml`)]);
+	const { stdout } = await execAsyncRemote(
+		serverId,
+		`if [ -e ${configPath} ]; then cat ${configPath}; fi`,
+	);
 
-		if (!stdout) return fileConfig;
+	if (!stdout) return fileConfig;
 
-		const parsedConfig = (parse(stdout) as FileConfig) || {
-			http: { routers: {}, services: {} },
-		};
-		return parsedConfig;
-	} catch {
-		return fileConfig;
-	}
+	const parsedConfig = (parse(stdout) as FileConfig) || {
+		http: { routers: {}, services: {} },
+	};
+	return parsedConfig;
 };
 
 export const readConfig = (appName: string) => {
@@ -384,6 +380,7 @@ export const writeConfig = (appName: string, traefikConfig: string) => {
 		fs.writeFileSync(configPath, traefikConfig, "utf8");
 	} catch (e) {
 		console.error("Error saving the YAML config file:", e);
+		throw e;
 	}
 };
 
@@ -398,6 +395,7 @@ export const writeConfigRemote = async (
 		await writeFileRemote(serverId, configPath, traefikConfig);
 	} catch (e) {
 		console.error("Error saving the YAML config file:", e);
+		throw e;
 	}
 };
 
@@ -420,6 +418,7 @@ export const writeTraefikConfigInPath = async (
 		}
 	} catch (e) {
 		console.error("Error saving the YAML config file:", e);
+		throw e;
 	}
 };
 
@@ -434,6 +433,7 @@ export const writeTraefikConfig = (
 		fs.writeFileSync(configPath, yamlStr, "utf8");
 	} catch (e) {
 		console.error("Error saving the YAML config file:", e);
+		throw e;
 	}
 };
 
@@ -449,6 +449,7 @@ export const writeTraefikConfigRemote = async (
 		await writeFileRemote(serverId, configPath, yamlStr);
 	} catch (e) {
 		console.error("Error saving the YAML config file:", e);
+		throw e;
 	}
 };
 

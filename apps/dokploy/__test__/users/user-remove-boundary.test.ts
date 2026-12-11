@@ -24,6 +24,11 @@ const mocks = vi.hoisted(() => ({
 	updateUser: vi.fn(),
 }));
 
+vi.mock("@dokploy/server/services/sensitive-action", () => ({
+	isSensitiveActionAllowed: vi.fn(async () => true),
+	SENSITIVE_VERIFICATION_REQUIRED: "SENSITIVE_VERIFICATION_REQUIRED",
+}));
+
 vi.mock("@dokploy/server", () => ({
 	IS_CLOUD: false,
 	createApiKey: mocks.createApiKey,
@@ -35,10 +40,12 @@ vi.mock("@dokploy/server", () => ({
 	getDokployUrl: mocks.getDokployUrl,
 	getUserByToken: mocks.getUserByToken,
 	getWebServerSettings: mocks.getWebServerSettings,
+	isInstanceOwner: vi.fn(async () => false),
 	removeUserById: mocks.removeUserById,
 	renderInvitationEmail: mocks.renderInvitationEmail,
 	sendEmailNotification: mocks.sendEmailNotification,
 	sendResendNotification: mocks.sendResendNotification,
+	transferGitProvidersToOrganizationOwner: vi.fn(),
 	updateUser: mocks.updateUser,
 }));
 
@@ -367,7 +374,7 @@ describe("user.remove membership boundary", () => {
 		await expect(
 			createCaller("owner").createUserWithCredentials({
 				email: "new-admin@example.com",
-				password: "password-123",
+				password: "Password-123!",
 				role: "admin",
 			}),
 		).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -385,7 +392,7 @@ describe("user.remove membership boundary", () => {
 		await expect(
 			createCaller("owner").createUserWithCredentials({
 				email: "new-custom@example.com",
-				password: "password-123",
+				password: "Password-123!",
 				role: "power-role",
 			}),
 		).resolves.toMatchObject({ role: "power-role" });

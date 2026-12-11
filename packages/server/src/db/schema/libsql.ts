@@ -22,6 +22,8 @@ import {
 	HealthCheckSwarmSchema,
 	type LabelsSwarm,
 	LabelsSwarmSchema,
+	type LogDriverSwarm,
+	LogDriverSwarmSchema,
 	type NetworkSwarm,
 	NetworkSwarmSchema,
 	type PlacementSwarm,
@@ -87,6 +89,7 @@ export const libsql = pgTable("libsql", {
 	networkSwarm: json("networkSwarm").$type<NetworkSwarm[]>(),
 	stopGracePeriodSwarm: bigint("stopGracePeriodSwarm", { mode: "number" }),
 	endpointSpecSwarm: json("endpointSpecSwarm").$type<EndpointSpecSwarm>(),
+	logDriverSwarm: json("logDriverSwarm").$type<LogDriverSwarm>(),
 	replicas: integer("replicas").default(1).notNull(),
 	networkIds: text("networkIds").array().default([]),
 	detachDokployNetwork: boolean("detachDokployNetwork")
@@ -99,6 +102,7 @@ export const libsql = pgTable("libsql", {
 	environmentId: text("environmentId")
 		.notNull()
 		.references(() => environments.environmentId, { onDelete: "cascade" }),
+	assignedTo: text("assignedTo"),
 	serverId: text("serverId").references(() => server.serverId, {
 		onDelete: "cascade",
 	}),
@@ -158,6 +162,7 @@ const createSchema = createInsertSchema(libsql, {
 	networkSwarm: NetworkSwarmSchema.nullable().optional(),
 	stopGracePeriodSwarm: z.number().nullable().optional(),
 	endpointSpecSwarm: EndpointSpecSwarmSchema.nullable().optional(),
+	logDriverSwarm: LogDriverSwarmSchema.nullable().optional(),
 	networkIds: z.array(z.string()).nullable().optional(),
 	detachDokployNetwork: z.boolean().optional(),
 });
@@ -258,7 +263,7 @@ export const apiUpdateLibsql = createSchema
 		enableNamespaces: z.boolean().optional(),
 		dockerImage: z.string().optional(),
 	})
-	.omit({ serverId: true, environmentId: true });
+	.omit({ serverId: true, environmentId: true, assignedTo: true });
 
 export const apiRebuildLibsql = createSchema
 	.pick({

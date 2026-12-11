@@ -3,6 +3,7 @@ import {
 	chmodSync,
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -12,6 +13,7 @@ import path from "node:path";
 import {
 	createTraefikInstance,
 	defaultCommand,
+	enableTraefikBootStart,
 	RAILPACK_INSTALL_SCRIPT_URLS,
 	reportDockerVersion,
 } from "@dokploy/server";
@@ -312,5 +314,147 @@ describe("install scripts in the server setup", () => {
 		);
 
 		expect(result.status).not.toBe(0);
+	});
+});
+
+// Runs the boot start step under set -e with the systemd paths moved into a temporary
+// directory and a fake systemctl that fails the call containing failsFor.
+const runTraefikBootStart = (failsFor = "") => {
+	const dir = mkdtempSync(path.join(tmpdir(), "dokploy-traefik-boot-"));
+	try {
+		const units = path.join(dir, "units");
+		mkdirSync(units);
+		mkdirSync(path.join(dir, "run-systemd"));
+		const calls = path.join(dir, "calls");
+		writeFileSync(calls, "");
+		const systemctl = path.join(dir, "systemctl");
+		writeFileSync(
+			systemctl,
+			`#!/bin/sh
+printf '%s\\n' "$*" >> "$FAKE_SYSTEMCTL_CALLS"
+case "$*" in
+	*"$FAKE_SYSTEMCTL_FAILS_FOR"*) [ -n "$FAKE_SYSTEMCTL_FAILS_FOR" ] && exit 1 ;;
+esac
+exit 0
+`,
+		);
+		chmodSync(systemctl, 0o755);
+		const step = enableTraefikBootStart()
+			.replaceAll("/run/systemd/system", path.join(dir, "run-systemd"))
+			.replaceAll("/etc/systemd/system", units);
+		const result = spawnSync(BASH, [], {
+			input: ["set -e", 'SUDO_CMD=""', step, 'echo "setup went on"'].join("\n"),
+			encoding: "utf8",
+			env: {
+				...process.env,
+				PATH: `${dir}:${process.env.PATH}`,
+				FAKE_SYSTEMCTL_CALLS: calls,
+				FAKE_SYSTEMCTL_FAILS_FOR: failsFor,
+			},
+		});
+		const read = (file: string) => {
+			try {
+				return readFileSync(path.join(units, file), "utf8");
+			} catch {
+				return "";
+			}
+		};
+		return {
+			...result,
+			service: read("dokploy-traefik.service"),
+			timer: read("dokploy-traefik.timer"),
+			calls: readFileSync(calls, "utf8").trim().split("\n").filter(Boolean),
+		};
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+};
+
+// Runs the service's ExecStart the way systemd does: `$$` stands for `$`.
+const runTraefikBootExecStart = (service: string, stateError: string) => {
+	const line = service.split("\n").find((l) => l.startsWith("ExecStart="));
+	if (!line) throw new Error("no ExecStart in the unit");
+	const command = line
+		.slice(line.indexOf("'") + 1, line.lastIndexOf("'"))
+		.replaceAll("$$", "$");
+	const dir = mkdtempSync(path.join(tmpdir(), "dokploy-traefik-exec-"));
+	try {
+		const calls = path.join(dir, "calls");
+		writeFileSync(calls, "");
+		const docker = path.join(dir, "docker");
+		writeFileSync(
+			docker,
+			`#!/bin/sh
+printf '%s\\n' "$*" >> "$FAKE_DOCKER_CALLS"
+if [ "$1" = inspect ]; then printf '%s\\n' "$FAKE_STATE_ERROR"; fi
+exit 0
+`,
+		);
+		chmodSync(docker, 0o755);
+		const result = spawnSync("/bin/sh", ["-c", command], {
+			encoding: "utf8",
+			env: {
+				...process.env,
+				PATH: `${dir}:${process.env.PATH}`,
+				FAKE_DOCKER_CALLS: calls,
+				FAKE_STATE_ERROR: stateError,
+			},
+		});
+		return {
+			status: result.status,
+			calls: readFileSync(calls, "utf8").trim().split("\n").filter(Boolean),
+		};
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+};
+
+describe("enableTraefikBootStart", () => {
+	it("writes a service that needs a running Docker and a timer that checks every minute", () => {
+		const result = runTraefikBootStart();
+
+		expect(result.status).toBe(0);
+		expect(result.stdout).toContain("Traefik start at boot enabled ✅");
+		expect(result.service).toContain("Requisite=docker.service");
+		expect(result.service).not.toContain("Requires=docker.service");
+		expect(result.service).toContain("{{.State.Error}}");
+		expect(result.timer).toContain("OnBootSec=1min");
+		expect(result.timer).toContain("OnUnitActiveSec=1min");
+		expect(result.calls).toEqual([
+			"daemon-reload",
+			"enable dokploy-traefik.service",
+			"enable --now dokploy-traefik.timer",
+		]);
+	});
+
+	it("starts dokploy-traefik only when Docker recorded a start error for it", () => {
+		const { service } = runTraefikBootStart();
+
+		const failed = runTraefikBootExecStart(
+			service,
+			"network dokploy-network not found",
+		);
+		expect(failed.status).toBe(0);
+		expect(failed.calls).toContain("start dokploy-traefik");
+
+		const stopped = runTraefikBootExecStart(service, "");
+		expect(stopped.status).toBe(0);
+		expect(stopped.calls).not.toContain("start dokploy-traefik");
+	});
+
+	it.each([
+		"daemon-reload",
+		"enable dokploy-traefik.service",
+		"enable --now dokploy-traefik.timer",
+	])("does not stop the setup when systemctl %s fails", (failsFor) => {
+		const result = runTraefikBootStart(failsFor);
+
+		expect(result.status).toBe(0);
+		expect(result.stdout).toContain("Traefik start at boot skipped");
+		expect(result.stdout).toContain("setup went on");
+	});
+
+	it("is part of a deploy server's setup script", () => {
+		expect(defaultCommand(false)).toContain(enableTraefikBootStart());
 	});
 });

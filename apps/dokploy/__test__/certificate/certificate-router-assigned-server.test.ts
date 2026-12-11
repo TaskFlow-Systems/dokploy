@@ -19,6 +19,7 @@ vi.mock("@dokploy/server", () => ({
 	assertServerAccess: mocks.assertServerAccess,
 	createCertificate: mocks.createCertificate,
 	findCertificateById: mocks.findCertificateById,
+	findShadowedHostsSafely: vi.fn(async () => []),
 	getAccessibleServerIds: mocks.getAccessibleServerIds,
 	removeCertificateById: mocks.removeCertificateById,
 	updateCertificate: mocks.updateCertificate,

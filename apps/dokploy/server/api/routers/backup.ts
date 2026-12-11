@@ -76,6 +76,7 @@ import { z } from "zod";
 import {
 	createTRPCRouter,
 	protectedProcedure,
+	requireSensitiveVerification,
 	withPermission,
 } from "@/server/api/trpc";
 import { audit } from "@/server/api/utils/audit";
@@ -757,6 +758,7 @@ export const backupRouter = createTRPCRouter({
 					resourceType: "backup",
 					resourceId: backup.backupId,
 				});
+				return redactBackupScheduleSecrets(backup);
 			} catch (error) {
 				if (error instanceof TRPCError) {
 					throw error;
@@ -858,6 +860,7 @@ export const backupRouter = createTRPCRouter({
 			}
 		}),
 	remove: protectedProcedure
+		.use(requireSensitiveVerification)
 		.input(apiRemoveBackup)
 		.mutation(async ({ input, ctx }) => {
 			try {
@@ -1234,6 +1237,7 @@ export const backupRouter = createTRPCRouter({
 		}),
 
 	restoreBackupWithLogs: withPermission("backup", "restore")
+		.use(requireSensitiveVerification)
 		.meta({
 			openapi: {
 				enabled: false,

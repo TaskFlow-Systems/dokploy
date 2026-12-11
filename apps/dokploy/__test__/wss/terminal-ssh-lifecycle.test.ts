@@ -44,6 +44,7 @@ vi.mock("ssh2", async () => {
 vi.mock("node-pty", () => ({ spawn: vi.fn() }));
 vi.mock("public-ip", () => ({ publicIpv4: vi.fn(), publicIpv6: vi.fn() }));
 vi.mock("@dokploy/server", () => ({
+	isAuditStreamEnabled: () => false,
 	IS_CLOUD: false,
 	execAsync: vi.fn(),
 	findServerById: mocks.findServerById,

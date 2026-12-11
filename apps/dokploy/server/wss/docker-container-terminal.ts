@@ -18,8 +18,10 @@ import { containerBelongsToService } from "./container-ownership";
 import { canAccessDockerTerminalWebSocket } from "./docker-permission";
 import { runHangupScans } from "./hangup-scans";
 import { verifyWebSocketOrigin } from "./origin";
+import { hasPlanOverWss } from "./plan";
 import { spawnPty } from "./pty";
 import {
+	auditWssConnection,
 	getTerminalHangupArgs,
 	isValidContainerId,
 	isValidShell,
@@ -73,6 +75,11 @@ export const setupDockerContainerTerminalWebSocketServer = (
 			url.searchParams.get("rows"),
 		);
 		const { user, session } = await validateRequest(req);
+		auditWssConnection(ws, req, { user, session });
+		if (!(await hasPlanOverWss(user, session))) {
+			ws.close(4003, "Subscribe to a plan to use Dokploy");
+			return;
+		}
 
 		if (!user || !session?.activeOrganizationId) {
 			ws.close();

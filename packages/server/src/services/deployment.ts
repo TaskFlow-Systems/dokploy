@@ -1452,7 +1452,12 @@ const deploymentOwnerQuery = {
 	with: {
 		server: { columns: { organizationId: true } },
 		schedule: {
-			columns: { organizationId: true, applicationId: true, composeId: true },
+			columns: {
+				organizationId: true,
+				scheduleType: true,
+				applicationId: true,
+				composeId: true,
+			},
 			with: { server: { columns: { organizationId: true } } },
 		},
 		previewDeployment: { columns: { applicationId: true } },

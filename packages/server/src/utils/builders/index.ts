@@ -17,6 +17,7 @@ import {
 	generateBindMounts,
 	generateConfigContainer,
 	generateFileMounts,
+	generateShmMount,
 	generateVolumeMounts,
 	prepareEnvironmentVariables,
 	QUIET_START_ALLOWANCE_MS,
@@ -121,10 +122,31 @@ export const getBuildCommand = async (rawApplication: ApplicationNested) => {
 	return command;
 };
 
+// Runs the service create/update and answers `undefined` when it must not
+// happen, e.g. a preview removed while it was building.
+export type ServiceMutationWrapper = (
+	mutate: () => Promise<true>,
+) => Promise<true | undefined>;
+
+export type MechanizeOptions = {
+	imageOverride?: string;
+	preservePinnedDigest?: boolean;
+	withServiceMutation?: ServiceMutationWrapper;
+};
+
+/**
+ * Resolves to `false` when `withServiceMutation` skipped the create/update, so
+ * the caller has no rollout to wait for. A bare wrapper as the second argument
+ * is accepted for upstream's `mechanizePreviewDockerContainer`.
+ */
 export const mechanizeDockerContainer = async (
 	rawApplication: ApplicationNested,
-	options?: { imageOverride?: string; preservePinnedDigest?: boolean },
+	optionsOrWrapper?: MechanizeOptions | ServiceMutationWrapper,
 ) => {
+	const options: MechanizeOptions | undefined =
+		typeof optionsOrWrapper === "function"
+			? { withServiceMutation: optionsOrWrapper }
+			: optionsOrWrapper;
 	const application = await withResolvedVaultRefs(rawApplication);
 	const {
 		appName,
@@ -134,6 +156,7 @@ export const mechanizeDockerContainer = async (
 		memoryLimit,
 		memoryReservation,
 		cpuReservation,
+		shmSize,
 		command,
 		args,
 		ports,
@@ -161,6 +184,7 @@ export const mechanizeDockerContainer = async (
 		StopGracePeriod,
 		EndpointSpec,
 		Ulimits,
+		LogDriver,
 	} = generateConfigContainer(application);
 
 	const bindsMount = generateBindMounts(mounts, {
@@ -187,7 +211,16 @@ export const mechanizeDockerContainer = async (
 				HealthCheck,
 				Image: image,
 				Env: envVariables,
-				Mounts: [...volumesMount, ...bindsMount, ...filesMount],
+				Mounts: [
+					...volumesMount,
+					...bindsMount,
+					...filesMount,
+					...generateShmMount(shmSize, [
+						...volumesMount,
+						...bindsMount,
+						...filesMount,
+					]),
+				],
 				...(StopGracePeriod !== null &&
 					StopGracePeriod !== undefined && { StopGracePeriod }),
 				...(command && {
@@ -211,6 +244,7 @@ export const mechanizeDockerContainer = async (
 					}),
 				},
 			},
+			...(LogDriver && { LogDriver }),
 			Networks: resolvedNetworks,
 			RestartPolicy,
 			Placement,
@@ -233,46 +267,57 @@ export const mechanizeDockerContainer = async (
 		UpdateConfig,
 	};
 
-	await createOrUpdateSwarmService({
-		docker,
-		appName,
-		settings,
-		authConfig,
-		getUpdate: (spec, inspect) => {
-			const currentImage =
-				inspect.Spec?.TaskTemplate &&
-				"ContainerSpec" in inspect.Spec.TaskTemplate
-					? inspect.Spec.TaskTemplate.ContainerSpec?.Image
-					: undefined;
-			const preservedImage =
-				options?.preservePinnedDigest && application.sourceType !== "docker"
-					? preservePinnedDigestOnReload(image, currentImage)
-					: undefined;
-			const specWithImage: CreateServiceOptions =
-				preservedImage &&
-				spec.TaskTemplate &&
-				"ContainerSpec" in spec.TaskTemplate &&
-				spec.TaskTemplate.ContainerSpec
-					? {
-							...spec,
-							TaskTemplate: {
-								...spec.TaskTemplate,
-								ContainerSpec: {
-									...spec.TaskTemplate.ContainerSpec,
-									Image: preservedImage,
-								},
+	const getUpdate = (
+		spec: CreateServiceOptions,
+		inspect: Parameters<typeof withNextForceUpdate>[1],
+	): CreateServiceOptions => {
+		const currentImage =
+			inspect.Spec?.TaskTemplate && "ContainerSpec" in inspect.Spec.TaskTemplate
+				? inspect.Spec.TaskTemplate.ContainerSpec?.Image
+				: undefined;
+		const preservedImage =
+			options?.preservePinnedDigest && application.sourceType !== "docker"
+				? preservePinnedDigestOnReload(image, currentImage)
+				: undefined;
+		const specWithImage: CreateServiceOptions =
+			preservedImage &&
+			spec.TaskTemplate &&
+			"ContainerSpec" in spec.TaskTemplate &&
+			spec.TaskTemplate.ContainerSpec
+				? {
+						...spec,
+						TaskTemplate: {
+							...spec.TaskTemplate,
+							ContainerSpec: {
+								...spec.TaskTemplate.ContainerSpec,
+								Image: preservedImage,
 							},
-						}
-					: spec;
-			return {
-				...withNextForceUpdate(specWithImage, inspect),
-				// Dokploy sets no service-level labels of its own. A service update
-				// replaces the whole spec, so labels added outside Dokploy (e.g.
-				// traefik.* for the Swarm provider) are dropped unless carried over.
-				Labels: inspect.Spec?.Labels ?? {},
-			};
-		},
-	});
+						},
+					}
+				: spec;
+		return {
+			...withNextForceUpdate(specWithImage, inspect),
+			// Dokploy sets no service-level labels of its own. A service update
+			// replaces the whole spec, so labels added outside Dokploy (e.g.
+			// traefik.* for the Swarm provider) are dropped unless carried over.
+			Labels: inspect.Spec?.Labels ?? {},
+		};
+	};
+
+	const mutateService = async () => {
+		await createOrUpdateSwarmService({
+			docker,
+			appName,
+			settings,
+			authConfig,
+			getUpdate,
+		});
+		return true as const;
+	};
+	const applied = options?.withServiceMutation
+		? await options.withServiceMutation(mutateService)
+		: await mutateService();
+	if (!applied) return false as const;
 };
 
 export const waitForApplicationRollout = (

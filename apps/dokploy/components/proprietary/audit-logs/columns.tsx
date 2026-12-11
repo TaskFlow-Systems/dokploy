@@ -111,6 +111,7 @@ const RESOURCE_LABELS: Record<string, string> = {
 	session: "Session",
 	network: "Network",
 	telemetryProvider: "Logs & Metrics",
+	sandbox: "Sandbox",
 };
 
 function MetadataCell({ metadata }: { metadata: string | null }) {

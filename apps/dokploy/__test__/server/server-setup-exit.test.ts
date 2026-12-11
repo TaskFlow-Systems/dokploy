@@ -1,8 +1,11 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
 	defaultCommand,
 	serverSetup,
 } from "@dokploy/server/setup/server-setup";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	exit: { code: 0 as number | null, sendCode: true },
@@ -11,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 	serverType: "deploy" as "deploy" | "build",
 	updateDeploymentStatus: vi.fn(),
 	clientEnd: vi.fn(),
+	logDir: "",
 }));
 
 const socketError = (message: string) =>
@@ -79,7 +83,10 @@ vi.mock("@dokploy/server/services/server", async (importOriginal) => ({
 
 vi.mock("@dokploy/server/services/deployment", async (importOriginal) => ({
 	...(await importOriginal<object>()),
-	createServerDeployment: vi.fn(async () => ({ deploymentId: "dep_1" })),
+	createServerDeployment: vi.fn(async () => ({
+		deploymentId: "dep_1",
+		logPath: path.join(mocks.logDir, "setup.log"),
+	})),
 	updateDeploymentStatus: mocks.updateDeploymentStatus,
 }));
 
@@ -114,12 +121,17 @@ const runSetup = async () => {
 describe("server setup and the exit code of its script", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mocks.logDir = mkdtempSync(path.join(tmpdir(), "server-setup-exit-"));
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		mocks.exit.code = 0;
 		mocks.exit.sendCode = true;
 		mocks.connection = "ok";
 		mocks.connectConfig = undefined;
 		mocks.serverType = "deploy";
+	});
+
+	afterEach(() => {
+		rmSync(mocks.logDir, { recursive: true, force: true });
 	});
 
 	it("reports success only after the script exits with 0", async () => {

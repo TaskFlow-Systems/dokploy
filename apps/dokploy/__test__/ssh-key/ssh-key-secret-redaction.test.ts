@@ -12,6 +12,11 @@ const mocks = vi.hoisted(() => ({
 	updateSSHKeyById: vi.fn(),
 }));
 
+vi.mock("@dokploy/server/services/sensitive-action", () => ({
+	isSensitiveActionAllowed: vi.fn(async () => true),
+	SENSITIVE_VERIFICATION_REQUIRED: "SENSITIVE_VERIFICATION_REQUIRED",
+}));
+
 vi.mock("@dokploy/server", () => ({
 	createSshKey: mocks.createSshKey,
 	findSSHKeyById: mocks.findSSHKeyById,
@@ -23,6 +28,9 @@ vi.mock("@dokploy/server", () => ({
 vi.mock("@dokploy/server/db", () => ({
 	db: {
 		query: {
+			cloudServer: {
+				findFirst: vi.fn(async () => undefined),
+			},
 			sshKeys: {
 				findMany: mocks.sshKeyFindMany,
 			},
@@ -106,6 +114,27 @@ describe("ssh key router secret redaction", () => {
 			sshKeyId: "ssh-key-1",
 			name: "updated",
 		});
+	});
+
+	it("returns the created key without its private key", async () => {
+		mocks.createSshKey.mockResolvedValue(sshKeyRecord);
+
+		const result = await createCaller().create({
+			name: "deploy",
+			description: "deploy key",
+			privateKey:
+				"-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n",
+			publicKey: "ssh-ed25519 public",
+			organizationId: "org-1",
+		});
+
+		expect(result?.sshKeyId).toBe("ssh-key-1");
+		expect(result?.privateKey).toBe(REDACTED_SECRET_VALUE);
+		expect(JSON.stringify(result)).not.toContain("private-key");
+		expect(mocks.audit).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.objectContaining({ resourceId: "ssh-key-1" }),
+		);
 	});
 
 	it("redacts private keys from delete responses", async () => {

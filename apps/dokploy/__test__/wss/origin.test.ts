@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@dokploy/server", () => ({
+	isAuditStreamEnabled: () => false,
 	IS_CLOUD: false,
 	resolveTrustedOriginsForAuthRequest:
 		mocks.resolveTrustedOriginsForAuthRequest,

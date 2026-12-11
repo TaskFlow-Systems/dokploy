@@ -57,6 +57,7 @@ const mockResolveServerDestinationHost = vi.hoisted(() => vi.fn());
 // NOTE: full mocks (no importOriginal) — importing the real server barrel
 // OOMs the websocket test worker.
 vi.mock("@dokploy/server", () => ({
+	isAuditStreamEnabled: () => false,
 	IS_CLOUD: false,
 	validateRequest: mockValidateRequest,
 	findServerById: mockFindServerById,

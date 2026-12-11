@@ -225,7 +225,12 @@ vi.mock("@dokploy/server/db", () => ({
 	},
 }));
 
-vi.mock("@dokploy/server/services/permission", () => ({
+vi.mock("@dokploy/server/services/permission", async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import("@dokploy/server/services/permission")
+	>()),
+	getDomainRestriction: vi.fn(async () => null),
+	assertNoTraefikLabels: vi.fn(async () => {}),
 	addNewService: permissionMocks.addNewService,
 	checkPermission: permissionMocks.checkPermission,
 	checkServiceAccess: permissionMocks.checkServiceAccess,

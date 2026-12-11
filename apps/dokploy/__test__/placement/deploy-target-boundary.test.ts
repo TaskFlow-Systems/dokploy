@@ -171,7 +171,12 @@ vi.mock("@dokploy/server/services/compose", () => ({
 	createComposeByTemplate: serverMocks.createComposeByTemplate,
 }));
 
-vi.mock("@dokploy/server/services/permission", () => ({
+vi.mock("@dokploy/server/services/permission", async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import("@dokploy/server/services/permission")
+	>()),
+	getDomainRestriction: vi.fn(async () => null),
+	assertNoTraefikLabels: vi.fn(async () => {}),
 	addNewService: permissionMocks.addNewService,
 	checkPermission: permissionMocks.checkPermission,
 	checkServiceAccess: permissionMocks.checkServiceAccess,
@@ -387,7 +392,7 @@ describe("deploy target placement ownership boundary", () => {
 				...aiDeployInput,
 				serverId: "server-1",
 			}),
-		).resolves.toBeNull();
+		).resolves.toEqual({ skippedDomains: [] });
 
 		expect(serverMocks.createComposeByTemplate).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -467,7 +472,7 @@ describe("deploy target placement ownership boundary", () => {
 				],
 				serverId: "server-1",
 			}),
-		).resolves.toBeNull();
+		).resolves.toEqual({ skippedDomains: [] });
 
 		expect(permissionMocks.checkPermission).toHaveBeenCalledWith(
 			expect.anything(),

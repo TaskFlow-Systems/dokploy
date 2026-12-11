@@ -14,9 +14,11 @@ import {
 } from "@dokploy/server/services/permission";
 import {
 	assertHostScheduleAccess,
+	assertScheduleTarget,
 	createSchedule,
 	deleteSchedule,
 	findScheduleById,
+	getScheduleServiceId,
 	updateSchedule,
 } from "@dokploy/server/services/schedule";
 import { signScheduledQueueJob } from "@dokploy/server/utils/schedules/signed-job";
@@ -148,7 +150,8 @@ export const scheduleRouter = createTRPCRouter({
 		.input(createScheduleSchema)
 		.mutation(async ({ input, ctx }) => {
 			const scheduleType = resolveCreateScheduleType(input);
-			const serviceId = input.applicationId || input.composeId;
+			assertScheduleTarget({ ...input, scheduleType });
+			const serviceId = getScheduleServiceId({ ...input, scheduleType });
 			if (serviceId) {
 				await checkServicePermissionAndAccess(ctx, serviceId, {
 					schedule: ["create"],
@@ -227,37 +230,19 @@ export const scheduleRouter = createTRPCRouter({
 		.input(updateScheduleSchema)
 		.mutation(async ({ input, ctx }) => {
 			const existingSchedule = await findScheduleById(input.scheduleId);
-			assertScheduleBindingUnchanged(existingSchedule, input);
-
-			if (
-				IS_CLOUD &&
-				input.scheduleType &&
-				input.scheduleType !== existingSchedule.scheduleType
-			) {
-				throw new TRPCError({
-					code: "FORBIDDEN",
-					message: "Changing scheduleType is not allowed in the cloud version.",
-				});
-			}
-
+			const target = {
+				scheduleType: existingSchedule.scheduleType,
+				applicationId: existingSchedule.applicationId,
+				composeId: existingSchedule.composeId,
+				serverId: existingSchedule.serverId,
+			};
 			await assertHostScheduleAccess(
 				ctx,
 				existingSchedule.scheduleType,
 				existingSchedule.serverId,
 			);
-			if (
-				input.scheduleType &&
-				input.scheduleType !== existingSchedule.scheduleType
-			) {
-				await assertHostScheduleAccess(
-					ctx,
-					input.scheduleType,
-					input.serverId ?? existingSchedule.serverId,
-				);
-			}
 
-			const serviceId =
-				existingSchedule.applicationId || existingSchedule.composeId;
+			const serviceId = getScheduleServiceId(existingSchedule);
 			if (serviceId) {
 				await checkServicePermissionAndAccess(ctx, serviceId, {
 					schedule: ["update"],
@@ -266,6 +251,9 @@ export const scheduleRouter = createTRPCRouter({
 				await checkPermission(ctx, { schedule: ["update"] });
 				await assertServerLevelScheduleAccess(ctx, existingSchedule);
 			}
+			// After the access checks, so a caller without access cannot probe which
+			// target a schedule has.
+			assertScheduleBindingUnchanged(existingSchedule, input);
 			const signedRemovalJob =
 				IS_CLOUD && existingSchedule.enabled
 					? await signScheduledQueueJob(
@@ -282,7 +270,7 @@ export const scheduleRouter = createTRPCRouter({
 							},
 						)
 					: null;
-			const updatedSchedule = await updateSchedule(input);
+			const updatedSchedule = await updateSchedule({ ...input, ...target });
 
 			if (IS_CLOUD) {
 				if (updatedSchedule?.enabled) {
@@ -322,7 +310,7 @@ export const scheduleRouter = createTRPCRouter({
 				scheduleItem.serverId,
 			);
 
-			const serviceId = scheduleItem.applicationId || scheduleItem.composeId;
+			const serviceId = getScheduleServiceId(scheduleItem);
 			if (serviceId) {
 				await checkServicePermissionAndAccess(ctx, serviceId, {
 					schedule: ["delete"],
@@ -431,7 +419,7 @@ export const scheduleRouter = createTRPCRouter({
 		.input(z.object({ scheduleId: z.string() }))
 		.query(async ({ input, ctx }) => {
 			const schedule = await findScheduleById(input.scheduleId);
-			const serviceId = schedule.applicationId || schedule.composeId;
+			const serviceId = getScheduleServiceId(schedule);
 			if (serviceId) {
 				await checkServicePermissionAndAccess(ctx, serviceId, {
 					schedule: ["read"],
@@ -458,7 +446,7 @@ export const scheduleRouter = createTRPCRouter({
 				scheduleItem.serverId,
 			);
 
-			const serviceId = scheduleItem.applicationId || scheduleItem.composeId;
+			const serviceId = getScheduleServiceId(scheduleItem);
 			if (serviceId) {
 				await checkServicePermissionAndAccess(ctx, serviceId, {
 					schedule: ["create"],

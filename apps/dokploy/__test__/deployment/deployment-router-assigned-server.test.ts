@@ -69,6 +69,15 @@ vi.mock("@dokploy/server", () => ({
 	findRedisById: mocks.findRedisById,
 	findScheduleById: mocks.findScheduleById,
 	getAccessibleServerIds: mocks.getAccessibleServerIds,
+	getScheduleServiceId: (schedule: {
+		scheduleType?: string;
+		applicationId?: string | null;
+		composeId?: string | null;
+	}) => {
+		if (schedule.scheduleType === "application") return schedule.applicationId;
+		if (schedule.scheduleType === "compose") return schedule.composeId;
+		return null;
+	},
 	markDeploymentOperationDispatched: mocks.markDeploymentOperationDispatched,
 	removeDeployment: mocks.removeDeployment,
 	resolveServicePath: mocks.resolveServicePath,
@@ -124,7 +133,8 @@ vi.mock("@dokploy/server/services/server", () => ({
 	findServerById: mocks.findServerById,
 }));
 
-vi.mock("@/server/api/utils/audit", () => ({
+vi.mock("@/server/api/utils/audit", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/server/api/utils/audit")>()),
 	audit: mocks.audit,
 }));
 
@@ -206,6 +216,7 @@ describe("deployment router assigned-server boundary", () => {
 		});
 		mocks.findScheduleById.mockResolvedValue({
 			scheduleId: "schedule-1",
+			scheduleType: "application",
 			applicationId: "app-1",
 			composeId: null,
 			serverId: null,

@@ -8,6 +8,7 @@ import {
 	generateBindMounts,
 	generateConfigContainer,
 	generateFileMounts,
+	generateShmMount,
 	generateVolumeMounts,
 	prepareEnvironmentVariables,
 } from "../docker/utils";
@@ -148,6 +149,7 @@ export const buildMongo = async (rawMongo: MongoNested) => {
 		args,
 		mounts,
 		replicaSets,
+		shmSize,
 	} = mongo;
 
 	const defaultMongoEnv = `MONGO_INITDB_ROOT_USERNAME="${databaseUser}"\nMONGO_INITDB_ROOT_PASSWORD="${databasePassword}"${replicaSets ? "\nMONGO_INITDB_DATABASE=admin" : ""}${
@@ -167,6 +169,7 @@ export const buildMongo = async (rawMongo: MongoNested) => {
 		StopGracePeriod,
 		EndpointSpec,
 		Ulimits,
+		LogDriver,
 	} = generateConfigContainer(mongo);
 
 	const resources = calculateResources({
@@ -205,7 +208,16 @@ export const buildMongo = async (rawMongo: MongoNested) => {
 							`DOKPLOY_REPLICA_MEMBER=${appName}:27017`,
 						]
 					: envVariables,
-				Mounts: [...volumesMount, ...bindsMount, ...filesMount],
+				Mounts: [
+					...volumesMount,
+					...bindsMount,
+					...filesMount,
+					...generateShmMount(shmSize, [
+						...volumesMount,
+						...bindsMount,
+						...filesMount,
+					]),
+				],
 				...(StopGracePeriod !== null &&
 					StopGracePeriod !== undefined && { StopGracePeriod }),
 				...(replicaSets
@@ -213,7 +225,7 @@ export const buildMongo = async (rawMongo: MongoNested) => {
 							Command: ["/bin/bash"],
 							Args: [
 								"-c",
-								`${REPLICA_SET_STARTUP_SCRIPT}\n${command ?? 'wait "$MONGOD_PID"'}`,
+								`${REPLICA_SET_STARTUP_SCRIPT}\n${command?.trim() || 'wait "$MONGOD_PID"'}`,
 							],
 						}
 					: {}),
@@ -240,6 +252,7 @@ export const buildMongo = async (rawMongo: MongoNested) => {
 					}),
 				},
 			},
+			...(LogDriver && { LogDriver }),
 			Networks: resolvedNetworks,
 			RestartPolicy,
 			Placement,

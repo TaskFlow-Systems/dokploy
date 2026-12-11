@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -238,5 +238,24 @@ describe("service update sites", () => {
 
 		expect(source).toContain("createOrUpdateSwarmService({");
 		expect(source).not.toContain("docker.createService(");
+	});
+
+	// Upstream's rollout wait checks less than waitForSwarmServiceConvergence,
+	// so it must stay uncalled.
+	it("leaves upstream's waitForSwarmServiceUpdate uncalled", () => {
+		const repo = join(__dirname, "../../../..");
+		const users = ["packages/server/src", "apps/dokploy/server"].flatMap(
+			(root) =>
+				readdirSync(join(repo, root), { recursive: true, encoding: "utf8" })
+					.filter((file) => /\.tsx?$/.test(file))
+					.map((file) => join(root, file))
+					.filter((file) =>
+						readFileSync(join(repo, file), "utf8").includes(
+							"waitForSwarmServiceUpdate",
+						),
+					),
+		);
+
+		expect(users).toEqual(["packages/server/src/utils/docker/swarm-update.ts"]);
 	});
 });

@@ -34,6 +34,7 @@ vi.mock("@dokploy/server", async () => {
 		findDeploymentById: mocks.findDeploymentById,
 		findServerById: mocks.findServerById,
 		getAccessibleServerIds,
+		isAuditStreamEnabled: () => false,
 		validateRequest: mocks.validateRequest,
 	};
 });

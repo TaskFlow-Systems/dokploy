@@ -20,8 +20,10 @@ import {
 	stopWhenClientIsSilent,
 } from "./connection";
 import { verifyWebSocketOrigin } from "./origin";
+import { hasPlanOverWss } from "./plan";
 import { canAccessServerTerminalWebSocket } from "./server-permission";
 import {
+	auditWssConnection,
 	parseResizeMessage,
 	parseTerminalSize,
 	setupLocalServerSSHKey,
@@ -108,6 +110,11 @@ export const setupTerminalWebSocketServer = (
 			url.searchParams.get("rows"),
 		);
 		const { user, session } = await validateRequest(req);
+		auditWssConnection(ws, req, { user, session });
+		if (!(await hasPlanOverWss(user, session))) {
+			ws.close(4003, "Subscribe to a plan to use Dokploy");
+			return;
+		}
 		if (!user || !session?.activeOrganizationId || !serverId) {
 			ws.close();
 			return;

@@ -104,6 +104,15 @@ describe("buildMongo replica set spec", () => {
 		expect(custom.Args[1].trimEnd().endsWith("sleep infinity")).toBe(true);
 	});
 
+	it.each(["", "  \n\t"])(
+		"waits for mongod when the custom command is %j",
+		async (command) => {
+			const { Args } = await containerSpec(fixture({ command }));
+
+			expect(Args[1].trimEnd().endsWith('wait "$MONGOD_PID"')).toBe(true);
+		},
+	);
+
 	it("leaves a standalone database to the image entrypoint", async () => {
 		const { Command, Args, Env } = await containerSpec(
 			fixture({ replicaSets: false }),

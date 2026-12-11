@@ -24,7 +24,11 @@ import {
 } from "@dokploy/server/utils/security/redaction";
 import { TRPCError } from "@trpc/server";
 import { desc, eq } from "drizzle-orm";
-import { createTRPCRouter, withPermission } from "@/server/api/trpc";
+import {
+	createTRPCRouter,
+	requireSensitiveVerification,
+	withPermission,
+} from "@/server/api/trpc";
 import { audit } from "@/server/api/utils/audit";
 import {
 	apiCreateDestination,
@@ -52,6 +56,29 @@ const assertDestinationServerAccess = async (
 	}
 };
 
+// The encryption key is a secret like the access key: the API never hands it
+// out.
+const DESTINATION_SECRET_FIELDS = ["secretAccessKey", "encryptionKey"];
+
+// The fork's backup, restore and retention commands have no encryption path
+// yet, so a destination marked as encrypted would still get plain backups;
+// neither encryption field is stored.
+const withoutBackupEncryption = <
+	T extends { encryptionEnabled?: boolean; encryptionKey?: string },
+>({
+	encryptionEnabled,
+	encryptionKey: _encryptionKey,
+	...input
+}: T) => {
+	if (encryptionEnabled) {
+		throw new TRPCError({
+			code: "BAD_REQUEST",
+			message: "Backup encryption is not available in this build yet",
+		});
+	}
+	return input;
+};
+
 const normalizeDestinationEndpointInput = async <
 	T extends { endpoint: string },
 >(
@@ -66,10 +93,13 @@ const normalizeDestinationEndpointInput = async <
 
 export const destinationRouter = createTRPCRouter({
 	create: withPermission("destination", "create")
+		.use(requireSensitiveVerification)
 		.input(apiCreateDestination)
 		.mutation(async ({ input, ctx }) => {
+			const plainInput = withoutBackupEncryption(input);
 			try {
-				const destinationInput = await normalizeDestinationEndpointInput(input);
+				const destinationInput =
+					await normalizeDestinationEndpointInput(plainInput);
 				const result = await createDestination(
 					destinationInput,
 					ctx.session.activeOrganizationId,
@@ -80,7 +110,7 @@ export const destinationRouter = createTRPCRouter({
 					resourceId: result.destinationId,
 					resourceName: input.name,
 				});
-				return redactSecretFields(result, ["secretAccessKey"]);
+				return redactSecretFields(result, DESTINATION_SECRET_FIELDS);
 			} catch (error) {
 				throw new TRPCError({
 					code: "BAD_REQUEST",
@@ -161,16 +191,17 @@ export const destinationRouter = createTRPCRouter({
 					message: "You are not allowed to access this destination",
 				});
 			}
-			return redactSecretFields(destination, ["secretAccessKey"]);
+			return redactSecretFields(destination, DESTINATION_SECRET_FIELDS);
 		}),
 	all: withPermission("destination", "read").query(async ({ ctx }) => {
 		const destinationList = await db.query.destinations.findMany({
 			where: eq(destinations.organizationId, ctx.session.activeOrganizationId),
 			orderBy: [desc(destinations.createdAt)],
 		});
-		return redactSecretFieldsList(destinationList, ["secretAccessKey"]);
+		return redactSecretFieldsList(destinationList, DESTINATION_SECRET_FIELDS);
 	}),
 	remove: withPermission("destination", "delete")
+		.use(requireSensitiveVerification)
 		.input(apiRemoveDestination)
 		.mutation(async ({ input, ctx }) => {
 			try {
@@ -192,14 +223,16 @@ export const destinationRouter = createTRPCRouter({
 					resourceId: input.destinationId,
 					resourceName: destination.name,
 				});
-				return redactSecretFields(result, ["secretAccessKey"]);
+				return redactSecretFields(result, DESTINATION_SECRET_FIELDS);
 			} catch (error) {
 				throw error;
 			}
 		}),
 	update: withPermission("destination", "create")
+		.use(requireSensitiveVerification)
 		.input(apiUpdateDestination)
-		.mutation(async ({ input, ctx }) => {
+		.mutation(async ({ input: requestInput, ctx }) => {
+			const input = withoutBackupEncryption(requestInput);
 			try {
 				const destination = await findDestinationById(input.destinationId);
 				if (destination.organizationId !== ctx.session.activeOrganizationId) {
@@ -223,7 +256,7 @@ export const destinationRouter = createTRPCRouter({
 					resourceId: input.destinationId,
 					resourceName: input.name,
 				});
-				return redactSecretFields(result, ["secretAccessKey"]);
+				return redactSecretFields(result, DESTINATION_SECRET_FIELDS);
 			} catch (error) {
 				throw new TRPCError({
 					code: "BAD_REQUEST",

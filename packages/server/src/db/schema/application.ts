@@ -39,6 +39,8 @@ import {
 	HealthCheckSwarmSchema,
 	type LabelsSwarm,
 	LabelsSwarmSchema,
+	type LogDriverSwarm,
+	LogDriverSwarmSchema,
 	type NetworkSwarm,
 	NetworkSwarmSchema,
 	type PlacementSwarm,
@@ -63,6 +65,7 @@ import {
 	encryptedText,
 	generateAppName,
 	isSafeBuildPath,
+	optionalShmSizeSchema,
 } from "./utils";
 
 const buildPath = z.string().refine(isSafeBuildPath, BUILD_PATH_MESSAGE);
@@ -157,6 +160,12 @@ export const applications = pgTable("application", {
 		.default("none"),
 	previewCustomCertResolver: text("previewCustomCertResolver"),
 	previewLimit: integer("previewLimit").default(3),
+	previewForwardAuthEnabled: boolean("previewForwardAuthEnabled")
+		.notNull()
+		.default(false),
+	ssoAllowedEmails: text("ssoAllowedEmails").array(),
+	ssoAllowedGroups: text("ssoAllowedGroups").array(),
+	ssoAllowedEmailDomains: text("ssoAllowedEmailDomains").array(),
 	isPreviewDeploymentsActive: boolean("isPreviewDeploymentsActive").default(
 		false,
 	),
@@ -171,6 +180,7 @@ export const applications = pgTable("application", {
 	memoryLimit: text("memoryLimit"),
 	cpuReservation: text("cpuReservation"),
 	cpuLimit: text("cpuLimit"),
+	shmSize: text("shmSize"),
 	title: text("title"),
 	enabled: boolean("enabled"),
 	subtitle: text("subtitle"),
@@ -240,6 +250,7 @@ export const applications = pgTable("application", {
 	networkSwarm: json("networkSwarm").$type<NetworkSwarm[]>(),
 	stopGracePeriodSwarm: bigint("stopGracePeriodSwarm", { mode: "number" }),
 	endpointSpecSwarm: json("endpointSpecSwarm").$type<EndpointSpecSwarm>(),
+	logDriverSwarm: json("logDriverSwarm").$type<LogDriverSwarm>(),
 	ulimitsSwarm: json("ulimitsSwarm").$type<UlimitsSwarm>(),
 	//
 	replicas: integer("replicas").default(1).notNull(),
@@ -267,6 +278,7 @@ export const applications = pgTable("application", {
 	environmentId: text("environmentId")
 		.notNull()
 		.references(() => environments.environmentId, { onDelete: "cascade" }),
+	assignedTo: text("assignedTo"),
 	githubId: text("githubId").references(() => github.githubId, {
 		onDelete: "set null",
 	}),
@@ -379,6 +391,7 @@ const createSchema = createInsertSchema(applications, {
 	memoryLimit: z.string().nullable().optional(),
 	cpuReservation: z.string().nullable().optional(),
 	cpuLimit: z.string().nullable().optional(),
+	shmSize: optionalShmSizeSchema.nullable(),
 	title: z.string().nullable().optional(),
 	enabled: z.boolean().nullable().optional(),
 	subtitle: z.string().nullable().optional(),
@@ -449,6 +462,7 @@ const createSchema = createInsertSchema(applications, {
 	cleanCache: z.boolean().nullable().optional(),
 	stopGracePeriodSwarm: z.number().nullable().optional(),
 	endpointSpecSwarm: EndpointSpecSwarmSchema.nullable().optional(),
+	logDriverSwarm: LogDriverSwarmSchema.nullable().optional(),
 	ulimitsSwarm: UlimitsSwarmSchema.nullable().optional(),
 	enableSubmodules: z.boolean().optional(),
 	icon: z
@@ -661,4 +675,9 @@ export const apiUpdateApplication = createSchema
 		environmentId: true,
 		refreshToken: true,
 		webhookSecret: true,
+		assignedTo: true,
+		previewForwardAuthEnabled: true,
+		ssoAllowedEmails: true,
+		ssoAllowedGroups: true,
+		ssoAllowedEmailDomains: true,
 	});

@@ -94,6 +94,7 @@ vi.mock("@dokploy/server", () => ({
 	createBackup: serverMocks.createBackup,
 	createCompose: serverMocks.createCompose,
 	createDomain: serverMocks.createDomain,
+	findDomainCertificateConflicts: vi.fn(async () => []),
 	createEnvironment: serverMocks.createEnvironment,
 	createLibsql: serverMocks.createLibsql,
 	createMariadb: serverMocks.createMariadb,
@@ -155,7 +156,12 @@ vi.mock("@dokploy/server/db", () => ({
 	},
 }));
 
-vi.mock("@dokploy/server/services/permission", () => ({
+vi.mock("@dokploy/server/services/permission", async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import("@dokploy/server/services/permission")
+	>()),
+	getDomainRestriction: vi.fn(async () => null),
+	assertNoTraefikLabels: vi.fn(async () => {}),
 	addNewEnvironment: permissionMocks.addNewEnvironment,
 	addNewProject: permissionMocks.addNewProject,
 	addNewService: permissionMocks.addNewService,

@@ -83,14 +83,14 @@ describe("runVolumeBackup", () => {
 		);
 	});
 
-	it("still reports the failure when removing the partial archive fails", async () => {
+	// The backup script's own EXIT trap removes the archive of a failed run.
+	it("runs no separate cleanup command after a failed run", async () => {
 		mocks.backupVolume.mockResolvedValue("true");
-		mocks.execAsync
-			.mockRejectedValueOnce(new Error("NoSuchBucket"))
-			.mockRejectedValueOnce(new Error("cleanup failed"));
+		mocks.execAsync.mockRejectedValueOnce(new Error("NoSuchBucket"));
 
 		await expect(runVolumeBackup("vb-1")).rejects.toThrow("NoSuchBucket");
 
+		expect(mocks.execAsync).toHaveBeenCalledTimes(1);
 		expect(mocks.updateDeploymentStatus).toHaveBeenCalledWith("d-1", "error");
 		expect(mocks.sendVolumeBackupNotifications).toHaveBeenCalledTimes(1);
 	});

@@ -2,7 +2,7 @@ import { dirname, join } from "node:path";
 import { paths } from "@dokploy/server/constants";
 import type { InferResultType } from "@dokploy/server/types/with";
 import boxen from "boxen";
-import { parse } from "shell-quote";
+import { parse, quote } from "shell-quote";
 import { writeDomainsToCompose } from "../docker/domain";
 import {
 	encodeBase64,
@@ -74,6 +74,7 @@ Compose Type: ${composeType} ✅`;
 		${compose.isolatedDeployment ? `docker network inspect ${quotedAppName} >/dev/null 2>&1 || docker network create ${compose.composeType === "stack" ? "--driver overlay" : ""} --attachable ${quotedAppName}` : ""}
 		env -i PATH="$PATH" HOME="$HOME" ${exportEnvCommand} docker ${command} 2>&1 || { echo "Error: ❌ Docker command failed"; exit 1; }
 		${compose.isolatedDeployment ? `docker network connect ${quotedAppName} $(docker ps --filter "name=dokploy-traefik" -q) >/dev/null 2>&1` : ""}
+		${compose.isolatedDeployment ? "" : getDokployNetworkConflictCommand(compose.appName)}
 
 		echo "Docker Compose Deployed: ✅";
 	} || {
@@ -84,6 +85,32 @@ Compose Type: ${composeType} ✅`;
 
 	return bashCommand;
 };
+
+const CONTAINER_FORMAT = `{{.Label "com.docker.compose.project"}}{{.Label "com.docker.stack.namespace"}}|{{.Label "com.docker.compose.service"}}|{{.Label "com.docker.swarm.service.name"}}|{{.Networks}}`;
+
+const SERVICE_FORMAT = `{{index .Spec.Labels "com.docker.stack.namespace"}}||{{.Spec.Name}}|{{range .Spec.TaskTemplate.Networks}}{{.Target}},{{end}}|{{if .Spec.Mode.Replicated}}{{.Spec.Mode.Replicated.Replicas}}{{end}}`;
+
+const CONFLICT_AWK = String.raw`BEGIN { FS = "|" }
+$1 != "" {
+	s = $2
+	if (s == "" && index($3, $1 "_") == 1) s = substr($3, length($1) + 2)
+	if (s == "" || $5 == "0") next
+	svc[$1, s] = 1
+	if ((index("," $4 ",", ",dokploy-network,") || (net != "" && index("," $4 ",", "," net ","))) && !svcOn[$1, s]++) onCount[$1]++
+}
+END {
+	for (key in svc) {
+		split(key, pk, SUBSEP); p = pk[1]; s = pk[2]
+		if (p == app || !((app, s) in svc) || warned[s]) continue
+		if ((svcOn[p, s] && onCount[app] - (svcOn[app, s] > 0) > 0) || (svcOn[app, s] && onCount[p] - (svcOn[p, s] > 0) > 0)) {
+			warned[s] = 1
+			print "⚠️ Warning: another app on dokploy-network also has a service called \"" s "\", so calls to \"" s "\" can reach the wrong app. Enable Isolated Deployment or rename the service."
+		}
+	}
+}`;
+
+export const getDokployNetworkConflictCommand = (appName: string) =>
+	`{ docker ps --format '${CONTAINER_FORMAT}'; docker service inspect --format '${SERVICE_FORMAT}' $(docker service ls -q); } 2>/dev/null | awk -v ${quote([`app=${appName}`])} -v net="$(docker network inspect --format '{{.Id}}' dokploy-network 2>/dev/null)" '${CONFLICT_AWK}' || true;`;
 
 // Shell control characters that must never appear in a user-provided compose
 // command: they would let it break out of the `docker ${command}` invocation
@@ -274,7 +301,11 @@ const createCustomDockerCommand = (command: string, appName: string) => {
 	return rendered.join(" && ");
 };
 
-export const createCommand = (compose: ComposeNested, projectPath?: string) => {
+export const createCommand = (
+	compose: ComposeNested,
+	projectPath?: string,
+	{ build = true }: { build?: boolean } = {},
+) => {
 	const { composeType, appName, sourceType } = compose;
 	if (compose.command) {
 		return createCustomDockerCommand(compose.command, appName);
@@ -299,9 +330,13 @@ export const createCommand = (compose: ComposeNested, projectPath?: string) => {
 			path,
 			"up",
 			"-d",
-			"--build",
-			"--remove-orphans",
-			...(compose.pullImages ? ["--pull", "always"] : []),
+			...(build
+				? [
+						"--build",
+						"--remove-orphans",
+						...(compose.pullImages ? ["--pull", "always"] : []),
+					]
+				: []),
 		]);
 	}
 	if (composeType === "stack") {
@@ -345,6 +380,78 @@ ${compose.isolatedDeployment ? `docker network inspect ${quotedAppName} >/dev/nu
 env -i PATH="$PATH" HOME="$HOME" ${getExportEnvCommand(compose)} ${deployCommand}
 ${compose.isolatedDeployment ? `docker network connect ${quotedAppName} $(docker ps --filter "name=dokploy-traefik" -q) >/dev/null 2>&1 || true` : ""}
 `;
+};
+
+export type DeployedComposeConfig = {
+	configFiles: string[];
+	workingDir: string;
+	envFiles: string[];
+};
+
+export const getDeployedComposeConfigCommand = (appName: string) =>
+	`docker ps -a --filter ${quote([`label=com.docker.compose.project=${appName}`])} --format ${quote(['{{.Label "com.docker.compose.project.config_files"}}\t{{.Label "com.docker.compose.project.working_dir"}}\t{{.Label "com.docker.compose.project.environment_file"}}'])}`;
+
+// `docker ps` lists the newest container first, which carries the files of the latest deploy.
+export const parseDeployedComposeConfig = (
+	stdout: string,
+): DeployedComposeConfig | null => {
+	const line = stdout.split("\n").find((l) => l !== "");
+	if (line === undefined) return null;
+	const [configFiles = "", workingDir = "", envFiles = ""] = line.split("\t");
+	const list = (value: string) =>
+		value
+			.split(",")
+			.map((v) => v.trim())
+			.filter(Boolean);
+	return {
+		configFiles: list(configFiles),
+		workingDir: workingDir.trim(),
+		envFiles: list(envFiles),
+	};
+};
+
+export const getStartComposeCommand = (
+	compose: ComposeNested,
+	deployed: DeployedComposeConfig | null,
+) => {
+	const { COMPOSE_PATH } = paths(!!compose.serverId);
+	const projectPath = join(COMPOSE_PATH, compose.appName, "code");
+	const appName = quote([compose.appName]);
+
+	const startCommand = `env -i PATH="$PATH" docker compose -p ${appName} start`;
+
+	let command: string;
+	if (!deployed) {
+		command = `env -i PATH="$PATH" HOME="$HOME" docker ${createCommand(
+			compose,
+			compose.mounts.length > 0 ? projectPath : undefined,
+			{ build: false },
+		)}`;
+	} else if (deployed.configFiles.length > 0 && deployed.workingDir) {
+		const files = deployed.configFiles.map((f) => `-f ${quote([f])}`);
+		const envFiles = deployed.envFiles.map((f) => `--env-file ${quote([f])}`);
+		// Fetching services rewrites the code directory (and drops the generated .env),
+		// so only read the deployed files if they are all still there.
+		const filesExist = [
+			`[ -d ${quote([deployed.workingDir])} ]`,
+			...[...deployed.configFiles, ...deployed.envFiles].map(
+				(f) => `[ -f ${quote([f])} ]`,
+			),
+		].join(" && ");
+		command = `if ${filesExist}; then
+	env -i PATH="$PATH" HOME="$HOME" docker compose -p ${appName} --project-directory ${quote([deployed.workingDir])} ${[...files, ...envFiles].join(" ")} up -d --no-recreate
+else
+	${startCommand}
+fi`;
+	} else {
+		command = startCommand;
+	}
+
+	return `set -e
+cd ${quote([projectPath])}
+${compose.isolatedDeployment ? `docker network inspect ${appName} >/dev/null 2>&1 || docker network create --attachable ${appName} >/dev/null` : ""}
+${command}
+${compose.isolatedDeployment ? `docker network connect ${appName} $(docker ps --filter "name=dokploy-traefik" -q) >/dev/null 2>&1 || true` : ""}`;
 };
 
 export const getCreateEnvFileCommand = (compose: ComposeNested) => {

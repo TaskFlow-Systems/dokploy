@@ -14,9 +14,9 @@ const clientSources = ["components", "hooks", "lib", "pages", "utils"].flatMap(
 
 describe("Stripe in the browser", () => {
 	it("is never loaded: checkout redirects to the session URL", () => {
-		const planStep = "components/dashboard/onboarding/steps/plan-step.tsx";
-		expect(clientSources).toContain(planStep);
-		expect(read(planStep)).toContain("window.location.href = session.url");
+		const planScreen = "components/dashboard/onboarding/cloud/plan-screen.tsx";
+		expect(clientSources).toContain(planScreen);
+		expect(read(planScreen)).toContain("window.location.href = session.url");
 
 		const importsStripeJs = clientSources.filter((file) =>
 			/["']@stripe\/stripe-js(\/[a-z]+)?["']/.test(read(file)),

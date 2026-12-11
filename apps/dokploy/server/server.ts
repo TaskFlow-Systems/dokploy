@@ -14,6 +14,8 @@ import {
 	initializeNetwork,
 	initSchedules,
 	initVolumeBackupsCronJobs,
+	keepTraefikServiceConnected,
+	reloadTraefikDynamicConfig,
 	restoreInterruptedTraefik,
 	sendDokployRestartNotifications,
 	setupDirectories,
@@ -28,12 +30,16 @@ import next from "next";
 import packageInfo from "../package.json";
 import { handleApplicationEnvUpsert } from "../pages/api/application.env.upsert";
 import { isApplicationEnvUpsertRequest } from "./request-url";
+import { auditHttpRequest } from "./utils/http-audit";
+import { initInactiveAccountsJob } from "./utils/inactive-accounts";
+import { initOnboardingEmailJobs } from "./utils/onboarding-emails";
 import { closeUnknownUpgradePaths } from "./wss/connection";
 import { setupDockerContainerLogsWebSocketServer } from "./wss/docker-container-logs";
 import { setupDockerContainerTerminalWebSocketServer } from "./wss/docker-container-terminal";
 import { setupDockerStatsMonitoringSocketServer } from "./wss/docker-stats";
 import { setupDrawerLogsWebSocketServer } from "./wss/drawer-logs";
 import { setupDeploymentLogsWebSocketServer } from "./wss/listen-deployment";
+import { setupSandboxExecWebSocketServer } from "./wss/sandbox-exec";
 import { setupTerminalWebSocketServer } from "./wss/terminal";
 
 config({ path: ".env", quiet: true });
@@ -110,10 +116,11 @@ const handleApplicationEnvUpsertRequest = async (
 	}
 };
 
-void app.prepare().then(async () => {
+const started = app.prepare().then(async () => {
 	try {
 		console.log("Running DokployVersion: ", packageInfo.version);
 		const server = http.createServer((req, res) => {
+			auditHttpRequest(req, res);
 			if (isApplicationEnvUpsertRequest(req)) {
 				void handleApplicationEnvUpsertRequest(req, res);
 				return;
@@ -128,11 +135,16 @@ void app.prepare().then(async () => {
 		setupDockerContainerLogsWebSocketServer(server);
 		setupDockerContainerTerminalWebSocketServer(server);
 		setupTerminalWebSocketServer(server);
+		setupSandboxExecWebSocketServer(server);
 		if (!IS_CLOUD) {
 			setupDockerStatsMonitoringSocketServer(server);
 		}
 		closeUnknownUpgradePaths(server, { dev });
 
+		server.on("error", (error) => {
+			console.error("Dokploy server error", error);
+			process.exit(1);
+		});
 		server.listen(PORT, HOST);
 		console.log(`Server Started on: http://${HOST}:${PORT}`);
 		if (process.env.NODE_ENV === "production" && !IS_CLOUD) {
@@ -145,6 +157,8 @@ void app.prepare().then(async () => {
 			await startTraefikAfterFailedBoot().catch((error) => {
 				console.error("Failed to start Traefik:", error);
 			});
+			reloadTraefikDynamicConfig();
+			void keepTraefikServiceConnected();
 			await initCronJobs();
 			await initSchedules();
 			await initCancelDeployments();
@@ -158,6 +172,17 @@ void app.prepare().then(async () => {
 			void warnAboutInterruptedTraefikDeletion();
 		}
 		await initEnterpriseBackupCronJobs();
+		if (IS_CLOUD) {
+			initOnboardingEmailJobs();
+			initInactiveAccountsJob();
+		}
+
+		if (IS_CLOUD) {
+			const { initCloudServerCrons } = await import(
+				"./utils/cloud-server-billing"
+			);
+			initCloudServerCrons();
+		}
 
 		if (!IS_CLOUD) {
 			console.log("Starting Deployment Worker");
@@ -167,4 +192,9 @@ void app.prepare().then(async () => {
 	} catch (e) {
 		console.error("Main Server Error", e);
 	}
+});
+
+started.catch((error) => {
+	console.error("Failed to start the Dokploy server", error);
+	process.exit(1);
 });

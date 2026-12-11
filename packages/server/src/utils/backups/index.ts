@@ -19,6 +19,7 @@ import {
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
 	buildRcloneS3DeleteXargsCommand,
+	getBackupFilesInclude,
 	getBackupFolder,
 	getRcloneS3Destination,
 	scheduleBackup,
@@ -148,15 +149,12 @@ export const keepLatestNBackups = async (
 			destination,
 			getBackupFolder(backup),
 		);
-		const includePattern = `*${
-			backup.databaseType === "web-server" ? ".zip" : ".{sql.gz,bson.gz}"
-		}`;
-
-		// --include "*.bson.gz" or "*.sql.gz" or "*.zip" ensures nothing else other than the dokploy backup files are touched by rclone
+		// --files-only --include: only this backup's own files are touched by rclone
 		// sort by server mtime: custom names break lexical order
 		const rcloneList = buildRcloneS3Command("lsf", destination, [
+			"--files-only",
 			"--include",
-			includePattern,
+			getBackupFilesInclude(backup),
 			"--format",
 			"tp",
 			"--use-server-modtime",

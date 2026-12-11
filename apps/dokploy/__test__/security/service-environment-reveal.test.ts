@@ -179,6 +179,11 @@ vi.mock("@dokploy/server/services/deployment-freeze", () => ({
 	setDeploymentFreeze: vi.fn(async () => null),
 }));
 
+vi.mock("@dokploy/server/services/sensitive-action", () => ({
+	isSensitiveActionAllowed: vi.fn(async () => true),
+	SENSITIVE_VERIFICATION_REQUIRED: "SENSITIVE_VERIFICATION_REQUIRED",
+}));
+
 vi.mock("@dokploy/server/services/permission", () => ({
 	addNewService: permissionMocks.addNewService,
 	checkPermission: permissionMocks.checkPermission,

@@ -1,5 +1,7 @@
+import { createCipheriv, randomBytes } from "node:crypto";
 import { appendFile } from "node:fs/promises";
 import { assertRcloneAdditionalFlagsAllowed } from "@dokploy/server/db/validations/destination";
+import { isEncrypted } from "@dokploy/server/lib/encryption";
 import { logger } from "@dokploy/server/lib/logger";
 import type { BackupSchedule } from "@dokploy/server/services/backup";
 import type { Destination } from "@dokploy/server/services/destination";
@@ -24,6 +26,7 @@ import {
 	quoteShellArgument,
 } from "@dokploy/server/utils/shell";
 import { scheduledJobs, scheduleJob } from "node-schedule";
+import { quote } from "shell-quote";
 import { keepLatestNBackups } from ".";
 import { runComposeBackup } from "./compose";
 import { isBackupScheduleTargetBound } from "./invariant";
@@ -101,6 +104,16 @@ export const getBackupFileName = (
 	fixedPrefix?: string,
 ) =>
 	`${[fixedPrefix, customName, getBackupTimestamp()].filter(Boolean).join("-")}.${extension}`;
+
+// files start with the backup's appName; older ones only with the timestamp or custom name
+export const getBackupFilesInclude = (backup: BackupSchedule) => {
+	if (backup.databaseType === "web-server") return "{*.zip,*.zip.bin}";
+	const date = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T_]*";
+	const legacy = backup.customName
+		? `${date},${backup.customName}-${date}`
+		: date;
+	return `{${backup.appName}-*,${legacy}}.{sql.gz,bson.gz,sql.gz.bin,bson.gz.bin}`;
+};
 
 export const normalizeS3Path = (prefix: string) => {
 	// Trim whitespace and remove leading/trailing slashes
@@ -236,6 +249,57 @@ export const assertRcloneS3DestinationAllowed = async (
 	};
 };
 
+const RCLONE_OBSCURE_KEY = Buffer.from(
+	"9c935b48730a554d6bfd7c63c886a92bd390198eb8128afbf4de162b8b95f638",
+	"hex",
+);
+
+export const getRcloneFlags = (destination: Destination, remote: string) => {
+	if (!remote.startsWith(":crypt:")) return getS3Credentials(destination);
+	if (!destination.encryptionKey) {
+		throw new Error("The destination has no encryption key");
+	}
+	if (isEncrypted(destination.encryptionKey)) {
+		throw new Error("The destination encryption key could not be decrypted");
+	}
+	const iv = randomBytes(16);
+	const cipher = createCipheriv("aes-256-ctr", RCLONE_OBSCURE_KEY, iv);
+	const password = Buffer.concat([
+		iv,
+		cipher.update(destination.encryptionKey),
+		cipher.final(),
+	]).toString("base64url");
+	return [
+		...getS3Credentials(destination),
+		`--crypt-remote=${quote([`:s3:${destination.bucket}`])}`,
+		`--crypt-password=${quote([password])}`,
+		"--crypt-filename-encryption=off",
+	];
+};
+
+export const getUploadRemote = (
+	destination: Destination,
+	objectPath: string,
+) =>
+	destination.encryptionEnabled
+		? `:crypt:${objectPath}`
+		: `:s3:${destination.bucket}/${objectPath}`;
+
+export const getDownloadRemote = (
+	destination: Destination,
+	objectPath: string,
+) => {
+	if (!objectPath.endsWith(".bin")) {
+		return `:s3:${destination.bucket}/${objectPath}`;
+	}
+	if (!destination.encryptionKey) {
+		throw new Error(
+			"This backup is encrypted and the destination has no encryption key",
+		);
+	}
+	return `:crypt:${objectPath.replace(/\.bin$/, "")}`;
+};
+
 // User-controlled values (database name, user, password) are passed to the
 // container as environment variables via `docker exec -e VAR=<escaped>` and
 // referenced as "$VAR" inside the inner shell, so they never appear in the
@@ -264,8 +328,10 @@ export const getMysqlBackupCommand = (
 	database: string,
 	databasePassword: string,
 ) => {
+	// The name passed normalizeRestoreDatabaseName, so it holds no quote that
+	// would break --routines/--events.
 	const safeDatabase = normalizeRestoreDatabaseName(database);
-	const innerCommand = `set -o pipefail; mysqldump --default-character-set=utf8mb4 -u root --password=${quoteRestoreShellArg(databasePassword)} --single-transaction --no-tablespaces --quick ${quoteRestoreShellArg(safeDatabase)} | gzip`;
+	const innerCommand = `set -o pipefail; mysqldump --default-character-set=utf8mb4 -u root --password=${quoteRestoreShellArg(databasePassword)} --single-transaction --no-tablespaces --quick --routines --events ${quoteRestoreShellArg(safeDatabase)} | gzip`;
 	return `docker exec -i "$CONTAINER_ID" bash -c ${quoteRestoreShellArg(innerCommand)}`;
 };
 

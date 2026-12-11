@@ -5,6 +5,9 @@ import { apiCreateBackup } from "@dokploy/server/db/schema";
 import { keepLatestNBackups } from "@dokploy/server/utils/backups";
 import {
 	getBackupFileName,
+	getBackupFilesInclude,
+	getBackupFolder,
+	getMysqlBackupCommand,
 	normalizeS3Path,
 } from "@dokploy/server/utils/backups/utils";
 import { getRestoreCommand } from "@dokploy/server/utils/restore/utils";
@@ -125,6 +128,91 @@ describe("getBackupFileName", () => {
 	test("fixed prefix, custom name and timestamp", () => {
 		expect(getBackupFileName("dokploy-local", "zip", "webserver-backup")).toBe(
 			"webserver-backup-dokploy-local-2026-08-04T03-27-47-369Z.zip",
+		);
+	});
+});
+
+describe("getBackupFilesInclude", () => {
+	const date = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T_]*";
+
+	test("this backup's files and its files from before the appName", () => {
+		expect(
+			getBackupFilesInclude({
+				appName: "backup-a",
+				databaseType: "postgres",
+				customName: null,
+			} as never),
+		).toBe(`{backup-a-*,${date}}.{sql.gz,bson.gz,sql.gz.bin,bson.gz.bin}`);
+	});
+
+	test("older files carry the custom name", () => {
+		expect(
+			getBackupFilesInclude({
+				appName: "backup-a",
+				databaseType: "mongo",
+				customName: "daily",
+			} as never),
+		).toBe(
+			`{backup-a-*,${date},daily-${date}}.{sql.gz,bson.gz,sql.gz.bin,bson.gz.bin}`,
+		);
+	});
+
+	test("web-server backups already have a folder of their own", () => {
+		expect(
+			getBackupFilesInclude({
+				appName: "backup-a",
+				databaseType: "web-server",
+			} as never),
+		).toBe("{*.zip,*.zip.bin}");
+	});
+});
+
+describe("getBackupFolder", () => {
+	test("puts the service appName before the normalized prefix", () => {
+		expect(
+			getBackupFolder({
+				appName: "backup-a",
+				prefix: " /daily/reports/ ",
+				postgres: { appName: "postgres-app" },
+			} as never),
+		).toBe("postgres-app/daily/reports/");
+		expect(
+			getBackupFolder({
+				appName: "backup-a",
+				prefix: "/",
+				compose: { appName: "compose-app" },
+				serviceName: "db",
+			} as never),
+		).toBe("compose-app_db/");
+	});
+});
+
+describe("getMysqlBackupCommand", () => {
+	test("includes stored routines and events in the dump", () => {
+		const cmd = getMysqlBackupCommand("app_db", "secret");
+		expect(cmd).toContain("--routines");
+		expect(cmd).toContain("--events");
+	});
+
+	test("keeps the existing selected-database scope and flags", () => {
+		const cmd = getMysqlBackupCommand("app_db", "secret");
+		expect(cmd).toContain("mysqldump");
+		expect(cmd).toContain("--single-transaction");
+		expect(cmd).toContain("--no-tablespaces");
+		expect(cmd).toContain("--default-character-set=utf8mb4");
+		// selected single database, not --databases / --all-databases
+		expect(cmd).not.toContain("--databases");
+		expect(cmd).not.toContain("--all-databases");
+		expect(cmd).toContain(" app_db | gzip");
+	});
+
+	// A quote in the name would break --routines/--events, so such names are refused.
+	test.each([
+		["single-quote", "my'db"],
+		["double-quote", 'my"db'],
+	])("refuses %s database names", (_label, dbName) => {
+		expect(() => getMysqlBackupCommand(dbName, "secret")).toThrow(
+			"Invalid database name",
 		);
 	});
 });

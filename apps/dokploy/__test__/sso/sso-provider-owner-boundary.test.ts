@@ -14,6 +14,11 @@ const mocks = vi.hoisted(() => ({
 	userFindFirst: vi.fn(),
 }));
 
+vi.mock("@dokploy/server/services/sensitive-action", () => ({
+	isSensitiveActionAllowed: vi.fn(async () => true),
+	SENSITIVE_VERIFICATION_REQUIRED: "SENSITIVE_VERIFICATION_REQUIRED",
+}));
+
 vi.mock("@dokploy/server", () => ({
 	getOrganizationOwnerId: vi.fn().mockResolvedValue("owner-1"),
 	normalizeTrustedOrigin: (origin: string) => origin,
