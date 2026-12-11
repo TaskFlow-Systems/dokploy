@@ -2,7 +2,7 @@
 # Debian 13: Debian 12 leaves the critical zlib1g CVE-2023-45853 and dozens of
 # high findings unfixed. The tag is pinned to its multi-arch index digest, the
 # same in every Dockerfile (component-versions-sync.test.ts).
-FROM node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS base
+FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS base
 ENV BUN_INSTALL="/root/.bun"
 ENV PATH="$BUN_INSTALL/bin:$PATH"
 # Bun, Nixpacks and Railpack come from GitHub releases; the script falls back to
@@ -120,7 +120,7 @@ COPY --from=build /usr/src/app/packages/server/dist ./packages/server/dist
 # needs only the CLI and its buildx and compose plugins. get.docker.com would
 # also install the engine, containerd and the rootless extras: unused binaries
 # that scanners report.
-ARG DOCKER_VERSION=29.10.1
+ARG DOCKER_VERSION=29.10.2
 RUN . /etc/os-release \
     && install -m 0755 -d /etc/apt/keyrings \
     && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
@@ -130,7 +130,7 @@ RUN . /etc/os-release \
     && rm -rf /var/lib/apt/lists/*
 
 # Install rclone
-ARG RCLONE_VERSION=1.76.0
+ARG RCLONE_VERSION=1.76.1
 RUN apt-get update \
     && apt-get install -y --no-install-recommends unzip \
     && curl -fsSL "https://downloads.rclone.org/v${RCLONE_VERSION}/rclone-v${RCLONE_VERSION}-linux-amd64.zip" -o /tmp/rclone.zip \

@@ -3,15 +3,15 @@
 // values; apps/dokploy/__test__/server/component-versions-sync.test.ts fails
 // when they drift from this object.
 export const PINNED_VERSIONS = {
-	node: "26.14.0",
-	docker: "29.10.1",
-	traefik: "3.7.20",
+	node: "26.15.0",
+	docker: "29.10.2",
+	traefik: "3.7.22",
 	postgres: "18.7",
-	redis: "8.10.4",
+	redis: "8.10.5",
 	nixpacks: "1.41.0",
 	railpack: "0.44.0",
 	buildpacks: "0.40.11",
-	rclone: "1.76.0",
+	rclone: "1.76.1",
 } as const;
 
 // The panel's Redis runs the Alpine variant: on 2026-11-13 the Debian tags of
