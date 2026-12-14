@@ -22,6 +22,7 @@ import {
 import slug from "slugify";
 import { Client } from "ssh2";
 import { recreateDirectory } from "../utils/filesystem/directory";
+import { buildSecretFileWriteCommand } from "../utils/filesystem/secret-file";
 import { SSH_KEEPALIVE } from "../utils/process/ssh-keepalive";
 import {
 	assertServerDestinationAllowed,
@@ -785,9 +786,10 @@ const createDefaultMiddlewares = () => {
 	const config = getDefaultMiddlewares();
 	const command = `
 	if [ -f "/etc/dokploy/traefik/dynamic/middlewares.yml" ]; then
+		chmod 600 "/etc/dokploy/traefik/dynamic/middlewares.yml"
 		echo "Middlewares config already exists ✅"
 	else
-		echo "${config}" > /etc/dokploy/traefik/dynamic/middlewares.yml
+		${buildSecretFileWriteCommand("/etc/dokploy/traefik/dynamic/middlewares.yml", config)}
 	fi
 	`;
 	return command;

@@ -67,7 +67,9 @@ describe("getDockerCommand command boundary", () => {
 			env: "SAFE=value",
 		});
 
-		expect(command).toMatch(/base64 -d > '[^']*apps\/api dir\/\.env';/);
+		expect(command).toContain("umask 077");
+		expect(command).toMatch(/mktemp '[^']*apps\/api dir\/\.env\.tmp\.XXXXXX'/);
+		expect(command).toMatch(/mv -f -- "\$tmp" '[^']*apps\/api dir\/\.env'/);
 		expect(command).not.toContain("base64 -d > /Users");
 	});
 

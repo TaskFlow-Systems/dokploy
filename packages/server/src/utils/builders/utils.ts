@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
-import { encodeBase64, prepareEnvironmentVariables } from "../docker/utils";
-import { quoteShellArgument } from "../shell";
+import { prepareEnvironmentVariables } from "../docker/utils";
+import { buildSecretFileWriteCommand } from "../filesystem/secret-file";
 
 export const createEnvFileCommand = (
 	directory: string,
@@ -14,9 +14,7 @@ export const createEnvFileCommand = (
 		environmentEnv,
 	).join("\n");
 
-	const encodedContent = encodeBase64(envFileContent || "");
 	const envFilePath = join(dirname(directory), ".env");
-	const quotedEnvFilePath = quoteShellArgument(envFilePath);
 
-	return `echo "${encodedContent}" | base64 -d > ${quotedEnvFilePath};`;
+	return `${buildSecretFileWriteCommand(envFilePath, envFileContent || "")};`;
 };

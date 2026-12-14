@@ -63,7 +63,9 @@ describe("getBuildComposeCommand command boundary", () => {
 		expect(command).toContain(
 			"compose -p my-app -f 'deploy/docker compose.yml' up -d --build --remove-orphans",
 		);
-		expect(command).toMatch(/base64 -d > .*deploy\/\.env;/);
+		expect(command).toContain("umask 077");
+		expect(command).toMatch(/mktemp .*deploy\/\.env\.tmp\.XXXXXX/);
+		expect(command).toMatch(/mv -f -- "\$tmp" .*deploy\/\.env/);
 		expect(command).not.toContain("-f deploy/docker compose.yml up");
 	});
 

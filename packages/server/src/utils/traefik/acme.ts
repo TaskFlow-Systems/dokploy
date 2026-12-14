@@ -2,6 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { paths } from "@dokploy/server/constants";
 import { quote } from "shell-quote";
+import {
+	buildSecretFileWriteFromStdinCommand,
+	writeSecretFileSync,
+} from "../filesystem/secret-file";
 import { execAsyncRemote } from "../process/execAsync";
 
 type AcmeCertificate = { domain: { main: string; sans?: string[] | null } };
@@ -35,19 +39,16 @@ export const writeAcmeFile = async (
 	serverId?: string | null,
 	file = acmeFilePath(serverId),
 ) => {
-	const tmp = `${file}.tmp`;
 	if (serverId) {
 		await execAsyncRemote(
 			serverId,
-			`cat > ${quote([tmp])} && chmod 600 ${quote([tmp])} && mv ${quote([tmp])} ${quote([file])}`,
+			buildSecretFileWriteFromStdinCommand(file),
 			undefined,
 			{ input: content },
 		);
 		return;
 	}
-	fs.writeFileSync(tmp, content);
-	fs.chmodSync(tmp, 0o600);
-	fs.renameSync(tmp, file);
+	writeSecretFileSync(file, content);
 };
 
 const parse = (raw: string): AcmeStore | null => {

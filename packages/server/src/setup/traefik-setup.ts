@@ -14,6 +14,7 @@ import type {
 } from "dockerode";
 import { stringify } from "yaml";
 import { paths } from "../constants";
+import { writeSecretFileSync } from "../utils/filesystem/secret-file";
 import { sleep } from "../utils/process/execAsync";
 import { getRemoteDocker } from "../utils/servers/remote-docker";
 import type { FileConfig } from "../utils/traefik/file-types";
@@ -770,10 +771,9 @@ export const createDefaultServerTraefikConfig = () => {
 
 	const yamlStr = stringify(config);
 	mkdirSync(DYNAMIC_TRAEFIK_PATH, { recursive: true });
-	writeFileSync(
+	writeSecretFileSync(
 		path.join(DYNAMIC_TRAEFIK_PATH, `${appName}.yml`),
 		yamlStr,
-		"utf8",
 	);
 };
 
@@ -953,12 +953,13 @@ export const createDefaultMiddlewares = () => {
 	const { DYNAMIC_TRAEFIK_PATH } = paths();
 	const middlewaresPath = path.join(DYNAMIC_TRAEFIK_PATH, "middlewares.yml");
 	if (existsSync(middlewaresPath)) {
+		chmodSync(middlewaresPath, "600");
 		console.log("Default middlewares already exists");
 		return;
 	}
 	const yamlStr = getDefaultMiddlewares();
 	mkdirSync(DYNAMIC_TRAEFIK_PATH, { recursive: true });
-	writeFileSync(middlewaresPath, yamlStr, "utf8");
+	writeSecretFileSync(middlewaresPath, yamlStr);
 };
 
 export const PROBE_SHIELD_FILE = "probe-shield.yml";
