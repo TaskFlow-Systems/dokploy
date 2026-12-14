@@ -12,14 +12,27 @@ const mocks = vi.hoisted(() => ({
 	execAsyncRemote: vi.fn(),
 	existsSync: vi.fn(() => false),
 	mkdirSync: vi.fn(),
+	openSync: vi.fn(() => 42),
+	closeSync: vi.fn(),
+	renameSync: vi.fn(),
+	unlinkSync: vi.fn(),
 	writeFileSync: vi.fn(),
 	reloadTraefikDynamicConfig: vi.fn(),
 }));
 
 vi.mock("node:fs", () => ({
 	default: {
+		constants: {
+			O_WRONLY: 1,
+			O_CREAT: 64,
+			O_EXCL: 128,
+		},
 		existsSync: mocks.existsSync,
 		mkdirSync: mocks.mkdirSync,
+		openSync: mocks.openSync,
+		closeSync: mocks.closeSync,
+		renameSync: mocks.renameSync,
+		unlinkSync: mocks.unlinkSync,
 		writeFileSync: mocks.writeFileSync,
 	},
 }));
@@ -200,8 +213,28 @@ describe("certificate files stay inside CERTIFICATES_PATH", () => {
 			`${CERTIFICATES_PATH}/certificate-abc123`,
 			{ recursive: true },
 		);
+		expect(mocks.openSync).toHaveBeenCalledWith(
+			expect.stringMatching(
+				new RegExp(
+					`^${CERTIFICATES_PATH}/certificate-abc123/\\.privkey\\.key\\.tmp\\.[0-9a-f]+$`,
+				),
+			),
+			1 | 64 | 128,
+			0o600,
+		);
+		expect(mocks.renameSync).toHaveBeenCalledWith(
+			expect.stringMatching(
+				new RegExp(
+					`^${CERTIFICATES_PATH}/certificate-abc123/\\.privkey\\.key\\.tmp\\.[0-9a-f]+$`,
+				),
+			),
+			`${CERTIFICATES_PATH}/certificate-abc123/privkey.key`,
+		);
 		expect(mocks.reloadTraefikDynamicConfig).toHaveBeenCalledTimes(1);
-		const lastWrite = Math.max(...mocks.writeFileSync.mock.invocationCallOrder);
+		const lastWrite = Math.max(
+			...mocks.writeFileSync.mock.invocationCallOrder,
+			...mocks.renameSync.mock.invocationCallOrder,
+		);
 		expect(lastWrite).toBeLessThan(
 			mocks.reloadTraefikDynamicConfig.mock.invocationCallOrder[0]!,
 		);
@@ -231,15 +264,11 @@ describe("certificate files stay inside CERTIFICATES_PATH", () => {
 		const [serverId, command] = mocks.execAsyncRemote.mock.calls[0]!;
 		const dir = `${CERTIFICATES_PATH}/certificate-abc123`;
 		expect(serverId).toBe("server-1");
-		expect(command.split(" && ")).toEqual([
-			`mkdir -p ${dir}`,
-			`printf %s Q0VSVA\\=\\= | base64 -d > ${dir}/chain.crt`,
-			`printf %s S0VZ | base64 -d > ${dir}/privkey.key`,
-			expect.stringMatching(
-				new RegExp(`^printf %s 'tls:[\\s\\S]*' > ${dir}/certificate\\.yml$`),
+		expect(command).toMatch(
+			new RegExp(
+				`^mkdir -p ${dir} && printf %s Q0VSVA\\\\=\\\\= \\| base64 -d > ${dir}/chain\\.crt && \\(umask 077 && tmp=\\$\\(mktemp ${dir}/\\.privkey\\.key\\.tmp\\.XXXXXX\\) && trap 'rm -f -- "\\$tmp"' EXIT && printf %s S0VZ \\| base64 -d > "\\$tmp" && \\[ ! -d ${dir}/privkey\\.key \\] && mv -f -- "\\$tmp" ${dir}/privkey\\.key && trap - EXIT\\) && printf %s 'tls:[\\s\\S]*' > ${dir}/certificate\\.yml && \\{ touch -c -- ${DYNAMIC_TRAEFIK_PATH} \\|\\| true; \\}$`,
 			),
-			REMOTE_RELOAD,
-		]);
+		);
 		expect(mocks.reloadTraefikDynamicConfig).not.toHaveBeenCalled();
 	});
 });

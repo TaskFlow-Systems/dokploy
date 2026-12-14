@@ -10,8 +10,8 @@ import type {
 } from "../db/schema/schedule";
 import { type Schedule, schedules } from "../db/schema/schedule";
 import { APP_NAME_REGEX } from "../db/schema/utils";
-import { encodeBase64 } from "../utils/docker/utils";
 import { quoteShellArg } from "../utils/filesystem/safe-path";
+import { buildSecretFileWriteCommand } from "../utils/filesystem/secret-file";
 import { execAsync, execAsyncRemote } from "../utils/process/execAsync";
 import { findMemberByUserId } from "./permission";
 import { findServerById } from "./server";
@@ -90,14 +90,10 @@ export const buildScheduleScriptCommand = (
 	const scriptPath = getScheduleScriptPath(basePath, schedule.appName);
 	const scriptWithPid = `echo "PID: $$ | Schedule ID: ${schedule.scheduleId}"
 ${schedule.script || ""}`;
-	const encodedContent = encodeBase64(scriptWithPid);
 
 	return `
 	 	 mkdir -p ${quoteShellArg(fullPath)}
-	 	 rm -f ${quoteShellArg(scriptPath)}
-		 touch ${quoteShellArg(scriptPath)}
-		 chmod +x ${quoteShellArg(scriptPath)}
-		 printf %s ${quoteShellArg(encodedContent)} | base64 -d > ${quoteShellArg(scriptPath)}
+	 	 ${buildSecretFileWriteCommand(scriptPath, scriptWithPid, { executable: true })}
 	`;
 };
 // Host-level schedules (server / dokploy-server) run their script as root on the

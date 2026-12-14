@@ -1,10 +1,11 @@
-import fs, { writeFileSync } from "node:fs";
+import fs from "node:fs";
 import path from "node:path";
 import { paths } from "@dokploy/server/constants";
 import type { Domain } from "@dokploy/server/services/domain";
 import { quote } from "shell-quote";
 import { parse, stringify } from "yaml";
 import { quoteShellArg } from "../filesystem/safe-path";
+import { writeSecretFileSync } from "../filesystem/secret-file";
 import {
 	execAsync,
 	execAsyncRemote,
@@ -47,10 +48,9 @@ export const createTraefikConfig = (appName: string) => {
 	const yamlStr = stringify(config);
 	const { DYNAMIC_TRAEFIK_PATH } = paths();
 	fs.mkdirSync(DYNAMIC_TRAEFIK_PATH, { recursive: true });
-	writeFileSync(
+	writeSecretFileSync(
 		path.join(DYNAMIC_TRAEFIK_PATH, `${appName}.yml`),
 		yamlStr,
-		"utf8",
 	);
 };
 
@@ -377,7 +377,7 @@ export const writeConfig = (appName: string, traefikConfig: string) => {
 	try {
 		const { DYNAMIC_TRAEFIK_PATH } = paths();
 		const configPath = path.join(DYNAMIC_TRAEFIK_PATH, `${appName}.yml`);
-		fs.writeFileSync(configPath, traefikConfig, "utf8");
+		writeSecretFileSync(configPath, traefikConfig);
 	} catch (e) {
 		console.error("Error saving the YAML config file:", e);
 		throw e;
@@ -410,11 +410,24 @@ export const writeTraefikConfigInPath = async (
 		await assertRemoteLinkTarget(configPath, serverId, options ?? {});
 	}
 
+	const { MAIN_TRAEFIK_PATH } = paths(!!serverId);
+	// traefik.yml is single-file bind-mounted into the container; replacing its inode detaches the mount.
+	const isMainStaticConfig =
+		configPath === path.join(path.resolve(MAIN_TRAEFIK_PATH), "traefik.yml");
+
 	try {
 		if (serverId) {
-			await writeFileRemote(serverId, configPath, traefikConfig);
-		} else {
+			if (isMainStaticConfig) {
+				await writeFileRemote(serverId, configPath, traefikConfig, {
+					inPlace: true,
+				});
+			} else {
+				await writeFileRemote(serverId, configPath, traefikConfig);
+			}
+		} else if (isMainStaticConfig) {
 			fs.writeFileSync(configPath, traefikConfig, "utf8");
+		} else {
+			writeSecretFileSync(configPath, traefikConfig);
 		}
 	} catch (e) {
 		console.error("Error saving the YAML config file:", e);
@@ -430,7 +443,7 @@ export const writeTraefikConfig = (
 		const { DYNAMIC_TRAEFIK_PATH } = paths();
 		const configPath = path.join(DYNAMIC_TRAEFIK_PATH, `${appName}.yml`);
 		const yamlStr = stringify(traefikConfig);
-		fs.writeFileSync(configPath, yamlStr, "utf8");
+		writeSecretFileSync(configPath, yamlStr);
 	} catch (e) {
 		console.error("Error saving the YAML config file:", e);
 		throw e;

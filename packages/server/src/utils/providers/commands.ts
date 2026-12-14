@@ -1,3 +1,4 @@
+import { buildSecretFileWriteCommand } from "../filesystem/secret-file";
 import {
 	quoteEnvironmentAssignment,
 	quoteShellArgs,
@@ -113,11 +114,7 @@ export const buildKnownHostsCommand = ({
 export const buildPrivateKeyWriteCommand = (
 	privateKey: string,
 	targetPath: string,
-) => {
-	const encodedKey = Buffer.from(privateKey).toString("base64");
-
-	return `(umask 077 && echo ${quoteShellArgument(encodedKey)} | base64 -d > ${quoteShellArgument(targetPath)});`;
-};
+) => `${buildSecretFileWriteCommand(targetPath, privateKey)};`;
 
 export const buildGitSshEnvironmentCommand = ({
 	knownHostsPath,

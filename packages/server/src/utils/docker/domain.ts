@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import fs, { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { paths } from "@dokploy/server/constants";
 import { db } from "@dokploy/server/db";
@@ -12,6 +12,10 @@ import {
 	normalizeRelativeFilePath,
 	quoteShellArg,
 } from "../filesystem/safe-path";
+import {
+	buildSecretFileWriteCommand,
+	writeSecretFileSync,
+} from "../filesystem/secret-file";
 import { execAsyncRemote } from "../process/execAsync";
 import { cloneBitbucketRepository } from "../providers/bitbucket";
 import { cloneGitRepository } from "../providers/git";
@@ -27,7 +31,6 @@ import type {
 	DefinitionsService,
 	PropertiesNetworks,
 } from "./types";
-import { encodeBase64 } from "./utils";
 
 export const cloneCompose = async (compose: Compose) => {
 	let command = "set -e;";
@@ -138,8 +141,7 @@ exit 1;
 		}
 
 		const composeString = stringify(composeConverted, { lineWidth: 1000 });
-		const encodedContent = encodeBase64(composeString);
-		return `printf %s ${quoteShellArg(encodedContent)} | base64 -d > ${quoteShellArg(path)};`;
+		return `${buildSecretFileWriteCommand(path, composeString)};`;
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		// The error message embeds user-controlled fields (e.g. serviceName) and is
@@ -580,7 +582,7 @@ export const writeComposeFile = async (
 		const composeFile = stringify(composeSpec, {
 			lineWidth: 1000,
 		});
-		fs.writeFileSync(path, composeFile, "utf8");
+		writeSecretFileSync(path, composeFile);
 	} catch (e) {
 		console.error("Error saving the YAML config file:", e);
 	}

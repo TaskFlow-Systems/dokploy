@@ -145,14 +145,18 @@ describe("readAcmeFile / writeAcmeFile", () => {
 
 		expect(await readAcmeFile(null)).toBe("new");
 		expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-		expect(fs.existsSync(`${file}.tmp`)).toBe(false);
+		expect(
+			fs
+				.readdirSync(state.dynamicDir)
+				.filter((name) => name.startsWith(".acme.json.tmp.")),
+		).toEqual([]);
 	});
 
 	it("reads a missing file as empty", async () => {
 		expect(await readAcmeFile(null)).toBe("");
 	});
 
-	it("writes a remote file through stdin, quoted", async () => {
+	it("writes a remote file through stdin, quoted, with 0600 from creation", async () => {
 		state.execAsyncRemote.mockResolvedValue({ stdout: "", stderr: "" });
 
 		await writeAcmeFile("content", "server-1");
@@ -160,8 +164,9 @@ describe("readAcmeFile / writeAcmeFile", () => {
 		const [serverId, command, , options] = state.execAsyncRemote.mock.calls[0]!;
 		expect(serverId).toBe("server-1");
 		expect(command).toBe(
-			"cat > /etc/dokploy/traefik/dynamic/acme.json.tmp && chmod 600 /etc/dokploy/traefik/dynamic/acme.json.tmp && mv /etc/dokploy/traefik/dynamic/acme.json.tmp /etc/dokploy/traefik/dynamic/acme.json",
+			'(umask 077 && tmp=$(mktemp /etc/dokploy/traefik/dynamic/.acme.json.tmp.XXXXXX) && trap \'rm -f -- "$tmp"\' EXIT && cat > "$tmp" && [ ! -d /etc/dokploy/traefik/dynamic/acme.json ] && mv -f -- "$tmp" /etc/dokploy/traefik/dynamic/acme.json && trap - EXIT)',
 		);
+		expect(command).not.toContain("chmod");
 		expect(options).toEqual({ input: "content" });
 	});
 });

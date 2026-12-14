@@ -5,12 +5,12 @@ import boxen from "boxen";
 import { parse, quote } from "shell-quote";
 import { writeDomainsToCompose } from "../docker/domain";
 import {
-	encodeBase64,
 	getEnvironmentVariablesObject,
 	prepareEnvironmentVariables,
 	prepareEnvironmentVariablesForFile,
 } from "../docker/utils";
 import { normalizeRelativeFilePath } from "../filesystem/safe-path";
+import { buildSecretFileWriteCommand } from "../filesystem/secret-file";
 import {
 	quoteEnvironmentAssignment,
 	quoteShellArgs,
@@ -489,12 +489,7 @@ export const getCreateEnvFileCommand = (compose: ComposeNested) => {
 				)
 	).join("\n");
 
-	const encodedContent = encodeBase64(envFileContent);
-	const quotedEnvFilePath = quoteShellArgument(envFilePath);
-	return `
-touch ${quotedEnvFilePath};
-printf %s ${quoteShellArgument(encodedContent)} | base64 -d > ${quotedEnvFilePath};
-		`;
+	return `${buildSecretFileWriteCommand(envFilePath, envFileContent)};`;
 };
 
 const getExportEnvCommand = (compose: ComposeNested) => {

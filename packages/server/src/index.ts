@@ -148,6 +148,7 @@ export * from "./utils/docker/utils";
 export * from "./utils/env-upsert";
 export * from "./utils/filesystem/directory";
 export * from "./utils/filesystem/safe-path";
+export * from "./utils/filesystem/secret-file";
 export * from "./utils/filesystem/ssh";
 export * from "./utils/git-branch-validation";
 export * from "./utils/gpu-setup";

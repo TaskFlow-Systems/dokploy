@@ -1,8 +1,10 @@
 import { exec, execFile, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import path from "node:path";
 import util from "node:util";
 import { findServerById } from "@dokploy/server/services/server";
 import { resolveServerDestinationHost } from "@dokploy/server/utils/servers/destination";
-import { Client } from "ssh2";
+import { Client, type SFTPWrapper, utils } from "ssh2";
 import { ExecError } from "./ExecError";
 import { SSH_KEEPALIVE } from "./ssh-keepalive";
 
@@ -415,13 +417,65 @@ export const execAsyncRemote = async (
 	});
 };
 
+export type WriteFileRemoteOptions = {
+	mode?: number;
+	inPlace?: boolean;
+};
+
+const replaceRemoteFile = (
+	sftp: SFTPWrapper,
+	tmpPath: string,
+	remotePath: string,
+	callback: (err?: Error | null) => void,
+) => {
+	const { FAILURE, OP_UNSUPPORTED } = utils.sftp.STATUS_CODE;
+	const fallbackRename = () => {
+		sftp.rename(tmpPath, remotePath, (renameErr) => {
+			if (!renameErr) {
+				callback(null);
+				return;
+			}
+			// SFTP v3 RENAME returns FAILURE when the destination exists; only unlink then.
+			if ((renameErr as Error & { code?: number }).code !== FAILURE) {
+				callback(renameErr);
+				return;
+			}
+			sftp.unlink(remotePath, (unlinkErr) => {
+				if (unlinkErr) {
+					callback(renameErr);
+					return;
+				}
+				sftp.rename(tmpPath, remotePath, callback);
+			});
+		});
+	};
+
+	try {
+		sftp.ext_openssh_rename(tmpPath, remotePath, (err) => {
+			if (!err) {
+				callback(null);
+				return;
+			}
+			if ((err as Error & { code?: number }).code === OP_UNSUPPORTED) {
+				fallbackRename();
+				return;
+			}
+			callback(err);
+		});
+	} catch {
+		fallbackRename();
+	}
+};
+
 export const writeFileRemote = async (
 	serverId: string,
 	remotePath: string,
 	content: string,
+	options?: WriteFileRemoteOptions,
 ): Promise<void> => {
 	const server = await findServerById(serverId);
 	if (!server.sshKeyId) throw new Error("No SSH key available for this server");
+	const mode = options?.mode ?? 0o600;
 
 	return new Promise((resolve, reject) => {
 		const conn = new Client();
@@ -439,7 +493,7 @@ export const writeFileRemote = async (
 						);
 						return;
 					}
-					sftp.writeFile(remotePath, content, (writeErr) => {
+					const finish = (writeErr?: Error | null) => {
 						conn.end();
 						if (writeErr) {
 							reject(
@@ -451,7 +505,45 @@ export const writeFileRemote = async (
 							return;
 						}
 						resolve();
-					});
+					};
+
+					if (options?.inPlace) {
+						sftp.writeFile(
+							remotePath,
+							content,
+							{ encoding: "utf8", mode },
+							finish,
+						);
+						return;
+					}
+
+					const dir = path.posix.dirname(remotePath);
+					const base = path.posix.basename(remotePath);
+					const prefix = base.startsWith(".") ? base : `.${base}`;
+					const tmpPath = path.posix.join(
+						dir,
+						`${prefix}.tmp.${randomBytes(6).toString("hex")}`,
+					);
+
+					// Write a new 0600 sibling and rename over the target so existing 0644 files tighten too.
+					sftp.writeFile(
+						tmpPath,
+						content,
+						{ encoding: "utf8", flag: "wx", mode },
+						(writeErr) => {
+							if (writeErr) {
+								sftp.unlink(tmpPath, () => finish(writeErr));
+								return;
+							}
+							replaceRemoteFile(sftp, tmpPath, remotePath, (renameErr) => {
+								if (renameErr) {
+									sftp.unlink(tmpPath, () => finish(renameErr));
+									return;
+								}
+								finish(null);
+							});
+						},
+					);
 				});
 			})
 			.on("error", (err) => {

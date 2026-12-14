@@ -391,13 +391,13 @@ describe("provider clone credentials are not persisted in the checkout", () => {
 			});
 
 		const command = await buildSshClone();
-		const keyPathMatch = command.match(/base64 -d > (\S+?)\)?;/);
+		const keyPathMatch = command.match(/mv -f -- "\$tmp" (\S+)/);
 		const keyPath = keyPathMatch?.[1] ?? "";
 
 		expect(keyPath).toMatch(/^\/tmp\/\S+$/);
 		expect(keyPath).not.toBe("/tmp/id_rsa");
 		expect(command).not.toContain("/tmp/id_rsa");
-		expect(command).toContain("(umask 077 && echo ");
+		expect(command).toContain("(umask 077 && tmp=$(mktemp ");
 		expect(command).toContain(`ssh -i ${keyPath}`);
 
 		const removeKey = `rm -rf -- ${keyPath};`;

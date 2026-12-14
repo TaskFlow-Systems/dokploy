@@ -554,7 +554,7 @@ describe("removeShadowedLetsEncryptCertificates", () => {
 					_onData: unknown,
 					options?: { input?: string },
 				) => {
-					if (command.startsWith("cat > ")) {
+					if (command.includes('cat > "$tmp"')) {
 						fs.writeFileSync(acmeFile(), options?.input ?? "");
 					} else if (command.startsWith("cat ")) {
 						const file = command.split(" ")[1]!;

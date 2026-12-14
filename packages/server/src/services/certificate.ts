@@ -8,6 +8,10 @@ import {
 } from "@dokploy/server/db/schema";
 import { removeDirectoryIfExistsContent } from "@dokploy/server/utils/filesystem/directory";
 import { quoteShellArg } from "@dokploy/server/utils/filesystem/safe-path";
+import {
+	buildSecretFileWriteCommand,
+	writeSecretFileSync,
+} from "@dokploy/server/utils/filesystem/secret-file";
 import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
 import { stringify } from "yaml";
@@ -146,12 +150,11 @@ const createCertificateFiles = async (certificate: Certificate) => {
 
 	if (certificate.serverId) {
 		const certificateData = encodeBase64(certificate.certificateData);
-		const privateKey = encodeBase64(certificate.privateKey);
 		const { DYNAMIC_TRAEFIK_PATH } = paths(true);
 		const command = [
 			`mkdir -p ${quoteShellArg(certDir)}`,
 			`printf %s ${quoteShellArg(certificateData)} | base64 -d > ${quoteShellArg(crtPath)}`,
-			`printf %s ${quoteShellArg(privateKey)} | base64 -d > ${quoteShellArg(keyPath)}`,
+			buildSecretFileWriteCommand(keyPath, certificate.privateKey),
 			`printf %s ${quoteShellArg(yamlConfig)} > ${quoteShellArg(configFile)}`,
 			getRemoteTraefikReloadCommand(DYNAMIC_TRAEFIK_PATH),
 		].join(" && ");
@@ -163,7 +166,7 @@ const createCertificateFiles = async (certificate: Certificate) => {
 		}
 
 		fs.writeFileSync(crtPath, certificate.certificateData);
-		fs.writeFileSync(keyPath, certificate.privateKey);
+		writeSecretFileSync(keyPath, certificate.privateKey);
 
 		fs.writeFileSync(configFile, yamlConfig);
 
