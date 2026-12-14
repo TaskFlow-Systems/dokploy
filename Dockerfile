@@ -154,13 +154,11 @@ RUN set -eu; \
         github-release-asset FiloSottile/age "v${AGE_VERSION}" "age-v${AGE_VERSION}-linux-${arch}.tar.gz" "/tmp/age-${arch}.tar.gz"; \
         echo "${sum}  /tmp/age-${arch}.tar.gz" | sha256sum -c -; \
         mkdir -p "/tmp/age-${arch}" "/usr/local/lib/dokploy/age/${arch}"; \
-        tar -xzf "/tmp/age-${arch}.tar.gz" -C "/tmp/age-${arch}" age/age age/age-keygen age/age-inspect age/LICENSE; \
+        tar -xzf "/tmp/age-${arch}.tar.gz" -C "/tmp/age-${arch}" age/age age/LICENSE; \
         install -m 0755 "/tmp/age-${arch}/age/age" "/usr/local/lib/dokploy/age/${arch}/age"; \
         sha256sum "/usr/local/lib/dokploy/age/${arch}/age" | cut -d ' ' -f 1 > "/usr/local/lib/dokploy/age/${arch}/age.sha256"; \
         if [ "$arch" = "$host_arch" ]; then \
             install -m 0755 "/tmp/age-${arch}/age/age" /usr/local/bin/age; \
-            install -m 0755 "/tmp/age-${arch}/age/age-keygen" /usr/local/bin/age-keygen; \
-            install -m 0755 "/tmp/age-${arch}/age/age-inspect" /usr/local/bin/age-inspect; \
             install -D -m 0644 "/tmp/age-${arch}/age/LICENSE" /usr/local/lib/dokploy/age/LICENSE; \
         fi; \
         rm -rf "/tmp/age-${arch}" "/tmp/age-${arch}.tar.gz"; \
