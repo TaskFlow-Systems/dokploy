@@ -9,6 +9,7 @@ import {
 import {
 	assertStoredSecretTargetUnchanged,
 	redactSecretFields,
+	redactSensitiveText,
 	secretUpdateValue,
 } from "@dokploy/server/utils/security/redaction";
 import { TRPCError } from "@trpc/server";
@@ -23,16 +24,7 @@ function shEscape(s: string | undefined): string {
 	return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-export function safeDockerLoginCommand(
-	registry: string | undefined,
-	user: string | undefined,
-	pass: string | undefined,
-) {
-	const escapedRegistry = shEscape(registry);
-	const escapedUser = shEscape(user);
-	const escapedPassword = shEscape(pass);
-	return `printf %s ${escapedPassword} | docker login ${escapedRegistry} -u ${escapedUser} --password-stdin`;
-}
+export const REGISTRY_LOGIN_TIMEOUT_MS = 60_000;
 
 export async function dockerLogin(
 	registryUrl: string | undefined,
@@ -53,6 +45,7 @@ export async function dockerLogin(
 			const command = `docker login ${shEscape(registryUrl)} --username ${shEscape(username)} --password-stdin`;
 			await execAsyncRemote(serverId, command, undefined, {
 				input: password ?? "",
+				...(timeoutMs !== undefined && { timeoutMs }),
 			});
 		} else {
 			await execFileAsync("docker", args, {
@@ -65,6 +58,88 @@ export async function dockerLogin(
 		throw new Error(sanitizeRegistryError(error, password));
 	}
 }
+
+const resolveLoginTimeoutMs = (maxTimeoutMs?: number): number => {
+	if (maxTimeoutMs === undefined) {
+		return REGISTRY_LOGIN_TIMEOUT_MS;
+	}
+	if (maxTimeoutMs <= 0) {
+		throw new Error(
+			"❌ Login failed: Registry login timed out (build time budget exhausted)",
+		);
+	}
+	return Math.min(REGISTRY_LOGIN_TIMEOUT_MS, maxTimeoutMs);
+};
+
+const isTimeoutError = (error: unknown): boolean =>
+	error instanceof Error &&
+	(error.name === "CommandTimeoutError" || /timed out/i.test(error.message));
+
+const formatBuildLoginError = (
+	error: unknown,
+	password: string | null | undefined,
+	timeoutMs: number,
+): string => {
+	if (isTimeoutError(error)) {
+		return `❌ Login failed: Registry login timed out after ${Math.ceil(timeoutMs / 1000)}s`;
+	}
+	return `❌ Login failed: ${sanitizeRegistryError(error, password)}`;
+};
+
+export const loginDockerSourceRegistry = async (
+	application: {
+		sourceType: string;
+		registryUrl?: string | null;
+		username?: string | null;
+		password?: string | null;
+	},
+	serverId?: string | null,
+	maxTimeoutMs?: number,
+): Promise<void> => {
+	if (
+		application.sourceType !== "docker" ||
+		!application.username ||
+		!application.password
+	) {
+		return;
+	}
+	const timeoutMs = resolveLoginTimeoutMs(maxTimeoutMs);
+	try {
+		await dockerLogin(
+			application.registryUrl || "",
+			application.username,
+			application.password,
+			serverId,
+			timeoutMs,
+		);
+	} catch (error) {
+		throw new Error(
+			formatBuildLoginError(error, application.password, timeoutMs),
+		);
+	}
+};
+
+// Loads the real password because findApplicationById excludes registry.password.
+export const loginRegistryById = async (
+	registryId: string,
+	serverId?: string | null,
+	maxTimeoutMs?: number,
+): Promise<Registry> => {
+	const reg = await findRegistryByIdWithCredentials(registryId);
+	const timeoutMs = resolveLoginTimeoutMs(maxTimeoutMs);
+	try {
+		await dockerLogin(
+			reg.registryUrl,
+			reg.username,
+			reg.password,
+			serverId,
+			timeoutMs,
+		);
+	} catch (error) {
+		throw new Error(formatBuildLoginError(error, reg.password, timeoutMs));
+	}
+	return reg;
+};
 
 export const loginOrganizationRegistries = async (
 	organizationId: string,
@@ -99,13 +174,18 @@ export function sanitizeRegistryError(
 		error instanceof Error ? error.message : "Error with registry login";
 	const stderr = error instanceof ExecError ? error.stderr?.trim() : "";
 	const message = stderr ? `${base}. Stderr: ${stderr}` : base;
-	if (!password) return message;
-	const passwordForms = new Set([password, shEscape(password)]);
+	if (!password) return redactSensitiveText(message);
+	const jsonEscaped = JSON.stringify(password).slice(1, -1);
+	const passwordForms = [
+		...new Set([password, shEscape(password), jsonEscaped]),
+	].sort((a, b) => b.length - a.length);
 	let sanitized = message;
 	for (const secret of passwordForms) {
-		sanitized = sanitized.split(secret).join("***");
+		if (secret) {
+			sanitized = sanitized.split(secret).join("***");
+		}
 	}
-	return sanitized;
+	return redactSensitiveText(sanitized);
 }
 
 const assertCloudRegistryServer = (serverId?: string | null) => {

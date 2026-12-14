@@ -35,6 +35,22 @@ describe("Docker image pull command boundary", () => {
 		expect(command).not.toContain(`docker pull ${dockerImage} 2>&1`);
 	});
 
+	it("does not include docker login or registry password in pull scripts", async () => {
+		const password = "pull-secret'\"$(whoami)";
+		const command = await buildRemoteDocker({
+			dockerImage: "registry.example.com/team/app:1.0",
+			registryUrl: "registry.example.com",
+			username: "ci-user",
+			password,
+		} as never);
+
+		expect(command).toContain(
+			"docker pull registry.example.com/team/app\\:1.0",
+		);
+		expect(command).not.toContain("docker login");
+		expect(command).not.toContain(password);
+	});
+
 	it("does not interpolate database dockerImage fields into remote pull shell text", () => {
 		const databaseServices = [
 			"packages/server/src/services/postgres.ts",

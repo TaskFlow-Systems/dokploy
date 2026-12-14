@@ -16,6 +16,7 @@ import {
 	resolvePushedImageRef,
 	waitForApplicationRollout,
 } from "@dokploy/server/utils/builders";
+import { uploadApplicationImages } from "@dokploy/server/utils/cluster/upload";
 import { notifyInBackground } from "@dokploy/server/utils/notifications/background";
 import { sendBuildErrorNotifications } from "@dokploy/server/utils/notifications/build-error";
 import { getBuildErrorMessage } from "@dokploy/server/utils/notifications/build-error-message";
@@ -65,6 +66,7 @@ import {
 	withPreviewDeploymentLock,
 } from "./preview-deployment";
 import { validUniqueServerAppName } from "./project";
+import { loginDockerSourceRegistry } from "./registry";
 export type Application = typeof applications.$inferSelect;
 
 export const createApplication = async (
@@ -397,7 +399,18 @@ export const deployApplication = async ({
 			serverId,
 			application.appName,
 		);
+		await loginDockerSourceRegistry(
+			application,
+			serverId,
+			runBuildCommand.getRemainingMs(),
+		);
 		await runBuildCommand(commandWithLog);
+		await uploadApplicationImages({
+			application,
+			serverId,
+			logPath: deployment.logPath,
+			runBuildCommand,
+		});
 
 		await rollOutApplication(application, deployment.logPath, serverId);
 		await updateDeploymentStatus(deployment.deploymentId, "done");
@@ -490,6 +503,12 @@ export const rebuildApplication = async ({
 			application.appName,
 		);
 		await runBuildCommand(commandWithLog);
+		await uploadApplicationImages({
+			application,
+			serverId,
+			logPath: deployment.logPath,
+			runBuildCommand,
+		});
 		await rollOutApplication(application, deployment.logPath, serverId);
 		await updateDeploymentStatus(deployment.deploymentId, "done");
 		await updateApplicationStatus(applicationId, "done");
@@ -658,6 +677,12 @@ export const deployPreviewApplication = async ({
 				application.appName,
 			);
 			await runBuildCommand(commandWithLog);
+			await uploadApplicationImages({
+				application,
+				serverId,
+				logPath: deployment.logPath,
+				runBuildCommand,
+			});
 			const isActive = await rollOutApplication(
 				application,
 				deployment.logPath,
@@ -757,6 +782,12 @@ export const rebuildPreviewApplication = async ({
 			application.appName,
 		);
 		await runBuildCommand(commandWithLog);
+		await uploadApplicationImages({
+			application,
+			serverId,
+			logPath: deployment.logPath,
+			runBuildCommand,
+		});
 		const isActive = await rollOutApplication(
 			application,
 			deployment.logPath,
