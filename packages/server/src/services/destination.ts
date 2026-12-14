@@ -3,6 +3,7 @@ import {
 	type apiCreateDestination,
 	destinations,
 } from "@dokploy/server/db/schema";
+import { validateAndNormalizeAgeRecipients } from "@dokploy/server/utils/backups/age";
 import { TRPCError } from "@trpc/server";
 import { and, eq } from "drizzle-orm";
 import type { z } from "zod";
@@ -13,10 +14,15 @@ export const createDestination = async (
 	input: z.infer<typeof apiCreateDestination>,
 	organizationId: string,
 ) => {
+	const ageRecipients =
+		input.ageRecipients !== undefined
+			? await validateAndNormalizeAgeRecipients(input.ageRecipients)
+			: null;
 	const newDestination = await db
 		.insert(destinations)
 		.values({
 			...input,
+			ageRecipients,
 			organizationId: organizationId,
 		})
 		.returning()
@@ -80,10 +86,19 @@ export const updateDestinationById = async (
 	destinationId: string,
 	destinationData: Partial<Destination>,
 ) => {
+	const nextData: Partial<Destination> = { ...destinationData };
+	if (
+		"ageRecipients" in destinationData &&
+		destinationData.ageRecipients !== undefined
+	) {
+		nextData.ageRecipients = await validateAndNormalizeAgeRecipients(
+			destinationData.ageRecipients,
+		);
+	}
 	const result = await db
 		.update(destinations)
 		.set({
-			...destinationData,
+			...nextData,
 		})
 		.where(
 			and(

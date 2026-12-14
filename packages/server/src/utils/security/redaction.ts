@@ -796,6 +796,8 @@ export function redactSensitiveText(
 
 	redacted = redacted.replace(/\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g, hide);
 
+	redacted = redacted.replace(/\bAGE-SECRET-KEY-[0-9A-Z-]+/g, hide);
+
 	return redacted;
 }
 

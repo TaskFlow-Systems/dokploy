@@ -52,3 +52,31 @@ vulnerabilities:
       - pkg:apk/alpine/ssl_client@1.37.0-r30
     statement: traefik v3.7.20 (BusyBox 1.37.0-r31, fix r32) and redis 8.10.3-alpine (1.37.0-r30, fix r31) wait for their next rebuild (rechecked 2026-12-02).
     expired_at: 2026-12-16
+  - id: CVE-2026-111943
+    paths:
+      - usr/local/bin/age
+      - usr/local/lib/dokploy/age/amd64/age
+      - usr/local/lib/dokploy/age/arm64/age
+    statement: age v1.4.0, the latest release (2026-12-01, rechecked 2026-12-14), is built with Go 1.27.0; the fix is in Go 1.27.2/1.27.3. The image ships the official binary pinned by SHA-256, so it moves with the next age release.
+    expired_at: 2026-12-28
+  - id: CVE-2026-78667
+    paths:
+      - usr/local/bin/age
+      - usr/local/lib/dokploy/age/amd64/age
+      - usr/local/lib/dokploy/age/arm64/age
+    statement: age v1.4.0, the latest release (2026-12-01, rechecked 2026-12-14), is built with Go 1.27.0; the fix is in Go 1.27.2/1.27.3. The image ships the official binary pinned by SHA-256, so it moves with the next age release.
+    expired_at: 2026-12-28
+  - id: CVE-2026-78669
+    paths:
+      - usr/local/bin/age
+      - usr/local/lib/dokploy/age/amd64/age
+      - usr/local/lib/dokploy/age/arm64/age
+    statement: age v1.4.0, the latest release (2026-12-01, rechecked 2026-12-14), is built with Go 1.27.0; the fix is in Go 1.27.2/1.27.3. The image ships the official binary pinned by SHA-256, so it moves with the next age release.
+    expired_at: 2026-12-28
+  - id: CVE-2026-97031
+    paths:
+      - usr/local/bin/age
+      - usr/local/lib/dokploy/age/amd64/age
+      - usr/local/lib/dokploy/age/arm64/age
+    statement: age v1.4.0, the latest release (2026-12-01, rechecked 2026-12-14), is built with Go 1.27.0; the fix is in Go 1.27.2/1.27.3. The image ships the official binary pinned by SHA-256, so it moves with the next age release.
+    expired_at: 2026-12-28

@@ -276,4 +276,29 @@ describe("a destination marked as encrypted in the database", () => {
 		expect(command).toContain("rclone delete");
 		expectNoEncryption(command);
 	});
+
+	it("keeps upstream rclone crypt helpers uncalled by fork runtime code", async () => {
+		const { readdirSync, readFileSync } = await import("node:fs");
+		const path = await import("node:path");
+		const repoRoot = path.resolve(process.cwd(), "../..");
+		const scan = (dir: string): string[] =>
+			readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+				const full = path.join(dir, entry.name);
+				if (entry.isDirectory()) return scan(full);
+				return entry.name.endsWith(".ts") ? [full] : [];
+			});
+		const files = [
+			...scan(path.join(repoRoot, "packages/server/src")),
+			...scan(path.join(repoRoot, "apps/dokploy/server")),
+		];
+		const allowed = path.join(
+			repoRoot,
+			"packages/server/src/utils/backups/utils.ts",
+		);
+		for (const file of files) {
+			if (file === allowed) continue;
+			const text = readFileSync(file, "utf8");
+			expect(text, file).not.toMatch(/\b(getUploadRemote|getRcloneFlags)\b/);
+		}
+	});
 });

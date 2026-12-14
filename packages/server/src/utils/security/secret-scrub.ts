@@ -246,6 +246,7 @@ const PRIVATE_KEY_BLOCK =
 const TOKEN_START = "(?<![A-Za-z0-9_-])";
 
 const TOKEN_SHAPES = [
+	"AGE-SECRET-KEY-[0-9A-Z-]+",
 	"github_pat_[A-Za-z0-9_]{22,}",
 	"glpat-[A-Za-z0-9_-]{20,}",
 	"xox[abprs]-[A-Za-z0-9-]{10,}",

@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
 	ADDITIONAL_FLAG_ERROR,
 	ADDITIONAL_FLAG_REGEX,
+	getAgeRecipientsValidationError,
 	isRcloneAdditionalFlagAllowed,
 	RCLONE_ADDITIONAL_FLAG_ERROR,
 } from "../validations/destination";
@@ -28,6 +29,7 @@ export const destinations = pgTable("destination", {
 	additionalFlags: text("additionalFlags").array(),
 	encryptionEnabled: boolean("encryptionEnabled").notNull().default(false),
 	encryptionKey: encryptedText("encryptionKey"),
+	ageRecipients: text("ageRecipients"),
 	organizationId: text("organizationId")
 		.notNull()
 		.references(() => organization.id, { onDelete: "cascade" }),
@@ -66,6 +68,21 @@ const createSchema = createInsertSchema(destinations, {
 		.optional(),
 });
 
+const ageRecipientsSchema = z
+	.string()
+	.max(65536, "Age recipients list is too long")
+	.nullable()
+	.optional()
+	.superRefine((value, ctx) => {
+		const error = getAgeRecipientsValidationError(value);
+		if (error) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				message: error,
+			});
+		}
+	});
+
 const encryptionFields = {
 	encryptionEnabled: z.boolean().optional(),
 	encryptionKey: z
@@ -73,6 +90,7 @@ const encryptionFields = {
 		.min(16, "The encryption key must be at least 16 characters")
 		.refine((key) => !key.startsWith("enc:v1:"), "Invalid encryption key")
 		.optional(),
+	ageRecipients: ageRecipientsSchema,
 };
 
 export const apiCreateDestination = createSchema

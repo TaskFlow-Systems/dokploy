@@ -108,6 +108,7 @@ export {
 } from "./utils/access-log/handler";
 export * from "./utils/access-log/types";
 export * from "./utils/access-log/utils";
+export * from "./utils/backups/age";
 export * from "./utils/backups/compose";
 export * from "./utils/backups/files";
 export * from "./utils/backups/index";
@@ -172,6 +173,8 @@ export * from "./utils/providers/github";
 export * from "./utils/providers/gitlab";
 export * from "./utils/providers/oauth-state";
 export * from "./utils/providers/raw";
+export * from "./utils/restore/in-flight";
+export * from "./utils/restore/key-store";
 export * from "./utils/sandbox/container";
 export * from "./utils/sandbox/exec";
 export * from "./utils/sandbox/files";

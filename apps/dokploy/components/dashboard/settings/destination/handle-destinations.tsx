@@ -1,6 +1,9 @@
 import {
 	ADDITIONAL_FLAG_ERROR,
 	ADDITIONAL_FLAG_REGEX,
+	AGE_MAX_RECIPIENTS,
+	getAgeRecipientsValidationError,
+	hasAgeRecipientsText,
 } from "@dokploy/server/db/validations/destination";
 import {
 	DESTINATION_ACCESS_CHECK_LABELS,
@@ -25,6 +28,7 @@ import { z } from "zod";
 import { AlertBlock } from "@/components/shared/alert-block";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
 	Dialog,
 	DialogContent,
@@ -37,12 +41,14 @@ import {
 import {
 	Form,
 	FormControl,
+	FormDescription,
 	FormField,
 	FormItem,
 	FormLabel,
 	FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
 	Select,
 	SelectContent,
@@ -52,6 +58,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { api } from "@/utils/api";
 import { S3_PROVIDERS } from "./constants";
@@ -75,6 +82,18 @@ const addDestination = z.object({
 			}),
 		)
 		.optional(),
+	ageRecipients: z
+		.string()
+		.optional()
+		.superRefine((value, ctx) => {
+			const validationError = getAgeRecipientsValidationError(value);
+			if (validationError) {
+				ctx.addIssue({
+					code: z.ZodIssueCode.custom,
+					message: validationError,
+				});
+			}
+		}),
 });
 
 type AddDestination = z.infer<typeof addDestination>;
@@ -137,6 +156,8 @@ const ConnectionTestResults = ({
 
 export const HandleDestinations = ({ destinationId }: Props) => {
 	const [open, setOpen] = useState(false);
+	const [confirmDisableEncryption, setConfirmDisableEncryption] =
+		useState(false);
 	const utils = api.useUtils();
 	const { data: servers } = api.server.withSSHKey.useQuery();
 	const { data: isCloud } = api.settings.isCloud.useQuery();
@@ -179,9 +200,17 @@ export const HandleDestinations = ({ destinationId }: Props) => {
 			secretAccessKey: "",
 			endpoint: "",
 			additionalFlags: [],
+			ageRecipients: "",
 		},
 		resolver: zodResolver(addDestination),
 	});
+
+	const watchedAgeRecipients = form.watch("ageRecipients");
+	const hadSavedRecipients = hasAgeRecipientsText(destination?.ageRecipients);
+	const isClearingEncryption =
+		Boolean(destinationId) &&
+		hadSavedRecipients &&
+		!hasAgeRecipientsText(watchedAgeRecipients);
 
 	const { fields, append, remove } = useFieldArray({
 		control: form.control,
@@ -200,13 +229,20 @@ export const HandleDestinations = ({ destinationId }: Props) => {
 				endpoint: destination.endpoint,
 				additionalFlags:
 					destination.additionalFlags?.map((f) => ({ value: f })) ?? [],
+				ageRecipients: destination.ageRecipients ?? "",
 			});
+			setConfirmDisableEncryption(false);
 		} else {
 			form.reset();
+			setConfirmDisableEncryption(false);
 		}
 	}, [form, form.reset, form.formState.isSubmitSuccessful, destination]);
 
 	const onSubmit = async (data: AddDestination) => {
+		if (isClearingEncryption && !confirmDisableEncryption) {
+			toast.error("Confirm disabling backup encryption before saving");
+			return;
+		}
 		await mutateAsync({
 			provider: data.provider || "",
 			accessKey: data.accessKeyId,
@@ -217,6 +253,9 @@ export const HandleDestinations = ({ destinationId }: Props) => {
 			secretAccessKey: data.secretAccessKey,
 			destinationId: destinationId || "",
 			additionalFlags: data.additionalFlags?.map((f) => f.value) ?? [],
+			ageRecipients: data.ageRecipients?.trim()
+				? data.ageRecipients.trim()
+				: null,
 		})
 			.then(async () => {
 				toast.success(`Destination ${destinationId ? "Updated" : "Created"}`);
@@ -472,6 +511,60 @@ export const HandleDestinations = ({ destinationId }: Props) => {
 								</FormItem>
 							)}
 						/>
+						<FormField
+							control={form.control}
+							name="ageRecipients"
+							render={({ field }) => (
+								<FormItem>
+									<FormLabel>
+										age Encryption Recipients (Optional, recommended)
+									</FormLabel>
+									<FormControl>
+										<Textarea
+											placeholder={
+												"age1pq1...\n# Optional second offline backup key\nage1pq1..."
+											}
+											className="font-mono text-xs min-h-[96px]"
+											spellCheck={false}
+											{...field}
+										/>
+									</FormControl>
+									<FormDescription>
+										One post-quantum public key (age1pq1...) per line, up to{" "}
+										{AGE_MAX_RECIPIENTS} recipients (# comments allowed).
+										Configure at least two recipients (primary + offline backup
+										key); losing all private keys makes encrypted backups
+										unrecoverable.
+									</FormDescription>
+									<FormMessage />
+								</FormItem>
+							)}
+						/>
+						{isClearingEncryption && (
+							<AlertBlock type="warning" className="w-full space-y-2">
+								<p>
+									Clearing all age recipients disables encryption for future
+									backups sent to this destination. Existing .age backups remain
+									encrypted.
+								</p>
+								<div className="flex items-center gap-2 pt-1">
+									<Checkbox
+										id="confirm-disable-age-encryption"
+										checked={confirmDisableEncryption}
+										onCheckedChange={(checked) =>
+											setConfirmDisableEncryption(checked === true)
+										}
+									/>
+									<Label
+										htmlFor="confirm-disable-age-encryption"
+										className="text-xs font-normal cursor-pointer"
+									>
+										I understand future backups to this destination will not be
+										encrypted
+									</Label>
+								</div>
+							</AlertBlock>
+						)}
 						<div className="flex flex-col gap-2">
 							<div className="flex items-center justify-between">
 								<FormLabel>Additional Flags (Optional)</FormLabel>
@@ -595,6 +688,7 @@ export const HandleDestinations = ({ destinationId }: Props) => {
 							isLoading={isPending}
 							form="hook-form-destination-add"
 							type="submit"
+							disabled={isClearingEncryption && !confirmDisableEncryption}
 						>
 							{destinationId ? "Update" : "Create"}
 						</Button>

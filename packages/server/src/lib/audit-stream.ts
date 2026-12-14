@@ -99,6 +99,7 @@ const clientFlag = (clients: string, flag: string, separator: string) =>
 	);
 
 const COMMAND_SECRETS: Array<[RegExp, string]> = [
+	[/\bAGE-SECRET-KEY-[0-9A-Z-]+/g, "[redacted]"],
 	[
 		new RegExp(
 			String.raw`(${HEADER_FLAG}(["'])${SECRET_HEADER}\s*)(?:(?!\2).)*`,
@@ -175,7 +176,9 @@ export const redactAuditValue = (
 	}
 	if (typeof value === "string") {
 		const text = key && COMMAND_KEY.test(key) ? redactCommand(value) : value;
-		if (text.includes("-----BEGIN")) return "[redacted]";
+		if (text.includes("-----BEGIN") || /AGE-SECRET-KEY-[0-9A-Z-]+/.test(text)) {
+			return "[redacted]";
+		}
 		if (text.length > MAX_STRING_LENGTH) return `[${text.length} chars]`;
 		return redactUrl(text);
 	}

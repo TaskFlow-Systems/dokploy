@@ -706,6 +706,41 @@ describe("volume backup restore command safety", () => {
 		expect(unescapedCommand).not.toContain("/backup/app-one/prefix");
 		expect(unescapedCommand).not.toContain("../");
 		expect(unescapedCommand).not.toContain(";id");
+		// Volume removal must happen strictly after archive policy validation.
+		const removeVolumeCmd = "docker volume rm data_volume --force";
+		expect(unescapedCommand.indexOf("tar -tf")).toBeLessThan(
+			unescapedCommand.indexOf(removeVolumeCmd),
+		);
+		expect(unescapedCommand.indexOf(removeVolumeCmd)).toBeLessThan(
+			unescapedCommand.indexOf("tar xvf"),
+		);
+	});
+
+	it("decrypts and validates .tar.age before docker volume rm --force", async () => {
+		const command = await buildRestoreVolumeCommand(
+			"app-1",
+			"destination-1",
+			"data_volume",
+			"app-one/prefix/data_volume-2026-12-14.tar.age",
+			"",
+			"application",
+			"AGE-SECRET-KEY-PQ-1TESTKEY",
+		);
+		const unescapedCommand = command.replace(/\\/g, "");
+
+		expect(unescapedCommand).not.toContain("AGE-SECRET-KEY-PQ-1TESTKEY");
+		expect(unescapedCommand).toContain("/usr/local/bin/age -d");
+		expect(unescapedCommand).toContain("AGE_PQC_REQUIRED=ALLOW_ONLY_DECRYPT");
+		const decryptIdx = unescapedCommand.indexOf("/usr/local/bin/age -d");
+		const validateIdx = unescapedCommand.indexOf("tar -tf");
+		const removeIdx = unescapedCommand.indexOf(
+			"docker volume rm data_volume --force",
+		);
+		const extractIdx = unescapedCommand.indexOf("tar xvf");
+		expect(decryptIdx).toBeGreaterThan(-1);
+		expect(decryptIdx).toBeLessThan(validateIdx);
+		expect(validateIdx).toBeLessThan(removeIdx);
+		expect(removeIdx).toBeLessThan(extractIdx);
 	});
 });
 
@@ -975,5 +1010,29 @@ describe("volume backup restore access boundary", () => {
 			"",
 			"application",
 		);
+	});
+
+	it("emits honest completion logs without falsely claiming services were restarted", async () => {
+		const lines: string[] = [];
+		const stream = await createCaller().restoreVolumeBackupWithLogs({
+			backupFileName: "app-one/prefix/data_volume-2026-06-22.tar",
+			destinationId: "destination-1",
+			volumeName: "data_volume",
+			id: "app-1",
+			serviceType: "application",
+		});
+		await new Promise<void>((resolve, reject) => {
+			stream.subscribe({
+				complete: resolve,
+				error: reject,
+				next: (line) => lines.push(line),
+			});
+		});
+
+		expect(lines).toContain("✅ Volume restore completed successfully!");
+		expect(lines).toContain(
+			"ℹ️ Services were not started automatically. Start them manually to use the restored volume.",
+		);
+		expect(lines.join("\n")).not.toContain("have been restarted");
 	});
 });

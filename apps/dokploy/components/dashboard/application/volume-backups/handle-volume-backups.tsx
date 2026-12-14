@@ -1,3 +1,4 @@
+import { hasAgeRecipientsText } from "@dokploy/server/db/validations/destination";
 import { standardSchemaResolver as zodResolver } from "@hookform/resolvers/standard-schema";
 import {
 	DatabaseZap,
@@ -330,7 +331,9 @@ export const HandleVolumeBackups = ({
 								<FormItem>
 									<FormLabel className="flex items-center gap-2">
 										Destination
-										{selectedDestination?.encryptionEnabled && (
+										{hasAgeRecipientsText(
+											selectedDestination?.ageRecipients,
+										) && (
 											<Badge variant="outline">
 												<Lock className="size-3" />
 												Encrypted
@@ -360,6 +363,15 @@ export const HandleVolumeBackups = ({
 									<FormDescription>
 										Choose the backup destination where files will be stored
 									</FormDescription>
+									{selectedDestination &&
+										!hasAgeRecipientsText(
+											selectedDestination.ageRecipients,
+										) && (
+											<AlertBlock type="warning" className="mt-2">
+												This destination has no age recipients configured.
+												Volume backups uploaded to it will not be encrypted.
+											</AlertBlock>
+										)}
 									<FormMessage />
 								</FormItem>
 							)}

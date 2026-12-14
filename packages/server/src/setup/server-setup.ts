@@ -21,6 +21,7 @@ import {
 } from "@dokploy/server/setup/traefik-setup";
 import slug from "slugify";
 import { Client } from "ssh2";
+import { ensureAge } from "../utils/backups/age";
 import { recreateDirectory } from "../utils/filesystem/directory";
 import { buildSecretFileWriteCommand } from "../utils/filesystem/secret-file";
 import { SSH_KEEPALIVE } from "../utils/process/ssh-keepalive";
@@ -95,6 +96,11 @@ export const serverSetup = async (
 			: "Installing Server Dependencies";
 		onData?.(`\n${dependenciesLabel}: 🔄\n`);
 		await installRequirements(serverId, onData);
+		if (!isBuildServer) {
+			onData?.("\nInstalling age: 🔄\n");
+			await ensureAge(serverId, onData);
+			onData?.("\nInstalling age: ✅\n");
+		}
 		onData?.(`\n${dependenciesLabel}: ✅\n`);
 
 		if (IS_CLOUD) {

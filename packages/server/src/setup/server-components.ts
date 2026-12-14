@@ -1,3 +1,8 @@
+import {
+	AGE_BINARY_PATH,
+	buildAgeGithubInstallCommand,
+	ensureAge,
+} from "../utils/backups/age";
 import { PINNED_VERSIONS } from "./component-versions";
 import {
 	installScriptDownload,
@@ -20,6 +25,7 @@ export const COMPONENT_NAMES = [
 	"railpack",
 	"buildpacks",
 	"rclone",
+	"age",
 ] as const;
 
 export type ComponentName = (typeof COMPONENT_NAMES)[number];
@@ -28,6 +34,7 @@ export const UPDATABLE_COMPONENTS = [
 	"docker",
 	"traefik",
 	"rclone",
+	"age",
 	"nixpacks",
 	"railpack",
 	"buildpacks",
@@ -45,6 +52,7 @@ const componentTargets: Record<ComponentName, string | null> = {
 	railpack: PINNED_VERSIONS.railpack,
 	buildpacks: PINNED_VERSIONS.buildpacks,
 	rclone: PINNED_VERSIONS.rclone,
+	age: PINNED_VERSIONS.age,
 };
 
 export const COMPONENT_CHECK_SCRIPT = `
@@ -55,6 +63,7 @@ echo "nixpacks=$(nixpacks --version 2>/dev/null || true)"
 echo "railpack=$(railpack --version 2>/dev/null || true)"
 echo "buildpacks=$(pack --version 2>/dev/null || true)"
 echo "rclone=$(rclone --version 2>/dev/null | head -n 1 || true)"
+echo "age=$(${AGE_BINARY_PATH} --version 2>/dev/null | head -n 1 || true)"
 `;
 
 const SEMVER = /\d+\.\d+\.\d+/;
@@ -468,6 +477,11 @@ fi
 			return `
 ${rcloneInstallCommand("RClone was not changed.")}
 `;
+		case "age":
+			return `
+echo "Updating age to ${PINNED_VERSIONS.age}"
+${buildAgeGithubInstallCommand()}
+`;
 		case "traefik":
 			return `
 echo "Updating Traefik to ${TRAEFIK_VERSION}"
@@ -668,12 +682,32 @@ export const updateServerComponents = async (
 	if (plan.skippedDocker) {
 		onData?.(`${DOCKER_UPGRADE_SKIPPED_MESSAGE}\n`);
 	}
-	const { exitCode } = await runSshCommand(
-		serverId,
-		buildComponentUpdateScript(plan.components),
-		onData,
-	);
-	if (exitCode !== 0) {
-		throw new Error(`Component update failed with exit code ${exitCode}`);
+	if (!plan.components.includes("age")) {
+		const { exitCode } = await runSshCommand(
+			serverId,
+			buildComponentUpdateScript(plan.components),
+			onData,
+		);
+		if (exitCode !== 0) {
+			throw new Error(`Component update failed with exit code ${exitCode}`);
+		}
+		return;
 	}
+
+	const nonAge = plan.components.filter((component) => component !== "age");
+	if (nonAge.length > 0) {
+		const script = `
+set -e
+if [ "$(id -u)" -eq 0 ]; then SUDO_CMD=""; else SUDO_CMD="sudo"; fi
+${buildComponentUpdateSteps(nonAge)}
+`;
+		const { exitCode } = await runSshCommand(serverId, script, onData);
+		if (exitCode !== 0) {
+			throw new Error(`Component update failed with exit code ${exitCode}`);
+		}
+	}
+	// Run age via ensureAge so panel-bundle SSH upload works when GitHub is unreachable.
+	onData?.(`Updating age to ${PINNED_VERSIONS.age}\n`);
+	await ensureAge(serverId, onData);
+	onData?.(`${COMPONENTS_UPDATE_DONE}\n`);
 };

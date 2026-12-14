@@ -1,6 +1,15 @@
-import { Database, FolderUp, Loader2, Lock, Trash2 } from "lucide-react";
+import { hasAgeRecipientsText } from "@dokploy/server/db/validations/destination";
+import {
+	Database,
+	FolderUp,
+	Loader2,
+	Lock,
+	LockOpen,
+	Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { DialogAction } from "@/components/shared/dialog-action";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
 	Card,
@@ -60,11 +69,30 @@ export const ShowDestinations = () => {
 														<div className="flex flex-col gap-1">
 															<span className="flex items-center gap-1.5 text-sm">
 																{index + 1}. {destination.name}
-																{destination.encryptionEnabled && (
-																	<Lock
-																		className="size-3.5 text-muted-foreground"
-																		aria-label="Encrypted"
-																	/>
+																{hasAgeRecipientsText(
+																	destination.ageRecipients,
+																) ? (
+																	<Badge
+																		variant="outline"
+																		className="gap-1 text-xs font-normal"
+																	>
+																		<Lock
+																			className="size-3 text-muted-foreground"
+																			aria-label="Encrypted with age"
+																		/>
+																		age encrypted
+																	</Badge>
+																) : (
+																	<Badge
+																		variant="secondary"
+																		className="gap-1 text-xs font-normal text-amber-600 dark:text-amber-400"
+																	>
+																		<LockOpen
+																			className="size-3"
+																			aria-label="Unencrypted"
+																		/>
+																		Backups not encrypted
+																	</Badge>
 																)}
 															</span>
 															<span className="text-xs text-muted-foreground">

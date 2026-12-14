@@ -37,6 +37,10 @@ import {
 	checkPermission,
 	checkServicePermissionAndAccess,
 } from "@dokploy/server/services/permission";
+import {
+	isAgeBackupFile,
+	normalizeAgeSecretKey,
+} from "@dokploy/server/utils/backups/age";
 import { runComposeBackup } from "@dokploy/server/utils/backups/compose";
 import { listRcloneBackupObjects } from "@dokploy/server/utils/backups/files";
 import {
@@ -64,11 +68,22 @@ import {
 	formatRestoreError,
 	reportRestoreFailure,
 } from "@dokploy/server/utils/restore/failure";
+import {
+	acquireRestoreLock,
+	composeRestoreTargetKey,
+	dbRestoreTargetKey,
+	WEB_SERVER_RESTORE_TARGET_KEY,
+} from "@dokploy/server/utils/restore/in-flight";
+import {
+	consumeRestoreKey,
+	stageRestoreKey,
+} from "@dokploy/server/utils/restore/key-store";
 import { normalizeRestoreBackupFile } from "@dokploy/server/utils/restore/safe-input";
 import { signScheduledQueueJob } from "@dokploy/server/utils/schedules/signed-job";
 import {
 	isRedactedSecretValue,
 	redactBackupScheduleSecrets,
+	redactSensitiveText,
 } from "@dokploy/server/utils/security/redaction";
 import { TRPCError } from "@trpc/server";
 import { and, eq } from "drizzle-orm";
@@ -79,6 +94,7 @@ import {
 	requireSensitiveVerification,
 	withPermission,
 } from "@/server/api/trpc";
+import { assertBrowserSession } from "@/server/api/utils/api-key-session";
 import { audit } from "@/server/api/utils/audit";
 import { assertDestinationAccess } from "@/server/api/utils/destination-access";
 import { assertTargetServerAccess } from "@/server/api/utils/placement-access";
@@ -88,6 +104,7 @@ import {
 	apiFindOneBackup,
 	apiRemoveBackup,
 	apiRestoreBackup,
+	apiStageRestoreKey,
 	apiUpdateBackup,
 } from "@/server/db/schema";
 import {
@@ -326,12 +343,16 @@ const assertBackupListingAccess = async (
 
 const getRestoreObjectExtension = (input: RestoreBackupInput) => {
 	if (input.backupType === "compose") {
-		return input.databaseType === "mongo" ? [".bson.gz"] : [".sql.gz"];
+		return input.databaseType === "mongo"
+			? [".bson.gz", ".bson.gz.age"]
+			: [".sql.gz", ".sql.gz.age"];
 	}
 	if (input.databaseType === "web-server") {
-		return [".zip"];
+		return [".zip", ".zip.age"];
 	}
-	return input.databaseType === "mongo" ? [".bson.gz"] : [".sql.gz"];
+	return input.databaseType === "mongo"
+		? [".bson.gz", ".bson.gz.age"]
+		: [".sql.gz", ".sql.gz.age"];
 };
 
 const getRestoreServiceAppName = (
@@ -398,7 +419,7 @@ const restoreServiceFieldByDatabaseType = {
 // replaces the whole panel and is open only to owners and admins, so for it a panel
 // backup counts in any folder of the destination. That includes a backup another
 // panel wrote to the same bucket, which its admins could not reach before.
-const WEB_SERVER_BACKUP_FILE_NAME = /^webserver-backup-[^/]*\.zip$/;
+const WEB_SERVER_BACKUP_FILE_NAME = /^webserver-backup-[^/]*\.zip(\.age)?$/;
 const WEB_SERVER_BACKUP_LISTING_LIMIT = 100;
 
 const isWebServerBackupInput = (
@@ -418,7 +439,7 @@ const assertRestoreBackupObjectBound = async (
 		isWebServerBackupInput(input) &&
 		WEB_SERVER_BACKUP_FILE_NAME.test(fileName)
 	) {
-		return;
+		return objectPath;
 	}
 
 	const sharedWhere = [
@@ -466,6 +487,8 @@ const assertRestoreBackupObjectBound = async (
 			message: "Backup file is not linked to this backup schedule.",
 		});
 	}
+
+	return objectPath;
 };
 
 const volumeBackupServiceIdFields = [
@@ -605,7 +628,7 @@ const listWebServerBackupFiles = async (
 	const files = await listRcloneBackupObjects({
 		destination,
 		path: getRcloneS3Destination(destination),
-		include: "webserver-backup-*.zip",
+		include: "{webserver-backup-*.zip,webserver-backup-*.zip.age}",
 		recursive: true,
 	});
 	const searchTerm = search.trim().toLowerCase();
@@ -1236,6 +1259,30 @@ export const backupRouter = createTRPCRouter({
 			return result;
 		}),
 
+	stageRestoreKey: protectedProcedure
+		.use(requireSensitiveVerification)
+		.input(apiStageRestoreKey)
+		.mutation(async ({ input, ctx }) => {
+			assertBrowserSession(ctx);
+			let hasRestorePermission = false;
+			try {
+				await checkPermission(ctx, { backup: ["restore"] });
+				hasRestorePermission = true;
+			} catch {
+				// Fall through to check volumeBackup:restore permission.
+			}
+			if (!hasRestorePermission) {
+				await checkPermission(ctx, { volumeBackup: ["restore"] });
+			}
+			const normalizedKey = normalizeAgeSecretKey(input.ageSecretKey);
+			const { restoreKeyId } = stageRestoreKey({
+				key: normalizedKey,
+				userId: ctx.user.id,
+				sessionId: ctx.session.id ?? "",
+			});
+			return { restoreKeyId };
+		}),
+
 	restoreBackupWithLogs: withPermission("backup", "restore")
 		.use(requireSensitiveVerification)
 		.meta({
@@ -1273,22 +1320,27 @@ export const backupRouter = createTRPCRouter({
 					backup: ["restore"],
 				});
 			}
-			await assertRestoreBackupObjectBound(input, databaseId);
-			const queue: string[] = [];
-			let done = false;
-			let failure: string | undefined;
-			let failureLogged = false;
-			let service: { name: string; environmentId: string } | undefined;
-			const onLog = (log: string) => {
-				if (log.startsWith("Error: ")) {
-					failureLogged = true;
-				}
-				queue.push(log);
-			};
-			const assertBackupFileInService = (...folders: string[]) => {
+			const backupObjectPath = await assertRestoreBackupObjectBound(
+				input,
+				databaseId,
+			);
+			const normalizedInput = { ...input, backupFile: backupObjectPath };
+
+			const encrypted = isAgeBackupFile(backupObjectPath);
+			if (encrypted && !input.restoreKeyId) {
+				throw new TRPCError({
+					code: "BAD_REQUEST",
+					message: "Decryption key is required to restore an encrypted backup.",
+				});
+			}
+
+			const assertBackupFileInService = (
+				filePath: string,
+				...folders: string[]
+			) => {
 				if (
-					input.backupFile.split("/").includes("..") ||
-					!folders.some((folder) => input.backupFile.startsWith(`${folder}/`))
+					filePath.split("/").includes("..") ||
+					!folders.some((folder) => filePath.startsWith(`${folder}/`))
 				) {
 					throw new TRPCError({
 						code: "UNAUTHORIZED",
@@ -1296,47 +1348,149 @@ export const backupRouter = createTRPCRouter({
 					});
 				}
 			};
-			const runRestore = async () => {
-				if (input.backupType === "database") {
-					if (input.databaseType === "postgres") {
-						const postgres = await findPostgresById(databaseId);
-						service = postgres;
-						assertBackupFileInService(postgres.appName);
-						await restorePostgresBackup(postgres, destination, input, onLog);
-					} else if (input.databaseType === "mysql") {
-						const mysql = await findMySqlById(databaseId);
-						service = mysql;
-						assertBackupFileInService(mysql.appName);
-						await restoreMySqlBackup(mysql, destination, input, onLog);
-					} else if (input.databaseType === "mariadb") {
-						const mariadb = await findMariadbById(databaseId);
-						service = mariadb;
-						assertBackupFileInService(mariadb.appName);
-						await restoreMariadbBackup(mariadb, destination, input, onLog);
-					} else if (input.databaseType === "mongo") {
-						const mongo = await findMongoById(databaseId);
-						service = mongo;
-						assertBackupFileInService(mongo.appName);
-						await restoreMongoBackup(mongo, destination, input, onLog);
-					} else if (input.databaseType === "libsql") {
-						const libsql = await findLibsqlById(databaseId);
-						service = libsql;
-						assertBackupFileInService(libsql.appName);
-						await restoreLibsqlBackup(libsql, destination, input, onLog);
-					} else if (input.databaseType === "web-server") {
-						await restoreWebServerBackup(destination, input.backupFile, onLog);
-					}
-				} else if (input.backupType === "compose") {
-					const compose = await findComposeById(databaseId);
-					service = compose;
-					const serviceName = input.metadata?.serviceName;
-					assertBackupFileInService(
-						compose.appName,
-						...(serviceName ? [`${compose.appName}_${serviceName}`] : []),
-					);
-					await restoreComposeBackup(compose, destination, input, onLog);
+
+			// Resolve service and verify normalized path ownership before acquiring the
+			// lock or consuming the one-time restore key so unauthorized requests do not burn it.
+			let service: { name: string; environmentId: string } | undefined;
+			let executeRestore: (
+				onLog: (log: string) => void,
+				secretKey: string | undefined,
+			) => Promise<void> = async () => undefined;
+
+			if (input.backupType === "database") {
+				if (input.databaseType === "postgres") {
+					const postgres = await findPostgresById(databaseId);
+					service = postgres;
+					assertBackupFileInService(backupObjectPath, postgres.appName);
+					executeRestore = (onLog, secretKey) =>
+						restorePostgresBackup(
+							postgres,
+							destination,
+							normalizedInput,
+							onLog,
+							secretKey,
+						);
+				} else if (input.databaseType === "mysql") {
+					const mysql = await findMySqlById(databaseId);
+					service = mysql;
+					assertBackupFileInService(backupObjectPath, mysql.appName);
+					executeRestore = (onLog, secretKey) =>
+						restoreMySqlBackup(
+							mysql,
+							destination,
+							normalizedInput,
+							onLog,
+							secretKey,
+						);
+				} else if (input.databaseType === "mariadb") {
+					const mariadb = await findMariadbById(databaseId);
+					service = mariadb;
+					assertBackupFileInService(backupObjectPath, mariadb.appName);
+					executeRestore = (onLog, secretKey) =>
+						restoreMariadbBackup(
+							mariadb,
+							destination,
+							normalizedInput,
+							onLog,
+							secretKey,
+						);
+				} else if (input.databaseType === "mongo") {
+					const mongo = await findMongoById(databaseId);
+					service = mongo;
+					assertBackupFileInService(backupObjectPath, mongo.appName);
+					executeRestore = (onLog, secretKey) =>
+						restoreMongoBackup(
+							mongo,
+							destination,
+							normalizedInput,
+							onLog,
+							secretKey,
+						);
+				} else if (input.databaseType === "libsql") {
+					const libsql = await findLibsqlById(databaseId);
+					service = libsql;
+					assertBackupFileInService(backupObjectPath, libsql.appName);
+					executeRestore = (onLog, secretKey) =>
+						restoreLibsqlBackup(
+							libsql,
+							destination,
+							normalizedInput,
+							onLog,
+							secretKey,
+						);
+				} else if (input.databaseType === "web-server") {
+					executeRestore = (onLog, secretKey) =>
+						restoreWebServerBackup(
+							destination,
+							backupObjectPath,
+							onLog,
+							secretKey,
+						);
 				}
+			} else if (input.backupType === "compose") {
+				const compose = await findComposeById(databaseId);
+				service = compose;
+				const serviceName = input.metadata?.serviceName;
+				assertBackupFileInService(
+					backupObjectPath,
+					compose.appName,
+					...(serviceName ? [`${compose.appName}_${serviceName}`] : []),
+				);
+				executeRestore = (onLog, secretKey) =>
+					restoreComposeBackup(
+						compose,
+						destination,
+						normalizedInput,
+						onLog,
+						secretKey,
+					);
+			}
+
+			const targetKey = isWebServerRestore
+				? WEB_SERVER_RESTORE_TARGET_KEY
+				: input.backupType === "compose"
+					? composeRestoreTargetKey(
+							databaseId,
+							input.metadata?.serviceName,
+							input.databaseName,
+						)
+					: dbRestoreTargetKey(
+							input.databaseType,
+							databaseId,
+							input.databaseName,
+						);
+
+			const releaseRestoreLock = acquireRestoreLock(targetKey);
+			let ageSecretKey: string | undefined;
+			try {
+				if (encrypted && input.restoreKeyId) {
+					ageSecretKey = consumeRestoreKey({
+						restoreKeyId: input.restoreKeyId,
+						userId: ctx.user.id,
+						sessionId: ctx.session.id ?? "",
+					});
+				}
+			} catch (error) {
+				releaseRestoreLock();
+				throw error;
+			}
+
+			const queue: string[] = [];
+			let done = false;
+			let failure: string | undefined;
+			let failureLogged = false;
+			const onLog = (log: string) => {
+				const safeLog = redactSensitiveText(log);
+				if (safeLog.startsWith("Error: ")) {
+					failureLogged = true;
+				}
+				queue.push(safeLog);
 			};
+			const runRestore = async () => {
+				await executeRestore(onLog, ageSecretKey);
+			};
+			// Lock is released only when runRestore settles so a dropped WebSocket
+			// cannot permit a second overlapping restore on the same target.
 			runRestore()
 				.catch((error) => {
 					failure = formatRestoreError(error);
@@ -1352,6 +1506,7 @@ export const backupRouter = createTRPCRouter({
 				})
 				.finally(() => {
 					done = true;
+					releaseRestoreLock();
 				});
 			while (!done || queue.length > 0) {
 				if (queue.length > 0) {

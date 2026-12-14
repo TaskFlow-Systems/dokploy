@@ -1,8 +1,13 @@
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { paths } from "@dokploy/server/constants";
 import { findApplicationById } from "@dokploy/server/services/application";
 import { findComposeById } from "@dokploy/server/services/compose";
 import { findDestinationById } from "@dokploy/server/services/destination";
+import {
+	buildAgeStreamDecryptSnippet,
+	isAgeBackupFile,
+} from "@dokploy/server/utils/backups/age";
 import {
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
@@ -12,12 +17,16 @@ import {
 	normalizeRelativeFilePath,
 	quoteShellArg,
 } from "@dokploy/server/utils/filesystem/safe-path";
+import { wrapBashPipefail } from "@dokploy/server/utils/restore/safe-input";
 import { normalizeDockerVolumeName } from "./safe-input";
 
 const normalizeBackupObjectPath = (backupFileName: string) => {
 	const backupObjectPath = normalizeRelativeFilePath(backupFileName);
 
-	if (!backupObjectPath.endsWith(".tar")) {
+	if (
+		!backupObjectPath.endsWith(".tar") &&
+		!backupObjectPath.endsWith(".tar.age")
+	) {
 		throw new Error("Invalid backup file path");
 	}
 
@@ -28,7 +37,7 @@ export const buildTarArchivePolicyCommand = (localBackupPath: string) => {
 	const quotedLocalBackupPath = quoteShellArg(localBackupPath);
 	return `
 		echo "Validating backup archive..."
-		tar -tf ${quotedLocalBackupPath} | awk '
+		tar -tf ${quotedLocalBackupPath} </dev/null | awk '
 			BEGIN { valid = 1 }
 			{
 				entry = $0
@@ -39,7 +48,7 @@ export const buildTarArchivePolicyCommand = (localBackupPath: string) => {
 			}
 			END { exit valid ? 0 : 1 }
 		'
-		tar -tvf ${quotedLocalBackupPath} | awk '
+		tar -tvf ${quotedLocalBackupPath} </dev/null | awk '
 			{
 				mode = substr($1, 1, 1)
 				if (mode != "-" && mode != "d") {
@@ -52,6 +61,39 @@ export const buildTarArchivePolicyCommand = (localBackupPath: string) => {
 	`;
 };
 
+const buildVolumeOccupancyCheck = (safeVolumeName: string) => `
+	CONTAINERS_USING_VOLUME=$(docker ps -a --filter ${quoteShellArg(`volume=${safeVolumeName}`)} --format "{{.ID}}|{{.Names}}|{{.State}}|{{.Labels}}" </dev/null)
+	if [ -n "$CONTAINERS_USING_VOLUME" ]; then
+		echo ""
+		echo "⚠️  WARNING: Cannot restore volume as it is currently in use!"
+		echo ""
+		echo "📋 The following containers are using volume '${safeVolumeName}':"
+		echo ""
+		echo "$CONTAINERS_USING_VOLUME" | while IFS='|' read container_id container_name container_state labels; do
+			echo "   🐳 Container: $container_name ($container_id)"
+			echo "      Status: $container_state"
+			if echo "$labels" | grep -q "com.docker.swarm.service.name="; then
+				SERVICE_NAME=$(echo "$labels" | grep -o "com.docker.swarm.service.name=[^,]*" | cut -d'=' -f2)
+				echo "      Type: Docker Swarm Service ($SERVICE_NAME)"
+			elif echo "$labels" | grep -q "com.docker.compose.project="; then
+				PROJECT_NAME=$(echo "$labels" | grep -o "com.docker.compose.project=[^,]*" | cut -d'=' -f2)
+				echo "      Type: Docker Compose ($PROJECT_NAME)"
+			else
+				echo "      Type: Regular Container"
+			fi
+			echo ""
+		done
+		echo ""
+		echo "🔧 To restore this volume, please:"
+		echo "   1. Stop all containers/services using this volume"
+		echo "   2. Remove the existing volume: docker volume rm ${safeVolumeName}"
+		echo "   3. Run the restore operation again"
+		echo ""
+		echo "❌ Volume restore aborted - volume is in use"
+		exit 1
+	fi
+`;
+
 export const restoreVolume = async (
 	id: string,
 	destinationId: string,
@@ -59,127 +101,101 @@ export const restoreVolume = async (
 	backupFileName: string,
 	serverId: string,
 	serviceType: "application" | "compose",
+	ageSecretKey?: string,
 ) => {
 	const safeVolumeName = normalizeDockerVolumeName(volumeName);
 	const backupObjectPath = normalizeBackupObjectPath(backupFileName);
-	const localBackupFileName = path.posix.basename(backupObjectPath);
+	const encrypted = isAgeBackupFile(backupObjectPath);
+	if (encrypted && !ageSecretKey) {
+		throw new Error(
+			"Decryption key is required to restore an encrypted volume backup",
+		);
+	}
+	const localBackupFileName = encrypted
+		? "plain.tar"
+		: path.posix.basename(backupObjectPath);
 	const destination = await findDestinationById(destinationId);
 	const { VOLUME_BACKUPS_PATH } = paths(!!serverId);
-	const volumeBackupPath = path.join(VOLUME_BACKUPS_PATH, safeVolumeName);
+	// Work dir lives inside VOLUME_BACKUPS_PATH so the host Docker daemon can bind-mount it.
+	const workDir = path.join(VOLUME_BACKUPS_PATH, `.restore-${randomUUID()}`);
 	const safeDestination = await assertRcloneS3DestinationAllowed(destination);
 	const backupPath = getRcloneS3Destination(safeDestination, backupObjectPath);
-	const localBackupPath = path.join(volumeBackupPath, localBackupFileName);
+	const localBackupPath = path.join(workDir, localBackupFileName);
 	const backupFileInContainer = `/backup/${localBackupFileName}`;
 	const quotedVolumeName = quoteShellArg(safeVolumeName);
-	const quotedVolumeBackupPath = quoteShellArg(volumeBackupPath);
+	const quotedWorkDir = quoteShellArg(workDir);
 	const quotedLocalBackupPath = quoteShellArg(localBackupPath);
 	const quotedVolumeMount = quoteShellArg(`${safeVolumeName}:/volume_data`);
-	const quotedBackupMount = quoteShellArg(`${volumeBackupPath}:/backup`);
+	const quotedWorkMount = quoteShellArg(`${workDir}:/backup`);
 	const quotedBackupFileInContainer = quoteShellArg(backupFileInContainer);
 
-	// Command to download backup file from S3
-	const downloadCommand = buildRcloneS3Command("copyto", safeDestination, [
-		backupPath,
-		localBackupPath,
-	]);
+	const acquireArchiveStep = encrypted
+		? `
+		echo "Downloading and decrypting backup from S3..."
+		WORK_DIR=${quotedWorkDir}
+		mkdir -p "$WORK_DIR"
+		${buildAgeStreamDecryptSnippet({
+			rcloneCatCommand: buildRcloneS3Command("cat", safeDestination, [
+				backupPath,
+			]),
+			workDirVar: "WORK_DIR",
+			outputPathExpr: quotedLocalBackupPath,
+		})}
+		echo "Download and decryption completed ✅"
+		`
+		: `
+		echo "Downloading backup from S3..."
+		mkdir -p ${quotedWorkDir}
+		${buildRcloneS3Command("copyto", safeDestination, [backupPath, localBackupPath])} </dev/null
+		echo "Download completed ✅"
+		`;
 
-	// Base restore command that creates the volume and restores data
-	const baseRestoreCommand = `
+	const occupancyCheck = buildVolumeOccupancyCheck(safeVolumeName);
+
+	// Nothing destructive happens until decryption and tar policy validation finish.
+	const restoreFlow = `
 	set -e
+	trap ${quoteShellArg(`rm -rf -- ${quotedWorkDir} || true`)} EXIT
 	echo "Volume name: ${safeVolumeName}"
 	echo ${quoteShellArg(`Backup file name: ${backupObjectPath}`)}
-	echo "Volume backup path: ${volumeBackupPath}"
-		echo "Downloading backup from S3..."
-		mkdir -p ${quotedVolumeBackupPath}
-		${downloadCommand}
-		echo "Download completed ✅"
-		${buildTarArchivePolicyCommand(localBackupPath)}
-		echo "Creating new volume and restoring data..."
-		docker run --rm \
-		-v ${quotedVolumeMount} \
-		-v ${quotedBackupMount} \
-		ubuntu \
-		tar xvf ${quotedBackupFileInContainer} -C /volume_data
-	echo "Volume restore completed ✅"
-	`;
-
-	// Function to check if volume exists and get containers using it
-	const checkVolumeCommand = `
-	# Check if volume exists
-	VOLUME_EXISTS=$(docker volume ls -q --filter ${quoteShellArg(`name=^${safeVolumeName}$`)} | wc -l)
+	echo "Volume backup path: ${workDir}"
+	${occupancyCheck}
+	${acquireArchiveStep}
+	${buildTarArchivePolicyCommand(localBackupPath)}
+	${occupancyCheck}
+	VOLUME_EXISTS=$(docker volume ls -q --filter ${quoteShellArg(`name=^${safeVolumeName}$`)} </dev/null | wc -l | tr -d ' ')
 	echo "Volume exists: $VOLUME_EXISTS"
-	
-	if [ "$VOLUME_EXISTS" = "0" ]; then
-		echo "Volume doesn't exist, proceeding with direct restore"
-		${baseRestoreCommand}
-	else
-		echo "Volume exists, checking for containers using it (including stopped ones)..."
-		
-		# Get ALL containers (running and stopped) using this volume - much simpler with native filter!
-		CONTAINERS_USING_VOLUME=$(docker ps -a --filter ${quoteShellArg(`volume=${safeVolumeName}`)} --format "{{.ID}}|{{.Names}}|{{.State}}|{{.Labels}}")
-		
-		if [ -z "$CONTAINERS_USING_VOLUME" ]; then
-			echo "Volume exists but no containers are using it"
-			echo "Removing existing volume and proceeding with restore"
-			docker volume rm ${quotedVolumeName} --force
-			${baseRestoreCommand}
-		else
-			echo ""
-			echo "⚠️  WARNING: Cannot restore volume as it is currently in use!"
-			echo ""
-			echo "📋 The following containers are using volume '${safeVolumeName}':"
-			echo ""
-			
-			echo "$CONTAINERS_USING_VOLUME" | while IFS='|' read container_id container_name container_state labels; do
-				echo "   🐳 Container: $container_name ($container_id)"
-				echo "      Status: $container_state"
-				
-				# Determine container type
-				if echo "$labels" | grep -q "com.docker.swarm.service.name="; then
-					SERVICE_NAME=$(echo "$labels" | grep -o "com.docker.swarm.service.name=[^,]*" | cut -d'=' -f2)
-					echo "      Type: Docker Swarm Service ($SERVICE_NAME)"
-				elif echo "$labels" | grep -q "com.docker.compose.project="; then
-					PROJECT_NAME=$(echo "$labels" | grep -o "com.docker.compose.project=[^,]*" | cut -d'=' -f2)
-					echo "      Type: Docker Compose ($PROJECT_NAME)"
-				else
-					echo "      Type: Regular Container"
-				fi
-				echo ""
-			done
-			
-			echo ""
-			echo "🔧 To restore this volume, please:"
-			echo "   1. Stop all containers/services using this volume"
-			echo "   2. Remove the existing volume: docker volume rm ${safeVolumeName}"
-			echo "   3. Run the restore operation again"
-			echo ""
-			echo "❌ Volume restore aborted - volume is in use"
-			
-			exit 1
-		fi
+	if [ "$VOLUME_EXISTS" != "0" ]; then
+		echo "Removing existing volume before restoring..."
+		docker volume rm ${quotedVolumeName} --force </dev/null
 	fi
+	echo "Creating new volume and restoring data..."
+	docker run --rm \\
+		-v ${quotedVolumeMount} \\
+		-v ${quotedWorkMount} \\
+		ubuntu \\
+		tar xvf ${quotedBackupFileInContainer} -C /volume_data </dev/null
+	echo "Volume restore completed ✅"
 	`;
 
 	if (serviceType === "application") {
 		const application = await findApplicationById(id);
-		return `
+		return wrapBashPipefail(`
 		echo "=== VOLUME RESTORE FOR APPLICATION ==="
 		echo ${quoteShellArg(`Application: ${application.appName}`)}
-		${checkVolumeCommand}
-		`;
+		${restoreFlow}
+		`);
 	}
 
 	if (serviceType === "compose") {
 		const compose = await findComposeById(id);
-
-		return `
+		return wrapBashPipefail(`
 		echo "=== VOLUME RESTORE FOR COMPOSE ==="
 		echo ${quoteShellArg(`Compose: ${compose.appName}`)}
 		echo ${quoteShellArg(`Compose Type: ${compose.composeType}`)}
-		${checkVolumeCommand}
-		`;
+		${restoreFlow}
+		`);
 	}
 
-	// Fallback for unknown service types
-	return checkVolumeCommand;
+	return wrapBashPipefail(restoreFlow);
 };

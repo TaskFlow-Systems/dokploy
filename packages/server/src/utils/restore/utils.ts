@@ -1,3 +1,4 @@
+import { buildAgeStreamDecryptSnippet } from "../backups/age";
 import {
 	getComposeContainerCommand,
 	getServiceContainerCommand,
@@ -126,24 +127,35 @@ const generateRestoreCommand = (
 // would redirect the restore away from the database selected in the dialog.
 export const stripDatabaseSwitchCommand = `grep -viE '^[[:space:]]*(use|create[[:space:]]+database)[[:space:]]'`;
 
+export const getMongoDecompressedFileName = (backupFile: string) => {
+	const { fileName } = normalizeRestoreBackupFile(backupFile, [
+		".bson.gz",
+		".bson.gz.age",
+	]);
+	const plainFileName = fileName.replace(/\.age$/, "");
+	return {
+		plainFileName,
+		decompressedFileName: plainFileName.replace(/\.gz$/, ""),
+	};
+};
+
 const getMongoSpecificCommand = (
 	rcloneCommand: string,
 	restoreCommand: string,
 	backupFile: string,
 ): string => {
-	const tempDir = quoteRestoreShellArg("/tmp/dokploy-restore");
-	const { fileName } = normalizeRestoreBackupFile(backupFile, [".bson.gz"]);
-	const quotedFileName = quoteRestoreShellArg(fileName);
-	const decompressedName = fileName.replace(/\.gz$/, "");
-	const quotedDecompressedName = quoteRestoreShellArg(decompressedName);
+	const { plainFileName, decompressedFileName } =
+		getMongoDecompressedFileName(backupFile);
+	const quotedPlainFileName = quoteRestoreShellArg(plainFileName);
+	const quotedDecompressedName = quoteRestoreShellArg(decompressedFileName);
+
 	return `
-rm -rf ${tempDir} && \
-mkdir -p ${tempDir} && \
-${rcloneCommand} ${tempDir} && \
-cd ${tempDir} && \
-gunzip -f ${quotedFileName} && \
-${restoreCommand} < ${quotedDecompressedName} && \
-rm -rf ${tempDir}
+set -e
+T=$(mktemp -d)
+trap 'rm -rf -- "$T" || true' EXIT
+${rcloneCommand} "$T/"${quotedPlainFileName} && \
+gunzip -f "$T/"${quotedPlainFileName} && \
+${restoreCommand} < "$T/"${quotedDecompressedName}
 	`;
 };
 
@@ -155,6 +167,7 @@ interface RestoreOptions {
 	serviceName?: string;
 	rcloneCommand: string;
 	backupFile?: string;
+	encrypted?: boolean;
 }
 
 export const getRestoreCommand = ({
@@ -165,6 +178,7 @@ export const getRestoreCommand = ({
 	serviceName,
 	rcloneCommand,
 	backupFile,
+	encrypted = false,
 }: RestoreOptions) => {
 	const containerSearch = getComposeSearchCommand(
 		appName,
@@ -172,6 +186,58 @@ export const getRestoreCommand = ({
 		serviceName,
 	);
 	const restoreCommand = generateRestoreCommand(type, credentials);
+
+	if (encrypted) {
+		if (type === "mongo") {
+			const { plainFileName, decompressedFileName } =
+				getMongoDecompressedFileName(backupFile || "");
+			const quotedPlainFileName = quoteRestoreShellArg(plainFileName);
+			const quotedDecompressedName = quoteRestoreShellArg(decompressedFileName);
+			// Decrypt and decompress before resolving container and restoring, so a
+			// bad key or truncated archive never touches the database.
+			return wrapBashPipefail(`
+set -e
+T=$(mktemp -d)
+trap 'rm -rf -- "$T" || true' EXIT
+${buildAgeStreamDecryptSnippet({
+	rcloneCatCommand: rcloneCommand,
+	workDirVar: "T",
+	outputPathExpr: `"$T/"${quotedPlainFileName}`,
+})}
+gunzip -f "$T/"${quotedPlainFileName}
+CONTAINER_ID=$(${containerSearch} </dev/null)
+if [ -z "$CONTAINER_ID" ]; then
+	echo "No running container found" >&2
+	exit 1
+fi
+${restoreCommand} < "$T/"${quotedDecompressedName}
+			`);
+		}
+
+		const pipeToRestore =
+			type === "mysql" || type === "mariadb"
+				? `gunzip -c "$T/plain.sql.gz" | ${stripDatabaseSwitchCommand} | ${restoreCommand}`
+				: `gunzip -c "$T/plain.sql.gz" | ${restoreCommand}`;
+
+		return wrapBashPipefail(`
+set -e
+T=$(mktemp -d)
+trap 'rm -rf -- "$T" || true' EXIT
+${buildAgeStreamDecryptSnippet({
+	rcloneCatCommand: rcloneCommand,
+	workDirVar: "T",
+	outputPathExpr: '"$T/plain.sql.gz"',
+})}
+gzip -t "$T/plain.sql.gz"
+CONTAINER_ID=$(${containerSearch} </dev/null)
+if [ -z "$CONTAINER_ID" ]; then
+	echo "No running container found" >&2
+	exit 1
+fi
+${pipeToRestore}
+		`);
+	}
+
 	let cmd = `CONTAINER_ID=$(${containerSearch})`;
 
 	if (type === "mysql" || type === "mariadb") {

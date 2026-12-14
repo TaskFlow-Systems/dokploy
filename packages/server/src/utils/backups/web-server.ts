@@ -16,6 +16,11 @@ import { findDestinationById } from "@dokploy/server/services/destination";
 import { notifyInBackground } from "@dokploy/server/utils/notifications/background";
 import { sendDokployBackupNotifications } from "../notifications/dokploy-backup";
 import { execAsync } from "../process/execAsync";
+import {
+	AGE_FILE_EXTENSION,
+	encryptFileWithAge,
+	parseAgeRecipients,
+} from "./age";
 import { buildFilesystemCopyCommand } from "./filesystem-copy";
 import { redactRcloneCredentials } from "./redact";
 import {
@@ -49,6 +54,8 @@ export const runWebServerBackup = async (backup: BackupSchedule) => {
 	let computedBackupSize: number | undefined;
 	try {
 		const destination = await findDestinationById(backup.destinationId);
+		const ageRecipients = parseAgeRecipients(destination.ageRecipients);
+		const isEncrypted = ageRecipients.length > 0;
 		const { BASE_PATH } = paths();
 		const tempDir = await mkdtemp(join(tmpdir(), "dokploy-backup-"));
 		const backupFileName = getBackupFileName(
@@ -56,9 +63,12 @@ export const runWebServerBackup = async (backup: BackupSchedule) => {
 			"zip",
 			"webserver-backup",
 		);
+		const uploadFileName = isEncrypted
+			? `${backupFileName}${AGE_FILE_EXTENSION}`
+			: backupFileName;
 		const s3Path = getRcloneS3Destination(
 			destination,
-			`${backup.appName}/${normalizeS3Path(backup.prefix)}${backupFileName}`,
+			`${backup.appName}/${normalizeS3Path(backup.prefix)}${uploadFileName}`,
 		);
 
 		try {
@@ -101,7 +111,7 @@ export const runWebServerBackup = async (backup: BackupSchedule) => {
 
 			writeStream.write("Copied filesystem to temp directory\n");
 
-			if (backup.includeEncryptionKey) {
+			if (backup.includeEncryptionKey && isEncrypted) {
 				// Restoring the filesystem places this file at BASE_PATH, where
 				// the encryption keyring picks it up as a decryption fallback.
 				await writeFile(
@@ -110,6 +120,10 @@ export const runWebServerBackup = async (backup: BackupSchedule) => {
 					{ mode: 0o600 },
 				);
 				writeStream.write("Included encryption key in backup\n");
+			} else if (backup.includeEncryptionKey && !isEncrypted) {
+				writeStream.write(
+					"Skipped encryption key: destination has no age recipients configured\n",
+				);
 			}
 
 			await execAsync(
@@ -120,8 +134,23 @@ export const runWebServerBackup = async (backup: BackupSchedule) => {
 			writeStream.write("Zipped database and filesystem\n");
 
 			const zipPath = join(tempDir, backupFileName);
+			let uploadPath = zipPath;
+			if (isEncrypted) {
+				const encryptedPath = join(tempDir, uploadFileName);
+				writeStream.write("Encrypting backup archive with age...\n");
+				await encryptFileWithAge(zipPath, encryptedPath, ageRecipients);
+				// Remove plaintext artifacts before starting network upload to S3.
+				await Promise.all([
+					rm(join(tempDir, "database.sql"), { force: true }),
+					rm(join(tempDir, "filesystem"), { recursive: true, force: true }),
+					rm(zipPath, { force: true }),
+				]);
+				uploadPath = encryptedPath;
+				writeStream.write("Encrypted backup archive with age ✅\n");
+			}
+
 			try {
-				const { size } = await stat(zipPath);
+				const { size } = await stat(uploadPath);
 				computedBackupSize = size;
 				writeStream.write(`Backup size: ${size} bytes\n`);
 			} catch {
@@ -131,7 +160,7 @@ export const runWebServerBackup = async (backup: BackupSchedule) => {
 			const safeDestination =
 				await assertRcloneS3DestinationAllowed(destination);
 			const uploadCommand = buildRcloneS3Command("copyto", safeDestination, [
-				zipPath,
+				uploadPath,
 				s3Path,
 			]);
 			writeStream.write("Running command to upload backup to S3\n");

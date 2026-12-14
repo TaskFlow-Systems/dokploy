@@ -19,6 +19,7 @@ import {
 	normalizeRestoreDatabaseName,
 	normalizeRestoreServiceName,
 	quoteRestoreShellArg,
+	wrapBashPipefail,
 } from "@dokploy/server/utils/restore/safe-input";
 import { redactSensitiveText } from "@dokploy/server/utils/security/redaction";
 import {
@@ -28,6 +29,13 @@ import {
 import { scheduledJobs, scheduleJob } from "node-schedule";
 import { quote } from "shell-quote";
 import { keepLatestNBackups } from ".";
+import {
+	buildAgeStreamUpload,
+	buildAgeVersionPreflight,
+	ensureAge,
+	isAgeMissingError,
+	parseAgeRecipients,
+} from "./age";
 import { runComposeBackup } from "./compose";
 import { isBackupScheduleTargetBound } from "./invariant";
 import { runLibsqlBackup } from "./libsql";
@@ -107,12 +115,13 @@ export const getBackupFileName = (
 
 // files start with the backup's appName; older ones only with the timestamp or custom name
 export const getBackupFilesInclude = (backup: BackupSchedule) => {
-	if (backup.databaseType === "web-server") return "{*.zip,*.zip.bin}";
+	if (backup.databaseType === "web-server")
+		return "{*.zip,*.zip.bin,*.zip.age}";
 	const date = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T_]*";
 	const legacy = backup.customName
 		? `${date},${backup.customName}-${date}`
 		: date;
-	return `{${backup.appName}-*,${legacy}}.{sql.gz,bson.gz,sql.gz.bin,bson.gz.bin}`;
+	return `{${backup.appName}-*,${legacy}}.{sql.gz,bson.gz,sql.gz.bin,bson.gz.bin,sql.gz.age,bson.gz.age}`;
 };
 
 export const normalizeS3Path = (prefix: string) => {
@@ -556,11 +565,29 @@ export const generateBackupCommand = (backup: BackupSchedule) => {
 	return null;
 };
 
+export const buildBackupUploadCommands = (
+	destination: RcloneS3Destination & { ageRecipients?: string | null },
+	bucketDestination: string,
+) =>
+	buildAgeStreamUpload({
+		recipients: parseAgeRecipients(destination.ageRecipients),
+		bucketDestination,
+		buildRcat: (objectPath) =>
+			buildRcloneS3Command("rcat", destination, [
+				getRcloneS3Destination(destination, objectPath),
+			]),
+		buildDelete: (objectPath) =>
+			buildRcloneS3Command("deletefile", destination, [
+				getRcloneS3Destination(destination, objectPath),
+			]),
+	});
+
 export const getBackupCommand = (
 	backup: BackupSchedule,
 	rcloneCommand: string,
 	rcloneDeleteCommand: string,
 	logPath: string,
+	options?: { encrypted?: boolean },
 ) => {
 	if (!isBackupScheduleTargetBound(backup)) {
 		throw new Error("Backup schedule target is not linked to its backup type.");
@@ -583,8 +610,11 @@ export const getBackupCommand = (
 		`Executing backup command: ${backup.databaseType} ${backup.backupType}`,
 	);
 
+	const agePreflight = options?.encrypted ? buildAgeVersionPreflight() : "";
+
 	return `
 	set -eo pipefail;
+	${agePreflight}
 	echo "[$(date)] Starting backup process..." >> ${logPath};
 	echo "[$(date)] Executing backup command..." >> ${logPath};
 	CONTAINER_ID=$(${containerSearch});
@@ -609,7 +639,7 @@ export const getBackupCommand = (
 	`;
 };
 
-const appendBackupErrorOutput = async (
+export const appendBackupErrorOutput = async (
 	error: unknown,
 	logPath: string,
 	serverId?: string | null,
@@ -644,14 +674,28 @@ export const runBackupCommand = async (
 	command: string,
 	logPath: string,
 	serverId?: string | null,
+	options?: { encrypted?: boolean },
 ) => {
-	try {
+	const executeOnce = async () => {
 		if (serverId) {
-			await execAsyncRemote(serverId, command);
+			await execAsyncRemote(serverId, wrapBashPipefail(command));
 		} else {
 			await execAsync(command, {
 				shell: "/bin/bash",
 			});
+		}
+	};
+
+	try {
+		try {
+			await executeOnce();
+		} catch (error) {
+			if (serverId && options?.encrypted && isAgeMissingError(error)) {
+				await ensureAge(serverId);
+				await executeOnce();
+			} else {
+				throw error;
+			}
 		}
 	} catch (error) {
 		await appendBackupErrorOutput(error, logPath, serverId);

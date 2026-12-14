@@ -281,6 +281,26 @@ export const apiUpdateBackup = createSchema
 		customName: customNameSchema,
 	});
 
+const AGE_SECRET_KEY_LINE_PATTERN = /^AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]+$/;
+
+export const apiStageRestoreKey = z.object({
+	ageSecretKey: z
+		.string()
+		.trim()
+		.min(1, "Age secret key is required")
+		.max(4096, "Age secret key is too long")
+		.refine((value) => {
+			const lines = value
+				.split(/\r?\n/)
+				.map((line) => line.trim())
+				.filter((line) => line.length > 0 && !line.startsWith("#"));
+			return (
+				lines.length > 0 &&
+				lines.every((line) => AGE_SECRET_KEY_LINE_PATTERN.test(line))
+			);
+		}, "Invalid age secret key format. Expected AGE-SECRET-KEY-PQ-1... or AGE-SECRET-KEY-1..."),
+});
+
 export const apiRestoreBackup = z.object({
 	databaseId: z.string(),
 	databaseType: z.enum([
@@ -295,6 +315,7 @@ export const apiRestoreBackup = z.object({
 	databaseName: safeBackupShellName("Database name"),
 	backupFile: z.string().min(1),
 	destinationId: z.string().min(1),
+	restoreKeyId: z.string().uuid().optional(),
 	metadata: z
 		.object({
 			serviceName: safeBackupShellName("Service name").optional(),

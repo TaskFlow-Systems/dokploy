@@ -11,10 +11,9 @@ import { notifyInBackground } from "@dokploy/server/utils/notifications/backgrou
 import { sendDatabaseBackupNotifications } from "../notifications/database-backup";
 import {
 	assertRcloneS3DestinationAllowed,
-	buildRcloneS3Command,
+	buildBackupUploadCommands,
 	getBackupCommand,
 	getBackupFileName,
-	getRcloneS3Destination,
 	normalizeS3Path,
 	runBackupCommand,
 } from "./utils";
@@ -46,26 +45,22 @@ export const runComposeBackup = async (
 
 	try {
 		const safeDestination = await assertRcloneS3DestinationAllowed(destination);
-		const rcloneTarget = getRcloneS3Destination(
-			safeDestination,
-			bucketDestination,
-		);
-		const rcloneCommand = buildRcloneS3Command("rcat", safeDestination, [
-			rcloneTarget,
-		]);
-		const rcloneDeleteCommand = buildRcloneS3Command(
-			"deletefile",
-			safeDestination,
-			[rcloneTarget],
-		);
+		const { encrypted, uploadCommand, deleteCommand } =
+			buildBackupUploadCommands(safeDestination, bucketDestination);
 
 		const backupCommand = getBackupCommand(
 			backup,
-			rcloneCommand,
-			rcloneDeleteCommand,
+			uploadCommand,
+			deleteCommand,
 			deployment.logPath,
+			{ encrypted },
 		);
-		await runBackupCommand(backupCommand, deployment.logPath, compose.serverId);
+		await runBackupCommand(
+			backupCommand,
+			deployment.logPath,
+			compose.serverId,
+			{ encrypted },
+		);
 
 		notifyInBackground("database backup", () =>
 			sendDatabaseBackupNotifications({

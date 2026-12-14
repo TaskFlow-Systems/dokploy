@@ -61,6 +61,7 @@ describe("parseComponentVersions", () => {
 			"railpack=railpack version 0.15.4",
 			"buildpacks=0.39.1+git-dc9220d.build-6702",
 			"rclone=rclone v1.75.1",
+			"age=v1.4.0",
 		].join("\n");
 
 		expect(parseComponentVersions(output)).toEqual({
@@ -70,6 +71,7 @@ describe("parseComponentVersions", () => {
 			railpack: "0.15.4",
 			buildpacks: "0.39.1",
 			rclone: "1.75.1",
+			age: "1.4.0",
 		});
 	});
 
@@ -102,6 +104,7 @@ describe("buildComponentStatuses", () => {
 		const statuses = buildComponentStatuses({
 			docker: PINNED_VERSIONS.docker,
 			rclone: PINNED_VERSIONS.rclone,
+			age: PINNED_VERSIONS.age,
 			traefik: TRAEFIK_VERSION,
 			nixpacks: NIXPACKS_VERSION,
 			railpack: RAILPACK_VERSION,

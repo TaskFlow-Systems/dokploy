@@ -1,9 +1,16 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
+	AGE_RELEASE_ARCHIVES,
+	AGE_VERSION,
 	PINNED_VERSIONS,
 	REDIS_IMAGE,
 } from "@dokploy/server/setup/component-versions";
+import {
+	COMPONENT_CHECK_SCRIPT,
+	COMPONENT_NAMES,
+	UPDATABLE_COMPONENTS,
+} from "@dokploy/server/setup/server-components";
 import { TRAEFIK_VERSION } from "@dokploy/server/setup/traefik-setup";
 import { describe, expect, it } from "vitest";
 
@@ -91,6 +98,30 @@ describe("Dockerfile", () => {
 		expect(pinIn(dockerfile, /ARG RCLONE_VERSION=(\S+)/)).toBe(
 			PINNED_VERSIONS.rclone,
 		);
+	});
+	it("pins age version and amd64/arm64 sha256", () => {
+		expect(pinIn(dockerfile, /ARG AGE_VERSION=(\S+)/)).toBe(
+			PINNED_VERSIONS.age,
+		);
+		expect(AGE_VERSION).toBe(PINNED_VERSIONS.age);
+		expect(pinIn(dockerfile, /ARG AGE_SHA256_AMD64=(\S+)/)).toBe(
+			AGE_RELEASE_ARCHIVES.amd64.sha256,
+		);
+		expect(pinIn(dockerfile, /ARG AGE_SHA256_ARM64=(\S+)/)).toBe(
+			AGE_RELEASE_ARCHIVES.arm64.sha256,
+		);
+		expect(dockerfile).toContain(
+			"[ -x /usr/local/bin/age ] && /usr/local/bin/age --version",
+		);
+		const prWorkflow = read(".github/workflows/pull-request.yml");
+		expect(prWorkflow).toContain("ARG AGE_VERSION=");
+		expect(prWorkflow).toContain("ARG AGE_SHA256_AMD64=");
+		expect(prWorkflow).toContain(
+			"scripts/github-release-asset.sh FiloSottile/age",
+		);
+		expect(COMPONENT_NAMES).toContain("age");
+		expect(UPDATABLE_COMPONENTS).toContain("age");
+		expect(COMPONENT_CHECK_SCRIPT).toContain("/usr/local/bin/age --version");
 	});
 	it("pins Nixpacks", () => {
 		expect(pinIn(dockerfile, /ARG NIXPACKS_VERSION=(\S+)/)).toBe(

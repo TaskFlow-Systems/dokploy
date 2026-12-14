@@ -1,9 +1,10 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import { IS_CLOUD, paths } from "@dokploy/server/constants";
 import type { Destination } from "@dokploy/server/services/destination";
 import { reloginAllRegistries } from "@dokploy/server/services/registry";
+import { decryptFileWithAge, isAgeBackupFile } from "../backups/age";
 import {
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
@@ -15,6 +16,12 @@ import { normalizeRestoreBackupFile, quoteRestoreShellArg } from "./safe-input";
 
 const WEB_SERVER_ARCHIVE_ROOT = "filesystem";
 const WEB_SERVER_DATABASE_FILES = new Set(["database.sql", "database.sql.gz"]);
+// Allowed in the archive root for forward/rollback compatibility with PR 3;
+// never copied into BASE_PATH because only filesystem/* is restored.
+const WEB_SERVER_ROOT_SECRET_FILES = new Set([
+	"auth-secret",
+	"encryption-secret",
+]);
 
 export const validateWebServerArchiveMemberPath = (memberPath: string) => {
 	if (typeof memberPath !== "string") {
@@ -51,7 +58,10 @@ export const validateWebServerArchiveMemberPath = (memberPath: string) => {
 		throw new Error(`Unsafe backup archive member: ${memberPath}`);
 	}
 
-	if (WEB_SERVER_DATABASE_FILES.has(normalized)) {
+	if (
+		WEB_SERVER_DATABASE_FILES.has(normalized) ||
+		WEB_SERVER_ROOT_SECRET_FILES.has(normalized)
+	) {
 		return;
 	}
 
@@ -80,6 +90,7 @@ export const restoreWebServerBackup = async (
 	destination: Destination,
 	backupFile: string,
 	emit: (log: string) => void,
+	ageSecretKey?: string,
 ) => {
 	if (IS_CLOUD) {
 		return;
@@ -87,14 +98,23 @@ export const restoreWebServerBackup = async (
 	try {
 		const { fileName, objectPath } = normalizeRestoreBackupFile(backupFile, [
 			".zip",
+			".zip.age",
 		]);
+		const encrypted = isAgeBackupFile(objectPath);
+		if (encrypted && !ageSecretKey) {
+			throw new Error(
+				"Decryption key is required to restore an encrypted backup",
+			);
+		}
 		const safeDestination = await assertRcloneS3DestinationAllowed(destination);
 		const backupPath = getRcloneS3Destination(safeDestination, objectPath);
 		const { BASE_PATH } = paths();
 
 		// Create a temporary directory outside of BASE_PATH
 		const tempDir = await mkdtemp(join(tmpdir(), "dokploy-restore-"));
-		const localBackupPath = join(tempDir, fileName);
+		const downloadedBackupPath = join(tempDir, fileName);
+		const zipFileName = encrypted ? fileName.replace(/\.age$/, "") : fileName;
+		const localBackupPath = join(tempDir, zipFileName);
 		const databaseGzPath = join(tempDir, "database.sql.gz");
 		const databaseSqlPath = join(tempDir, "database.sql");
 		const filesystemPath = join(tempDir, "filesystem/");
@@ -115,9 +135,19 @@ export const restoreWebServerBackup = async (
 			await execAsync(
 				buildRcloneS3Command("copyto", safeDestination, [
 					backupPath,
-					localBackupPath,
+					downloadedBackupPath,
 				]),
 			);
+
+			if (encrypted) {
+				emit("Decrypting backup with age...");
+				await decryptFileWithAge(
+					downloadedBackupPath,
+					localBackupPath,
+					ageSecretKey!,
+				);
+				await rm(downloadedBackupPath, { force: true });
+			}
 
 			// List files before extraction
 			emit("Listing files before extraction...");
@@ -144,7 +174,7 @@ export const restoreWebServerBackup = async (
 			// Extract backup
 			emit("Extracting backup...");
 			await execAsync(
-				`cd ${quoteRestoreShellArg(tempDir)} && unzip ${quoteRestoreShellArg(fileName)} > /dev/null 2>&1`,
+				`cd ${quoteRestoreShellArg(tempDir)} && unzip ${quoteRestoreShellArg(zipFileName)} > /dev/null 2>&1`,
 			);
 
 			const { stdout: unsupportedArchiveEntries } = await execAsync(

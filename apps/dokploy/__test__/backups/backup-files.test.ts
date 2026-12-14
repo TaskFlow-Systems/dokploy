@@ -184,7 +184,7 @@ describe("listBackupFilesByBackupId", () => {
 		const [serverId, command] = mocks.execAsyncRemote.mock.calls[0] ?? [];
 		expect(serverId).toBe("server-1");
 		expect(command.replace(/\\/g, "")).toContain(
-			"--use-server-modtime --include {web-*,[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T_]*}.{sql.gz,bson.gz,sql.gz.bin,bson.gz.bin} dokploys3:bucket/pg-app/db/",
+			"--use-server-modtime --include {web-*,[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T_]*}.{sql.gz,bson.gz,sql.gz.bin,bson.gz.bin,sql.gz.age,bson.gz.age} dokploys3:bucket/pg-app/db/",
 		);
 		expect(mocks.execAsync).not.toHaveBeenCalled();
 	});
@@ -212,6 +212,21 @@ describe("listBackupFilesByBackupId", () => {
 		expect(command).not.toContain(":crypt:");
 	});
 
+	it("lists plain and age encrypted files together", async () => {
+		mocks.execAsync.mockResolvedValue({
+			stdout: JSON.stringify([
+				{ Name: "old.sql.gz", ModTime: "2026-01-01T00:00:00Z" },
+				{ Name: "new.sql.gz.age", ModTime: "2026-01-03T00:00:00Z" },
+			]),
+			stderr: "",
+		});
+		const files = await listBackupFilesByBackupId(ctx, "backup-1");
+		expect(files.map((file) => file.Name)).toEqual([
+			"new.sql.gz.age",
+			"old.sql.gz",
+		]);
+	});
+
 	it("returns an empty list when the folder does not exist", async () => {
 		mocks.execAsync.mockRejectedValue(
 			new ExecError("Command execution failed", {
@@ -233,6 +248,8 @@ describe("getBackupDownloadUrl", () => {
 		"x.txt",
 		"x.bin",
 		"x.sql.gz.bin.bin",
+		"x.sql.gz.age.age",
+		"x.txt.age",
 		"x.tar.bin",
 	])("rejects %s", async (fileName) => {
 		await expect(
@@ -267,6 +284,22 @@ describe("getBackupDownloadUrl", () => {
 		const [command] = mocks.execAsync.mock.calls[0] ?? [];
 		expect(command.replace(/\\/g, "")).toContain(
 			"dokploys3:bucket/pg-app/db/x.sql.gz.bin",
+		);
+	});
+
+	it("presigns .age encrypted files as they are stored", async () => {
+		mocks.execAsync.mockResolvedValue({
+			stdout: "https://s3.local/bucket/pg-app/db/x.sql.gz.age\n",
+			stderr: "",
+		});
+		await expect(
+			getBackupDownloadUrl(ctx, "backup-1", "x.sql.gz.age"),
+		).resolves.toEqual({
+			url: "https://s3.local/bucket/pg-app/db/x.sql.gz.age",
+		});
+		const [command] = mocks.execAsync.mock.calls[0] ?? [];
+		expect(command.replace(/\\/g, "")).toContain(
+			"dokploys3:bucket/pg-app/db/x.sql.gz.age",
 		);
 	});
 

@@ -1,3 +1,4 @@
+import { extractAgeSecretKey } from "@dokploy/server/db/validations/destination";
 import { standardSchemaResolver as zodResolver } from "@hookform/resolvers/standard-schema";
 import copy from "copy-to-clipboard";
 import debounce from "lodash/debounce";
@@ -43,6 +44,7 @@ import {
 	FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
 	Popover,
 	PopoverContent,
@@ -232,8 +234,14 @@ export const RestoreBackup = ({
 	});
 
 	const destinationId = form.watch("destinationId");
+	const backupFile = form.watch("backupFile");
+	const isEncryptedBackup = backupFile.trim().endsWith(".age");
 	const currentDatabaseType = form.watch("databaseType");
 	const metadata = form.watch("metadata");
+	const [ageSecretKey, setAgeSecretKey] = useState("");
+	const [restoreKeyId, setRestoreKeyId] = useState<string | undefined>(
+		undefined,
+	);
 
 	// A new debounce on every render would let each keystroke through, and the panel
 	// backup listing walks the whole bucket per query.
@@ -271,16 +279,18 @@ export const RestoreBackup = ({
 	const [filteredLogs, setFilteredLogs] = useState<LogLine[]>([]);
 	const [isDeploying, setIsDeploying] = useState(false);
 	const ensureVerified = api.sensitiveAction.ensureVerified.useMutation();
+	const stageRestoreKey = api.backup.stageRestoreKey.useMutation();
 
 	api.backup.restoreBackupWithLogs.useSubscription(
 		{
 			databaseId: id,
 			databaseType: currentDatabaseType as DatabaseType,
 			databaseName: form.watch("databaseName"),
-			backupFile: form.watch("backupFile"),
+			backupFile: backupFile,
 			destinationId: form.watch("destinationId"),
 			backupType: backupType,
 			metadata: metadata,
+			restoreKeyId,
 		},
 		{
 			enabled: isDeploying,
@@ -291,6 +301,7 @@ export const RestoreBackup = ({
 
 				if (log === "Restore completed successfully!") {
 					setIsDeploying(false);
+					setRestoreKeyId(undefined);
 				}
 				const parsedLogs = parseLogs(log);
 				setFilteredLogs((prev) => [...prev, ...parsedLogs]);
@@ -299,6 +310,7 @@ export const RestoreBackup = ({
 				console.error("Restore logs error:", error);
 				toast.error(error.message || "Restore failed");
 				setIsDeploying(false);
+				setRestoreKeyId(undefined);
 			},
 		},
 	);
@@ -308,11 +320,33 @@ export const RestoreBackup = ({
 			toast.error("Please select a database type");
 			return;
 		}
+		const encrypted = data.backupFile.trim().endsWith(".age");
+		const extractedSecretKey = extractAgeSecretKey(ageSecretKey);
+		if (encrypted && !extractedSecretKey) {
+			toast.error("Enter the age private key to restore an encrypted backup");
+			return;
+		}
 		try {
 			await ensureVerified.mutateAsync();
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Restore cancelled");
 			return;
+		}
+		if (encrypted) {
+			try {
+				const staged = await stageRestoreKey.mutateAsync({
+					ageSecretKey: extractedSecretKey,
+				});
+				setRestoreKeyId(staged.restoreKeyId);
+				setAgeSecretKey("");
+			} catch (error) {
+				toast.error(
+					error instanceof Error ? error.message : "Invalid age decryption key",
+				);
+				return;
+			}
+		} else {
+			setRestoreKeyId(undefined);
 		}
 		setIsDeploying(true);
 	};
@@ -335,7 +369,17 @@ export const RestoreBackup = ({
 	);
 
 	return (
-		<Dialog open={isOpen} onOpenChange={setIsOpen}>
+		<Dialog
+			open={isOpen}
+			onOpenChange={(nextOpen) => {
+				setIsOpen(nextOpen);
+				// Keep staged restoreKeyId intact while a restore subscription is active.
+				if (!nextOpen && !isDeploying) {
+					setAgeSecretKey("");
+					setRestoreKeyId(undefined);
+				}
+			}}
+		>
 			<DialogTrigger asChild>
 				{trigger ?? (
 					<Button variant="outline">
@@ -842,15 +886,44 @@ export const RestoreBackup = ({
 							</>
 						)}
 
+						{isEncryptedBackup && (
+							<div className="grid gap-2">
+								<Label htmlFor="restore-age-secret-key">
+									age Decryption Private Key
+								</Label>
+								<Input
+									id="restore-age-secret-key"
+									type="password"
+									value={ageSecretKey}
+									onChange={(e) => setAgeSecretKey(e.target.value)}
+									onPaste={(e) => {
+										const pasted = e.clipboardData.getData("text");
+										if (
+											pasted.includes("\n") ||
+											pasted.includes("AGE-SECRET-KEY-")
+										) {
+											e.preventDefault();
+											setAgeSecretKey(extractAgeSecretKey(pasted));
+										}
+									}}
+									placeholder="AGE-SECRET-KEY-PQ-1..."
+									autoComplete="off"
+									spellCheck={false}
+									className="font-mono text-xs"
+								/>
+								<p className="text-xs text-muted-foreground">
+									Sent once over HTTPS and held in server memory for up to 10
+									minutes. Never stored in the database or logs.
+								</p>
+							</div>
+						)}
+
 						<DialogFooter>
 							<Button
-								isLoading={isDeploying}
+								isLoading={isDeploying || stageRestoreKey.isPending}
 								form="hook-form-restore-backup"
 								type="submit"
-								// disabled={
-								// 	!form.watch("backupFile") ||
-								// 	(backupType === "compose" && !form.watch("databaseType"))
-								// }
+								disabled={isEncryptedBackup && !ageSecretKey.trim()}
 							>
 								Restore
 							</Button>

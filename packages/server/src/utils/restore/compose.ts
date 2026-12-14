@@ -2,6 +2,7 @@ import type { apiRestoreBackup } from "@dokploy/server/db/schema";
 import type { Compose } from "@dokploy/server/services/compose";
 import type { Destination } from "@dokploy/server/services/destination";
 import type { z } from "zod";
+import { ensureAge, isAgeBackupFile } from "../backups/age";
 import {
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
@@ -22,6 +23,7 @@ export const restoreComposeBackup = async (
 	destination: Destination,
 	backupInput: z.infer<typeof apiRestoreBackup>,
 	emit: (log: string) => void,
+	ageSecretKey?: string,
 ) => {
 	try {
 		if (backupInput.databaseType === "web-server") {
@@ -31,18 +33,34 @@ export const restoreComposeBackup = async (
 
 		const { objectPath } = normalizeRestoreBackupFile(
 			backupInput.backupFile,
-			backupInput.databaseType === "mongo" ? [".bson.gz"] : [".sql.gz"],
+			backupInput.databaseType === "mongo"
+				? [".bson.gz", ".bson.gz.age"]
+				: [".sql.gz", ".sql.gz.age"],
 		);
+		const encrypted = isAgeBackupFile(objectPath);
+		if (encrypted && !ageSecretKey) {
+			throw new Error(
+				"Decryption key is required to restore an encrypted backup",
+			);
+		}
 		const safeDestination = await assertRcloneS3DestinationAllowed(destination);
 		const backupPath = getRcloneS3Destination(safeDestination, objectPath);
-		let rcloneCommand = `${buildRcloneS3Command("cat", safeDestination, [
-			backupPath,
-		])} | gunzip`;
-
-		if (backupInput.metadata?.mongo) {
-			rcloneCommand = buildRcloneS3Command("copy", safeDestination, [
+		const isMongo =
+			backupInput.databaseType === "mongo" ||
+			Boolean(backupInput.metadata?.mongo);
+		let rcloneCommand: string;
+		if (encrypted) {
+			rcloneCommand = buildRcloneS3Command("cat", safeDestination, [
 				backupPath,
 			]);
+		} else if (isMongo) {
+			rcloneCommand = buildRcloneS3Command("copyto", safeDestination, [
+				backupPath,
+			]);
+		} else {
+			rcloneCommand = `${buildRcloneS3Command("cat", safeDestination, [
+				backupPath,
+			])} | gunzip`;
 		}
 
 		let credentials: DatabaseCredentials = {};
@@ -87,15 +105,29 @@ export const restoreComposeBackup = async (
 			restoreType: composeType,
 			rcloneCommand,
 			backupFile: objectPath,
+			encrypted,
 		});
 
 		emit("Starting restore...");
 		emit(`Restoring database: ${backupInput.databaseName} from ${objectPath}`);
 
+		if (encrypted && serverId) {
+			emit("Ensuring age is installed on remote server...");
+			await ensureAge(serverId, emit);
+		}
+
 		if (serverId) {
-			await execAsyncRemote(serverId, restoreCommand);
+			await execAsyncRemote(
+				serverId,
+				restoreCommand,
+				undefined,
+				encrypted ? { input: ageSecretKey } : undefined,
+			);
 		} else {
-			await execAsync(restoreCommand);
+			await execAsync(
+				restoreCommand,
+				encrypted ? { input: ageSecretKey } : undefined,
+			);
 		}
 
 		emit("Restore completed successfully!");
