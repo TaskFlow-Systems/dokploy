@@ -83,6 +83,7 @@ import { signScheduledQueueJob } from "@dokploy/server/utils/schedules/signed-jo
 import {
 	isRedactedSecretValue,
 	redactBackupScheduleSecrets,
+	redactSensitiveText,
 } from "@dokploy/server/utils/security/redaction";
 import { TRPCError } from "@trpc/server";
 import { and, eq } from "drizzle-orm";
@@ -1323,6 +1324,7 @@ export const backupRouter = createTRPCRouter({
 				input,
 				databaseId,
 			);
+			const normalizedInput = { ...input, backupFile: backupObjectPath };
 
 			const encrypted = isAgeBackupFile(backupObjectPath);
 			if (encrypted && !input.restoreKeyId) {
@@ -1330,6 +1332,118 @@ export const backupRouter = createTRPCRouter({
 					code: "BAD_REQUEST",
 					message: "Decryption key is required to restore an encrypted backup.",
 				});
+			}
+
+			const assertBackupFileInService = (
+				filePath: string,
+				...folders: string[]
+			) => {
+				if (
+					filePath.split("/").includes("..") ||
+					!folders.some((folder) => filePath.startsWith(`${folder}/`))
+				) {
+					throw new TRPCError({
+						code: "UNAUTHORIZED",
+						message: "Backup file does not belong to this service",
+					});
+				}
+			};
+
+			// Resolve service and verify normalized path ownership before acquiring the
+			// lock or consuming the one-time restore key so unauthorized requests do not burn it.
+			let service: { name: string; environmentId: string } | undefined;
+			let executeRestore: (
+				onLog: (log: string) => void,
+				secretKey: string | undefined,
+			) => Promise<void> = async () => undefined;
+
+			if (input.backupType === "database") {
+				if (input.databaseType === "postgres") {
+					const postgres = await findPostgresById(databaseId);
+					service = postgres;
+					assertBackupFileInService(backupObjectPath, postgres.appName);
+					executeRestore = (onLog, secretKey) =>
+						restorePostgresBackup(
+							postgres,
+							destination,
+							normalizedInput,
+							onLog,
+							secretKey,
+						);
+				} else if (input.databaseType === "mysql") {
+					const mysql = await findMySqlById(databaseId);
+					service = mysql;
+					assertBackupFileInService(backupObjectPath, mysql.appName);
+					executeRestore = (onLog, secretKey) =>
+						restoreMySqlBackup(
+							mysql,
+							destination,
+							normalizedInput,
+							onLog,
+							secretKey,
+						);
+				} else if (input.databaseType === "mariadb") {
+					const mariadb = await findMariadbById(databaseId);
+					service = mariadb;
+					assertBackupFileInService(backupObjectPath, mariadb.appName);
+					executeRestore = (onLog, secretKey) =>
+						restoreMariadbBackup(
+							mariadb,
+							destination,
+							normalizedInput,
+							onLog,
+							secretKey,
+						);
+				} else if (input.databaseType === "mongo") {
+					const mongo = await findMongoById(databaseId);
+					service = mongo;
+					assertBackupFileInService(backupObjectPath, mongo.appName);
+					executeRestore = (onLog, secretKey) =>
+						restoreMongoBackup(
+							mongo,
+							destination,
+							normalizedInput,
+							onLog,
+							secretKey,
+						);
+				} else if (input.databaseType === "libsql") {
+					const libsql = await findLibsqlById(databaseId);
+					service = libsql;
+					assertBackupFileInService(backupObjectPath, libsql.appName);
+					executeRestore = (onLog, secretKey) =>
+						restoreLibsqlBackup(
+							libsql,
+							destination,
+							normalizedInput,
+							onLog,
+							secretKey,
+						);
+				} else if (input.databaseType === "web-server") {
+					executeRestore = (onLog, secretKey) =>
+						restoreWebServerBackup(
+							destination,
+							backupObjectPath,
+							onLog,
+							secretKey,
+						);
+				}
+			} else if (input.backupType === "compose") {
+				const compose = await findComposeById(databaseId);
+				service = compose;
+				const serviceName = input.metadata?.serviceName;
+				assertBackupFileInService(
+					backupObjectPath,
+					compose.appName,
+					...(serviceName ? [`${compose.appName}_${serviceName}`] : []),
+				);
+				executeRestore = (onLog, secretKey) =>
+					restoreComposeBackup(
+						compose,
+						destination,
+						normalizedInput,
+						onLog,
+						secretKey,
+					);
 			}
 
 			const targetKey = isWebServerRestore
@@ -1365,105 +1479,15 @@ export const backupRouter = createTRPCRouter({
 			let done = false;
 			let failure: string | undefined;
 			let failureLogged = false;
-			let service: { name: string; environmentId: string } | undefined;
 			const onLog = (log: string) => {
-				if (log.startsWith("Error: ")) {
+				const safeLog = redactSensitiveText(log);
+				if (safeLog.startsWith("Error: ")) {
 					failureLogged = true;
 				}
-				queue.push(log);
-			};
-			const assertBackupFileInService = (...folders: string[]) => {
-				if (
-					input.backupFile.split("/").includes("..") ||
-					!folders.some((folder) => input.backupFile.startsWith(`${folder}/`))
-				) {
-					throw new TRPCError({
-						code: "UNAUTHORIZED",
-						message: "Backup file does not belong to this service",
-					});
-				}
+				queue.push(safeLog);
 			};
 			const runRestore = async () => {
-				if (input.backupType === "database") {
-					if (input.databaseType === "postgres") {
-						const postgres = await findPostgresById(databaseId);
-						service = postgres;
-						assertBackupFileInService(postgres.appName);
-						await restorePostgresBackup(
-							postgres,
-							destination,
-							input,
-							onLog,
-							ageSecretKey,
-						);
-					} else if (input.databaseType === "mysql") {
-						const mysql = await findMySqlById(databaseId);
-						service = mysql;
-						assertBackupFileInService(mysql.appName);
-						await restoreMySqlBackup(
-							mysql,
-							destination,
-							input,
-							onLog,
-							ageSecretKey,
-						);
-					} else if (input.databaseType === "mariadb") {
-						const mariadb = await findMariadbById(databaseId);
-						service = mariadb;
-						assertBackupFileInService(mariadb.appName);
-						await restoreMariadbBackup(
-							mariadb,
-							destination,
-							input,
-							onLog,
-							ageSecretKey,
-						);
-					} else if (input.databaseType === "mongo") {
-						const mongo = await findMongoById(databaseId);
-						service = mongo;
-						assertBackupFileInService(mongo.appName);
-						await restoreMongoBackup(
-							mongo,
-							destination,
-							input,
-							onLog,
-							ageSecretKey,
-						);
-					} else if (input.databaseType === "libsql") {
-						const libsql = await findLibsqlById(databaseId);
-						service = libsql;
-						assertBackupFileInService(libsql.appName);
-						await restoreLibsqlBackup(
-							libsql,
-							destination,
-							input,
-							onLog,
-							ageSecretKey,
-						);
-					} else if (input.databaseType === "web-server") {
-						await restoreWebServerBackup(
-							destination,
-							input.backupFile,
-							onLog,
-							ageSecretKey,
-						);
-					}
-				} else if (input.backupType === "compose") {
-					const compose = await findComposeById(databaseId);
-					service = compose;
-					const serviceName = input.metadata?.serviceName;
-					assertBackupFileInService(
-						compose.appName,
-						...(serviceName ? [`${compose.appName}_${serviceName}`] : []),
-					);
-					await restoreComposeBackup(
-						compose,
-						destination,
-						input,
-						onLog,
-						ageSecretKey,
-					);
-				}
+				await executeRestore(onLog, ageSecretKey);
 			};
 			// Lock is released only when runRestore settles so a dropped WebSocket
 			// cannot permit a second overlapping restore on the same target.

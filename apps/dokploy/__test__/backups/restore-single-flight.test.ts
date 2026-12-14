@@ -492,4 +492,31 @@ describe("single-flight restore locking across all 4 target types", () => {
 			}),
 		).rejects.toMatchObject({ code: "BAD_REQUEST" });
 	});
+
+	it("redacts sensitive DB restore log lines emitted over WebSocket", async () => {
+		mocks.restorePostgresBackup.mockImplementationOnce(
+			async (_pg, _dest, _in, emit: (line: string) => void) => {
+				emit("secret AGE-SECRET-KEY-PQ-1DBLOGSECRETVALUE leaked");
+				emit("Restore completed successfully!");
+			},
+		);
+
+		const backupCaller = backupRouter.createCaller(callerCtx);
+		const stream = await backupCaller.restoreBackupWithLogs({
+			backupFile: "pg-one/daily/bk-1-2026-12-14.sql.gz",
+			backupType: "database",
+			databaseId: "pg-1",
+			databaseName: "appdb",
+			databaseType: "postgres",
+			destinationId: "dest-1",
+		});
+
+		const logs: string[] = [];
+		for await (const line of stream) {
+			logs.push(line);
+		}
+		const joined = logs.join("\n");
+		expect(joined).not.toContain("AGE-SECRET-KEY-PQ-1DBLOGSECRETVALUE");
+		expect(joined).toContain("__DOKPLOY_REDACTED_SECRET__");
+	});
 });

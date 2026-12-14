@@ -373,7 +373,8 @@ export const RestoreBackup = ({
 			open={isOpen}
 			onOpenChange={(nextOpen) => {
 				setIsOpen(nextOpen);
-				if (!nextOpen) {
+				// Keep staged restoreKeyId intact while a restore subscription is active.
+				if (!nextOpen && !isDeploying) {
 					setAgeSecretKey("");
 					setRestoreKeyId(undefined);
 				}

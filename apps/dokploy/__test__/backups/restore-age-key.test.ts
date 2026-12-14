@@ -419,6 +419,90 @@ describe("backup.stageRestoreKey authorization and guards", () => {
 			),
 		).toBe(PQ_SECRET);
 	});
+
+	it("normalizes leading slash and whitespace in backupFile and consumes restoreKeyId once", async () => {
+		const caller = createBackupCaller();
+		const { restoreKeyId } = await caller.stageRestoreKey({
+			ageSecretKey: PQ_SECRET,
+		});
+
+		const stream = await caller.restoreBackupWithLogs({
+			backupFile: " /pg-one/daily/bk-pg-2026-12-14.sql.gz.age ",
+			backupType: "database",
+			databaseId: "pg-1",
+			databaseName: "appdb",
+			databaseType: "postgres",
+			destinationId: "dest-1",
+			restoreKeyId,
+		});
+		const logs: string[] = [];
+		for await (const line of stream) {
+			logs.push(line);
+		}
+
+		expect(mocks.execAsync).toHaveBeenCalledTimes(1);
+		const [cmd, opts] = mocks.execAsync.mock.calls[0] ?? [];
+		expect(String(cmd)).toContain(
+			"backups/pg-one/daily/bk-pg-2026-12-14.sql.gz.age",
+		);
+		expect(String(cmd)).not.toContain("backups//pg-one");
+		expect(opts?.input).toBe(PQ_SECRET);
+		expect(logs.join("\n")).not.toContain(PQ_SECRET);
+
+		// Key was consumed once and cannot be reused.
+		expect(() =>
+			consumeRestoreKey({
+				restoreKeyId,
+				userId: "user-1",
+				sessionId: "sess-1",
+			}),
+		).toThrow(/missing, expired, or has already been used/);
+	});
+
+	it("rejects backup file belonging to another service without consuming the staged restore key", async () => {
+		mocks.findPostgresById.mockResolvedValueOnce({
+			appName: "pg-other",
+			databaseUser: "postgres",
+			environmentId: "env-1",
+			name: "PG Other",
+			serverId: null,
+		});
+
+		const caller = createBackupCaller();
+		const { restoreKeyId } = await caller.stageRestoreKey({
+			ageSecretKey: PQ_SECRET,
+		});
+
+		const stream = await caller.restoreBackupWithLogs({
+			backupFile: "pg-one/daily/bk-pg-2026-12-14.sql.gz.age",
+			backupType: "database",
+			databaseId: "pg-1",
+			databaseName: "appdb",
+			databaseType: "postgres",
+			destinationId: "dest-1",
+			restoreKeyId,
+		});
+		await expect(
+			(async () => {
+				for await (const _ of stream) {
+					// consume
+				}
+			})(),
+		).rejects.toMatchObject({
+			code: "UNAUTHORIZED",
+			message: "Backup file does not belong to this service",
+		});
+
+		expect(mocks.execAsync).not.toHaveBeenCalled();
+		// Staged key must still be intact after the unauthorized rejection.
+		expect(
+			consumeRestoreKey({
+				restoreKeyId,
+				userId: "user-1",
+				sessionId: "sess-1",
+			}),
+		).toBe(PQ_SECRET);
+	});
 });
 
 describe("key isolation and safe ordering during .age restore", () => {
