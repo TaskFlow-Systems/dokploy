@@ -1,5 +1,6 @@
 import { execSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
+import { buildRemoteDocker } from "@dokploy/server/utils/providers/docker";
 import { parse, quote } from "shell-quote";
 import { describe, expect, it } from "vitest";
 
@@ -34,6 +35,20 @@ describe("docker build/pull command injection", () => {
 			const dockerImage = p.replace("%MARK%", MARK);
 			const command = `: pull ${quote([dockerImage])}; : echo ${quote([`Pulling ${dockerImage}`])}`;
 			expect(runAndCheckSafe(command)).toBe(true);
+		}
+	});
+
+	it("buildRemoteDocker omits registry login and credentials from the shell script", async () => {
+		for (const p of PAYLOADS) {
+			const payload = p.replace("%MARK%", MARK);
+			const script = await buildRemoteDocker({
+				dockerImage: "registry.example.com/app:latest",
+				registryUrl: payload,
+				username: payload,
+				password: payload,
+			} as never);
+			expect(script).not.toContain("docker login");
+			expect(script).not.toContain(payload);
 		}
 	});
 

@@ -27,6 +27,16 @@ vi.mock("@dokploy/server/db", () => {
 			applications: { findFirst: vi.fn() },
 			previewDeployments: { findFirst: vi.fn() },
 			deployments: { findMany: vi.fn().mockResolvedValue([]) },
+			registry: {
+				findFirst: vi.fn(async () => ({
+					registryId: "reg-1",
+					registryType: "cloud",
+					registryUrl: "registry.example.com",
+					imagePrefix: "team",
+					username: "user",
+					password: "secret",
+				})),
+			},
 		},
 	};
 	return { db };
@@ -36,6 +46,7 @@ vi.mock("@dokploy/server/utils/process/execAsync", async (importOriginal) => ({
 	...((await importOriginal()) as Record<string, unknown>),
 	execAsync: vi.fn(),
 	execAsyncRemote: vi.fn(),
+	execFileAsync: vi.fn(),
 }));
 
 vi.mock("@dokploy/server/services/server", () => ({

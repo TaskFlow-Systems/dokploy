@@ -1,51 +1,96 @@
 import { findAllDeploymentsByApplicationId } from "@dokploy/server/services/deployment";
 import {
-	findRegistryByIdWithCredentials,
+	loginRegistryById,
 	type Registry,
-	safeDockerLoginCommand,
 } from "@dokploy/server/services/registry";
 import { createRollback } from "@dokploy/server/services/rollbacks";
 import type { ApplicationNested } from "../builders";
 import { quoteShellArgs, quoteShellArgument } from "../shell";
 
-export const uploadImageRemoteCommand = async (
-	application: ApplicationNested,
-) => {
-	const registry = application.registry;
-	const buildRegistry = application.buildRegistry;
-	const rollbackRegistry = application.rollbackRegistry;
+const getSourceImageName = (application: ApplicationNested) =>
+	application.sourceType === "docker"
+		? application.dockerImage || ""
+		: `${application.appName}:latest`;
+
+const buildSwarmRegistryCommand = (
+	registry: Pick<Registry, "registryType">,
+	imageName: string,
+	registryTag: string,
+) =>
+	[
+		`echo "📦 [Enabled Registry Swarm]"`,
+		getRegistryCommands(registry, imageName, registryTag),
+	].join("\n");
+
+const buildBuildRegistryCommand = (
+	registry: Pick<Registry, "registryType">,
+	imageName: string,
+	buildRegistryTag: string,
+) =>
+	[
+		`echo "🔑 [Enabled Build Registry]"`,
+		getRegistryCommands(registry, imageName, buildRegistryTag),
+		`echo "⚠️ INFO: After the build is finished, you need to wait a few seconds for the server to download the image and run the container."`,
+		`echo "📊 Check the Logs tab to see when the container starts running."`,
+	].join("\n");
+
+const buildRollbackRegistryCommand = (
+	registry: Pick<Registry, "registryType">,
+	imageName: string,
+	rollbackRegistryTag: string,
+) =>
+	[
+		`echo "🔄 [Enabled Rollback Registry]"`,
+		getRegistryCommands(registry, imageName, rollbackRegistryTag),
+	].join("\n");
+
+// Authenticates via stdin immediately before each tag+push so credentials never
+// enter shell scripts and multiple registries do not overwrite each other.
+export const uploadApplicationImages = async ({
+	application,
+	serverId,
+	logPath,
+	runBuildCommand,
+}: {
+	application: ApplicationNested;
+	serverId: string | null;
+	logPath: string;
+	runBuildCommand: ((command: string) => Promise<unknown>) & {
+		getRemainingMs?: () => number;
+	};
+}): Promise<void> => {
+	const { appName, registry, buildRegistry, rollbackRegistry } = application;
 
 	if (!registry && !buildRegistry && !rollbackRegistry) {
-		throw new Error("No registry found");
+		return;
 	}
 
-	const { appName } = application;
-	const imageName =
-		application.sourceType === "docker"
-			? application.dockerImage || ""
-			: `${appName}:latest`;
+	const imageName = getSourceImageName(application);
+	const runStep = async (stepCommand: string) => {
+		await runBuildCommand(`(set -e;\n${stepCommand}) >> ${logPath} 2>&1`);
+	};
 
-	const commands: string[] = [];
 	if (registry) {
-		const r = await findRegistryByIdWithCredentials(registry.registryId);
+		const r = await loginRegistryById(
+			registry.registryId,
+			serverId,
+			runBuildCommand.getRemainingMs?.(),
+		);
 		const registryTag = getRegistryTag(r, imageName);
 		if (registryTag) {
-			commands.push(`echo "📦 [Enabled Registry Swarm]"`);
-			commands.push(getRegistryCommands(r, imageName, registryTag));
+			await runStep(buildSwarmRegistryCommand(r, imageName, registryTag));
 		}
 	}
+
 	if (buildRegistry) {
-		const r = await findRegistryByIdWithCredentials(buildRegistry.registryId);
+		const r = await loginRegistryById(
+			buildRegistry.registryId,
+			serverId,
+			runBuildCommand.getRemainingMs?.(),
+		);
 		const buildRegistryTag = getRegistryTag(r, imageName);
 		if (buildRegistryTag) {
-			commands.push(`echo "🔑 [Enabled Build Registry]"`);
-			commands.push(getRegistryCommands(r, imageName, buildRegistryTag));
-			commands.push(
-				`echo "⚠️ INFO: After the build is finished, you need to wait a few seconds for the server to download the image and run the container."`,
-			);
-			commands.push(
-				`echo "📊 Check the Logs tab to see when the container starts running."`,
-			);
+			await runStep(buildBuildRegistryCommand(r, imageName, buildRegistryTag));
 		}
 	}
 
@@ -56,25 +101,21 @@ export const uploadImageRemoteCommand = async (
 		if (!deployment?.[0]) {
 			throw new Error("Deployment not found");
 		}
-		const deploymentId = deployment[0].deploymentId;
+		const r = await loginRegistryById(
+			rollbackRegistry.registryId,
+			serverId,
+			runBuildCommand.getRemainingMs?.(),
+		);
 		const rollback = await createRollback({
 			appName: appName,
-			deploymentId: deploymentId,
+			deploymentId: deployment[0].deploymentId,
 		});
-
-		const r = await findRegistryByIdWithCredentials(
-			rollbackRegistry.registryId,
-		);
 		const rollbackRegistryTag = getRegistryTag(r, rollback?.image || "");
 		if (rollbackRegistryTag) {
-			commands.push(`echo "🔄 [Enabled Rollback Registry]"`);
-			commands.push(getRegistryCommands(r, imageName, rollbackRegistryTag));
+			await runStep(
+				buildRollbackRegistryCommand(r, imageName, rollbackRegistryTag),
+			);
 		}
-	}
-	try {
-		return commands.join("\n");
-	} catch (error) {
-		throw error;
 	}
 };
 
@@ -99,7 +140,10 @@ const extractRepositoryName = (imageName: string): string => {
 	return imageName.substring(lastSlashIndex + 1);
 };
 
-export const getRegistryTag = (registry: Registry, imageName: string) => {
+export const getRegistryTag = (
+	registry: Pick<Registry, "registryUrl" | "imagePrefix" | "username">,
+	imageName: string,
+) => {
 	const { registryUrl, imagePrefix, username } = registry;
 
 	// Extract the repository name (last part after '/')
@@ -115,21 +159,11 @@ export const getRegistryTag = (registry: Registry, imageName: string) => {
 };
 
 const getRegistryCommands = (
-	registry: Registry,
+	registry: Pick<Registry, "registryType">,
 	imageName: string,
 	registryTag: string,
-): string => {
-	const loginCmd = safeDockerLoginCommand(
-		registry.registryUrl,
-		registry.username,
-		registry.password,
-	);
-	return `
+): string => `
 echo ${quoteShellArgument(`📦 [Enabled Registry] Uploading image to '${registry.registryType}' | '${registryTag}'`)} ;
-${loginCmd} || {
-	echo "❌ DockerHub Failed" ;
-	exit 1;
-}
 echo "✅ Registry Login Success" ;
 ${quoteShellArgs(["docker", "tag", imageName, registryTag])} || {
 	echo "❌ Error tagging image" ;
@@ -142,4 +176,3 @@ ${quoteShellArgs(["docker", "push", registryTag])} || {
 }
 	echo "✅ Image Pushed" ;
 `;
-};

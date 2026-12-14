@@ -6,7 +6,7 @@ import { resolveServiceNetworks } from "@dokploy/server/services/network";
 import { findRegistryByIdWithCredentials } from "@dokploy/server/services/registry";
 import type { InferResultType } from "@dokploy/server/types/with";
 import type { CreateServiceOptions } from "dockerode";
-import { getRegistryTag, uploadImageRemoteCommand } from "../cluster/upload";
+import { getRegistryTag } from "../cluster/upload";
 import { buildDokployLabels } from "../docker/dokploy-labels";
 import {
 	createOrUpdateSwarmService,
@@ -109,14 +109,6 @@ export const getBuildCommand = async (rawApplication: ApplicationNested) => {
 				command = getRailpackCommand(application);
 				break;
 		}
-	}
-
-	if (
-		application.registry ||
-		application.buildRegistry ||
-		application.rollbackRegistry
-	) {
-		command += await uploadImageRemoteCommand(application);
 	}
 
 	return command;

@@ -103,6 +103,12 @@ const resolveBuildTimeoutMinutes = async (serverId: string | null) => {
 	}
 };
 
+export type BuildRunner = ((
+	command: string,
+) => Promise<{ stdout: string; stderr: string }>) & {
+	getRemainingMs: () => number;
+};
+
 /**
  * Returns a function that runs the commands of one build on `serverId`. They
  * share one time budget, taken from the setting of the server that builds.
@@ -111,12 +117,12 @@ export const createBuildRunner = async (
 	type: "application" | "compose",
 	serverId: string | null,
 	appName: string,
-) => {
+): Promise<BuildRunner> => {
 	const timeoutMinutes = await resolveBuildTimeoutMinutes(serverId);
 	const deadline = Date.now() + timeoutMinutes * 60_000;
 	await stopOrphanedBuild(serverId, appName);
 
-	return async (command: string) => {
+	const run = async (command: string) => {
 		const remainingMs = deadline - Date.now();
 		if (remainingMs <= 0) {
 			throw new BuildTimeoutError(timeoutMinutes);
@@ -140,6 +146,10 @@ export const createBuildRunner = async (
 			throw new BuildTimeoutError(timeoutMinutes);
 		}
 	};
+
+	return Object.assign(run, {
+		getRemainingMs: () => deadline - Date.now(),
+	});
 };
 
 /**
