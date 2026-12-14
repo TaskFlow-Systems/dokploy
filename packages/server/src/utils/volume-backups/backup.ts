@@ -5,6 +5,12 @@ import { findComposeById } from "@dokploy/server/services/compose";
 import { findDestinationById } from "@dokploy/server/services/destination";
 import type { findVolumeBackupById } from "@dokploy/server/services/volume-backups";
 import {
+	AGE_FILE_EXTENSION,
+	buildAgeVersionPreflight,
+	buildAgeVolumeEncryptCommand,
+	parseAgeRecipients,
+} from "../backups/age";
+import {
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
 	getBackupTimestamp,
@@ -91,15 +97,17 @@ export const backupVolume = async (
 		volumeBackup.appName,
 	);
 	const destination = await findDestinationById(volumeBackup.destinationId);
+	const ageRecipients = parseAgeRecipients(destination.ageRecipients);
+	const isEncrypted = ageRecipients.length > 0;
 	const serverId = resolveVolumeBackupServerId(volumeBackup);
 	const { VOLUME_BACKUPS_PATH, VOLUME_BACKUP_LOCK_PATH } = paths(!!serverId);
 	const s3AppName = getVolumeServiceAppName(volumeBackup);
-	const backupFileName = `${safeVolumeName}-${getBackupTimestamp()}.tar`;
+	const backupFileName = `${safeVolumeName}-${getBackupTimestamp()}.tar${isEncrypted ? AGE_FILE_EXTENSION : ""}`;
 	const bucketDestination = `${s3AppName}/${normalizeS3Path(prefix || "")}${backupFileName}`;
 	const volumeBackupPath = path.join(VOLUME_BACKUPS_PATH, safeBackupAppName);
 	// Each run writes an archive of its own, so the cleanup of one run never
 	// removes the archive another run of the same schedule is still uploading.
-	const archiveName = `${randomUUID()}.tar`;
+	const archiveName = `${randomUUID()}.tar${isEncrypted ? AGE_FILE_EXTENSION : ""}`;
 	const archivePath = path.join(volumeBackupPath, archiveName);
 	const backupFileInContainer = `/backup/${archiveName}`;
 	const quotedVolumeMount = quoteVolumeBackupShellArg(
@@ -119,8 +127,10 @@ export const backupVolume = async (
 		exit 1
 	fi
 	`;
+	const agePreflight = isEncrypted ? buildAgeVersionPreflight() : "";
 	const withArchiveCleanup = (command: string) => `
 		set -e
+		${agePreflight}
 		trap ${quoteVolumeBackupShellArg(`rm -f -- ${quotedArchivePath} || true`)} EXIT
 		(
 			${command}
@@ -134,6 +144,18 @@ export const backupVolume = async (
 	]);
 
 	// GNU tar exits 1 when a file changes while being read, which is expected on a live volume
+	const tarStep = isEncrypted
+		? buildAgeVolumeEncryptCommand({
+				recipients: ageRecipients,
+				quotedVolumeMount,
+				quotedOutputPath: quotedArchivePath,
+				outputPath: archivePath,
+			})
+		: `docker run --rm \\
+  -v ${quotedVolumeMount} \\
+  -v ${quotedBackupMount} \\
+  ubuntu \\
+  bash -c ${tarBackupCommand}`;
 	const backupCommand = `
 	set -e
 	echo "Volume name: ${safeVolumeName}"
@@ -141,11 +163,7 @@ export const backupVolume = async (
 	echo "Turning off volume backup: ${turnOff ? "Yes" : "No"}"
 	echo "Starting volume backup" 
 	echo ${quoteVolumeBackupShellArg(`Dir: ${volumeBackupPath}`)}
-    docker run --rm \
-  -v ${quotedVolumeMount} \
-  -v ${quotedBackupMount} \
-  ubuntu \
-  bash -c ${tarBackupCommand}
+    ${tarStep}
   echo "Volume backup done ✅"
   `;
 

@@ -112,6 +112,9 @@ export const destinationRouter = createTRPCRouter({
 				});
 				return redactSecretFields(result, DESTINATION_SECRET_FIELDS);
 			} catch (error) {
+				if (error instanceof TRPCError) {
+					throw error;
+				}
 				throw new TRPCError({
 					code: "BAD_REQUEST",
 					message: "Error creating the destination",
@@ -258,6 +261,9 @@ export const destinationRouter = createTRPCRouter({
 				});
 				return redactSecretFields(result, DESTINATION_SECRET_FIELDS);
 			} catch (error) {
+				if (error instanceof TRPCError) {
+					throw error;
+				}
 				throw new TRPCError({
 					code: "BAD_REQUEST",
 					message:

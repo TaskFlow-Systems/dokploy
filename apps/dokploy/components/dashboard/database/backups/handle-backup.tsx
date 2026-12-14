@@ -1,8 +1,10 @@
+import { hasAgeRecipientsText } from "@dokploy/server/db/validations/destination";
 import { standardSchemaResolver as zodResolver } from "@hookform/resolvers/standard-schema";
 import {
 	CheckIcon,
 	ChevronsUpDown,
 	DatabaseZap,
+	Lock,
 	PenBoxIcon,
 	PlusIcon,
 	RefreshCw,
@@ -12,6 +14,7 @@ import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { AlertBlock } from "@/components/shared/alert-block";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
 	Command,
@@ -247,6 +250,14 @@ export const HandleBackup = ({
 		resolver: zodResolver(Schema),
 	});
 
+	const selectedDestinationId = form.watch("destinationId");
+	const selectedDestination = data?.find(
+		(destination) => destination.destinationId === selectedDestinationId,
+	);
+	const destinationHasAgeEncryption = hasAgeRecipientsText(
+		selectedDestination?.ageRecipients,
+	);
+
 	const {
 		data: services,
 		isFetching: isLoadingServices,
@@ -287,6 +298,16 @@ export const HandleBackup = ({
 		});
 	}, [form, form.reset, backupId, backup]);
 
+	useEffect(() => {
+		if (
+			selectedDestination &&
+			!destinationHasAgeEncryption &&
+			form.getValues("includeEncryptionKey")
+		) {
+			form.setValue("includeEncryptionKey", false);
+		}
+	}, [selectedDestination, destinationHasAgeEncryption, form]);
+
 	const onSubmit = async (data: z.infer<typeof Schema>) => {
 		const getDatabaseId =
 			backupType === "compose"
@@ -325,7 +346,9 @@ export const HandleBackup = ({
 			customName: data.customName ?? "",
 			schedule: data.schedule,
 			enabled: data.enabled,
-			includeEncryptionKey: data.includeEncryptionKey,
+			includeEncryptionKey: destinationHasAgeEncryption
+				? data.includeEncryptionKey
+				: false,
 			database: data.database,
 			keepLatestCount: data.keepLatestCount ?? null,
 			databaseType: data.databaseType || databaseType,
@@ -419,7 +442,15 @@ export const HandleBackup = ({
 								name="destinationId"
 								render={({ field }) => (
 									<FormItem className="">
-										<FormLabel>Destination</FormLabel>
+										<FormLabel className="flex items-center gap-2">
+											Destination
+											{selectedDestination && destinationHasAgeEncryption && (
+												<Badge variant="outline">
+													<Lock className="size-3" />
+													Encrypted
+												</Badge>
+											)}
+										</FormLabel>
 										<Popover>
 											<PopoverTrigger asChild>
 												<FormControl>
@@ -489,6 +520,12 @@ export const HandleBackup = ({
 										</Popover>
 
 										<FormMessage />
+										{selectedDestination && !destinationHasAgeEncryption && (
+											<AlertBlock type="warning" className="mt-2">
+												This destination has no age recipients configured.
+												Backups uploaded to it will not be encrypted.
+											</AlertBlock>
+										)}
 									</FormItem>
 								)}
 							/>
@@ -718,13 +755,22 @@ export const HandleBackup = ({
 												<FormDescription>
 													Stores the encryption key inside the backup so
 													environment variables can be restored on a new server.
-													Anyone with access to the backup file can decrypt
-													them.
+													{selectedDestination && !destinationHasAgeEncryption
+														? " Requires age encryption recipients on the destination; the key is skipped for unencrypted backups."
+														: " Only included when the destination is encrypted with age."}
 												</FormDescription>
 											</div>
 											<FormControl>
 												<Switch
-													checked={field.value}
+													checked={
+														selectedDestination && !destinationHasAgeEncryption
+															? false
+															: field.value
+													}
+													disabled={
+														Boolean(selectedDestination) &&
+														!destinationHasAgeEncryption
+													}
 													onCheckedChange={field.onChange}
 												/>
 											</FormControl>

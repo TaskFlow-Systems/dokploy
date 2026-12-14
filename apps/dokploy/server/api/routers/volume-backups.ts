@@ -19,6 +19,7 @@ import {
 	volumeBackups,
 } from "@dokploy/server/db/schema";
 import { checkServicePermissionAndAccess } from "@dokploy/server/services/permission";
+import { ensureAge, isAgeBackupFile } from "@dokploy/server/utils/backups/age";
 import { normalizeS3Path } from "@dokploy/server/utils/backups/utils";
 import { normalizeRelativeFilePath } from "@dokploy/server/utils/filesystem/safe-path";
 import {
@@ -26,8 +27,16 @@ import {
 	execAsyncStream,
 } from "@dokploy/server/utils/process/execAsync";
 import { formatCommandFailure } from "@dokploy/server/utils/process/failure-message";
+import {
+	acquireRestoreLock,
+	volumeRestoreTargetKey,
+} from "@dokploy/server/utils/restore/in-flight";
+import { consumeRestoreKey } from "@dokploy/server/utils/restore/key-store";
 import { signScheduledQueueJob } from "@dokploy/server/utils/schedules/signed-job";
-import { redactServiceRelationSecrets } from "@dokploy/server/utils/security/redaction";
+import {
+	redactSensitiveText,
+	redactServiceRelationSecrets,
+} from "@dokploy/server/utils/security/redaction";
 import {
 	normalizeDockerVolumeName,
 	normalizeVolumeBackupServiceName,
@@ -237,7 +246,10 @@ const assertVolumeRestoreObjectBound = async (input: {
 	volumeName: string;
 }) => {
 	const backupObjectPath = normalizeRelativeFilePath(input.backupFileName);
-	if (!backupObjectPath.endsWith(".tar")) {
+	if (
+		!backupObjectPath.endsWith(".tar") &&
+		!backupObjectPath.endsWith(".tar.age")
+	) {
 		throw new TRPCError({
 			code: "BAD_REQUEST",
 			message: "Invalid backup file path",
@@ -280,7 +292,7 @@ const assertVolumeRestoreObjectBound = async (input: {
 			return (
 				backupObjectPath.startsWith(expectedPrefix) &&
 				suffix.startsWith(`${safeVolumeName}-`) &&
-				suffix.endsWith(".tar") &&
+				(suffix.endsWith(".tar") || suffix.endsWith(".tar.age")) &&
 				!suffix.includes("/")
 			);
 		})
@@ -290,6 +302,8 @@ const assertVolumeRestoreObjectBound = async (input: {
 			message: "Backup file is not linked to this volume backup schedule.",
 		});
 	}
+
+	return backupObjectPath;
 };
 
 const normalizeRestoreServerId = (serverId?: string | null) => serverId || null;
@@ -616,6 +630,7 @@ export const volumeBackupsRouter = createTRPCRouter({
 				id: z.string().min(1),
 				serviceType: z.enum(["application", "compose"]),
 				serverId: z.string().optional(),
+				restoreKeyId: z.string().uuid().optional(),
 			}),
 		)
 		.subscription(async ({ input, ctx }) => {
@@ -630,53 +645,136 @@ export const volumeBackupsRouter = createTRPCRouter({
 				ctx,
 				input,
 			);
-			await assertVolumeRestoreObjectBound(input);
+			const backupObjectPath = await assertVolumeRestoreObjectBound(input);
+
+			const encrypted = isAgeBackupFile(backupObjectPath);
+			if (encrypted && !input.restoreKeyId) {
+				throw new TRPCError({
+					code: "BAD_REQUEST",
+					message:
+						"Decryption key is required to restore an encrypted volume backup.",
+				});
+			}
+
+			const targetKey = volumeRestoreTargetKey(
+				restoreServerId,
+				input.volumeName,
+			);
+
 			return observable<string>((emit) => {
+				const emitLog = (line: string) => emit.next(redactSensitiveText(line));
+				// Lock and key consumption happen on subscribe so an unsubscribed observable cannot leak the lock.
+				let releaseRestoreLock: (() => void) | undefined;
+				let ageSecretKey: string | undefined;
+				try {
+					releaseRestoreLock = acquireRestoreLock(targetKey);
+					if (encrypted && input.restoreKeyId) {
+						ageSecretKey = consumeRestoreKey({
+							restoreKeyId: input.restoreKeyId,
+							userId: ctx.user.id,
+							sessionId: ctx.session.id ?? "",
+						});
+					}
+				} catch (error) {
+					releaseRestoreLock?.();
+					emit.error(
+						error instanceof TRPCError
+							? error
+							: new TRPCError({
+									code: "INTERNAL_SERVER_ERROR",
+									message: formatCommandFailure(error),
+								}),
+					);
+					return;
+				}
+
+				const releaseLock = releaseRestoreLock;
 				const runRestore = async () => {
 					let failed = false;
 					try {
-						emit.next("🚀 Starting volume restore process...");
-						emit.next(`📂 Backup File: ${input.backupFileName}`);
-						emit.next(`🔧 Volume Name: ${input.volumeName}`);
-						emit.next(`🏷️ Service Type: ${input.serviceType}`);
-						emit.next(""); // Empty line for better readability
+						emitLog("🚀 Starting volume restore process...");
+						emitLog(`📂 Backup File: ${backupObjectPath}`);
+						emitLog(`🔧 Volume Name: ${input.volumeName}`);
+						emitLog(`🏷️ Service Type: ${input.serviceType}`);
+						emitLog("");
+
+						if (encrypted && restoreServerId) {
+							emitLog("Ensuring age is installed on remote server...");
+							await ensureAge(restoreServerId, (data) => emitLog(data));
+						}
 
 						// Generate the restore command
-						const restoreCommand = await restoreVolume(
-							input.id,
-							input.destinationId,
-							input.volumeName,
-							input.backupFileName,
-							restoreServerId ?? "",
-							input.serviceType,
-						);
+						const restoreCommand =
+							ageSecretKey !== undefined
+								? await restoreVolume(
+										input.id,
+										input.destinationId,
+										input.volumeName,
+										backupObjectPath,
+										restoreServerId ?? "",
+										input.serviceType,
+										ageSecretKey,
+									)
+								: await restoreVolume(
+										input.id,
+										input.destinationId,
+										input.volumeName,
+										backupObjectPath,
+										restoreServerId ?? "",
+										input.serviceType,
+									);
 
-						emit.next("📋 Generated restore command:");
-						emit.next("▶️ Executing restore...");
-						emit.next(""); // Empty line
+						emitLog("📋 Generated restore command:");
+						emitLog("▶️ Executing restore...");
+						emitLog("");
 
 						// Execute the restore command with real-time output
 						if (restoreServerId) {
-							emit.next(`🌐 Executing on remote server: ${restoreServerId}`);
-							await execAsyncRemote(restoreServerId, restoreCommand, (data) => {
-								emit.next(data);
-							});
+							emitLog(`🌐 Executing on remote server: ${restoreServerId}`);
+							if (encrypted) {
+								await execAsyncRemote(
+									restoreServerId,
+									restoreCommand,
+									(data) => {
+										emitLog(data);
+									},
+									{ input: ageSecretKey },
+								);
+							} else {
+								await execAsyncRemote(
+									restoreServerId,
+									restoreCommand,
+									(data) => {
+										emitLog(data);
+									},
+								);
+							}
 						} else {
-							emit.next("🖥️ Executing on local server");
-							await execAsyncStream(restoreCommand, (data) => {
-								emit.next(data);
-							});
+							emitLog("🖥️ Executing on local server");
+							if (encrypted) {
+								await execAsyncStream(
+									restoreCommand,
+									(data) => {
+										emitLog(data);
+									},
+									{ input: ageSecretKey },
+								);
+							} else {
+								await execAsyncStream(restoreCommand, (data) => {
+									emitLog(data);
+								});
+							}
 						}
 
-						emit.next("");
-						emit.next("✅ Volume restore completed successfully!");
-						emit.next(
-							"🎉 All containers/services have been restarted with the restored volume.",
+						emitLog("");
+						emitLog(
+							"ℹ️ Services were not started automatically. Start them manually to use the restored volume.",
 						);
+						emitLog("✅ Volume restore completed successfully!");
 					} catch (error) {
 						const failure = formatCommandFailure(error);
-						emit.next("");
-						emit.next("❌ Volume restore failed!");
+						emitLog("");
+						emitLog("❌ Volume restore failed!");
 						// The client ends its "restoring" state and shows the cause.
 						failed = true;
 						emit.error(
@@ -686,13 +784,14 @@ export const volumeBackupsRouter = createTRPCRouter({
 							}),
 						);
 					} finally {
+						releaseLock();
 						if (!failed) {
 							emit.complete();
 						}
 					}
 				};
 
-				// Start the restore process
+				// Lock is released only in runRestore().finally so unsubscribe cannot permit an overlapping restore.
 				runRestore();
 			});
 		}),

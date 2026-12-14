@@ -88,6 +88,35 @@ jobs:
           tar -xzf "$RUNNER_TEMP/mise.tar.gz" -O mise/bin/mise > "/tmp/railpack/mise/mise-$MISE_VERSION"
           chmod 0755 "/tmp/railpack/mise/mise-$MISE_VERSION"
           echo "Railpack installed $RAILPACK_VERSION"
+
+      - name: Install age
+        if: matrix.part == 'docker-2'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          AGE_VERSION="$(sed -n 's/^ARG AGE_VERSION=//p' Dockerfile)"
+          case "$(uname -m)" in
+            x86_64|amd64)
+              AGE_ARCH="amd64"
+              AGE_SHA256="$(sed -n 's/^ARG AGE_SHA256_AMD64=//p' Dockerfile)"
+              ;;
+            aarch64|arm64)
+              AGE_ARCH="arm64"
+              AGE_SHA256="$(sed -n 's/^ARG AGE_SHA256_ARM64=//p' Dockerfile)"
+              ;;
+            *)
+              echo "::error::Unsupported architecture for age: $(uname -m)"
+              exit 1
+              ;;
+          esac
+          scripts/github-release-asset.sh FiloSottile/age "v$AGE_VERSION" "age-v$AGE_VERSION-linux-$AGE_ARCH.tar.gz" "$RUNNER_TEMP/age.tar.gz"
+          echo "$AGE_SHA256  $RUNNER_TEMP/age.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/age.tar.gz" -C "$RUNNER_TEMP" age/age age/age-keygen
+          sudo install -m 0755 "$RUNNER_TEMP/age/age" /usr/local/bin/age
+          sudo install -m 0755 "$RUNNER_TEMP/age/age-keygen" /usr/local/bin/age-keygen
+          command -v zip >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends zip; }
+          /usr/local/bin/age --version
       
       - name: Add build tools to PATH
         if: matrix.part != 'build'

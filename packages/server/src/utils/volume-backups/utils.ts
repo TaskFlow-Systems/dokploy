@@ -17,6 +17,13 @@ import { formatCommandFailure } from "@dokploy/server/utils/process/failure-mess
 import { quoteShellArgument } from "@dokploy/server/utils/shell";
 import { scheduledJobs, scheduleJob } from "node-schedule";
 import {
+	buildAgeVersionPreflight,
+	ensureAge,
+	hasAgeRecipients,
+	isAgeMissingError,
+} from "../backups/age";
+import {
+	appendBackupErrorOutput,
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
 	buildRcloneS3DeleteXargsCommand,
@@ -25,6 +32,7 @@ import {
 	shouldRunBackupRetention,
 } from "../backups/utils";
 import { sendVolumeBackupNotifications } from "../notifications/volume-backup";
+import { wrapBashPipefail } from "../restore/safe-input";
 import {
 	backupVolume,
 	getVolumeServiceAppName,
@@ -114,7 +122,7 @@ const cleanupOldVolumeBackups = async (
 		);
 		const listCommand = buildRcloneS3Command("lsf", safeDestination, [
 			"--include",
-			`${volumeName}-*.tar`,
+			`{${volumeName}-*.tar,${volumeName}-*.tar.age}`,
 			backupFilesPath,
 		]);
 		const sortAndPick = `sort -r | tail -n +$((${keepLatestCount}+1)) | xargs -I{}`;
@@ -139,7 +147,7 @@ export const runVolumeBackup = async (volumeBackupId: string) => {
 	const serverId = resolveVolumeBackupServerId(volumeBackup);
 	const projectName = getProjectName(volumeBackup);
 	const organizationId = getOrganizationId(volumeBackup);
-	await findDestinationByIdForOrganization(
+	const destination = await findDestinationByIdForOrganization(
 		volumeBackup.destinationId,
 		organizationId,
 	);
@@ -149,13 +157,42 @@ export const runVolumeBackup = async (volumeBackupId: string) => {
 		description: "Volume Backup",
 	});
 	try {
+		const isEncrypted = hasAgeRecipients(destination);
 		const command = await backupVolume(volumeBackup);
 
 		const commandWithLog = `(${command}) >> ${quoteShellArgument(deployment.logPath)} 2>&1`;
-		if (serverId) {
-			await execAsyncRemote(serverId, commandWithLog);
-		} else {
-			await execAsync(commandWithLog);
+		const runnableCommand = isEncrypted
+			? wrapBashPipefail(`${buildAgeVersionPreflight()}\n${commandWithLog}`)
+			: commandWithLog;
+		const executeOnce = async () => {
+			if (serverId) {
+				await execAsyncRemote(serverId, runnableCommand);
+			} else {
+				await execAsync(runnableCommand);
+			}
+		};
+
+		try {
+			await executeOnce();
+		} catch (error) {
+			if (serverId && isEncrypted && isAgeMissingError(error)) {
+				try {
+					await ensureAge(serverId);
+				} catch (ensureError) {
+					await appendBackupErrorOutput(
+						ensureError,
+						deployment.logPath,
+						serverId,
+					);
+					throw ensureError;
+				}
+				await executeOnce();
+			} else {
+				if (isEncrypted && isAgeMissingError(error)) {
+					await appendBackupErrorOutput(error, deployment.logPath, serverId);
+				}
+				throw error;
+			}
 		}
 
 		if (volumeBackup.keepLatestCount && volumeBackup.keepLatestCount > 0) {

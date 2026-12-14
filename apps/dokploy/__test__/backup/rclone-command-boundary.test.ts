@@ -135,10 +135,17 @@ const expectS3CredentialsAsEnvironment = (command: string, args: string[]) => {
 	expect(args).not.toContain("--s3-endpoint");
 };
 
+const unwrapBashPipefail = (command: string) => {
+	const match = command.match(
+		/^bash -c "\$\(cat <<'DOKPLOY_SCRIPT_END'\n([\s\S]*)\nDOKPLOY_SCRIPT_END\n\)"$/,
+	);
+	return match?.[1] ?? command;
+};
+
 const extractUploadRcloneCommand = (backupCommand: string) => {
 	// Parse with shell-quote so quoted ';' inside the rclone target does not
 	// truncate the extraction.
-	const parts = parseShellArgs(backupCommand);
+	const parts = parseShellArgs(unwrapBashPipefail(backupCommand));
 	const rcatIndex = parts.indexOf("rcat");
 	expect(rcatIndex).toBeGreaterThan(-1);
 	const envStart = parts.findIndex((part) => part.startsWith("RCLONE_CONFIG_"));

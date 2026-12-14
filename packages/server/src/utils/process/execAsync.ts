@@ -46,48 +46,63 @@ export class CommandTimeoutError extends Error {
 
 const MAX_TIMED_OUTPUT_BYTES = 8 * 1024 * 1024;
 
+const isEpipeError = (error: unknown) =>
+	error instanceof Error && (error as NodeJS.ErrnoException).code === "EPIPE";
+
 // exec only kills the shell on timeout, and a grandchild such as docker logs
 // keeps running. A detached process group lets the whole tree be killed.
-const execWithTimeout = (
+// Using spawn also lets stdin carry secrets without placing them in argv.
+const execWithSpawn = (
 	command: string,
-	timeoutMs: number,
-	options: { cwd?: string; env?: NodeJS.ProcessEnv },
+	options: {
+		cwd?: string;
+		env?: NodeJS.ProcessEnv;
+		shell?: string;
+		timeoutMs?: number;
+		maxBuffer?: number;
+		input?: string | Buffer;
+	},
 ): Promise<{ stdout: string; stderr: string }> =>
 	new Promise((resolve, reject) => {
-		const child = spawn("/bin/sh", ["-c", command], {
+		const useDetached = options.timeoutMs !== undefined;
+		const child = spawn(options.shell || "/bin/sh", ["-c", command], {
 			cwd: options.cwd,
 			env: options.env,
-			detached: true,
-			stdio: ["ignore", "pipe", "pipe"],
+			detached: useDetached,
+			stdio: [options.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
 		});
+		const outputLimit = options.maxBuffer ?? MAX_TIMED_OUTPUT_BYTES;
 		let stdout = "";
 		let stderr = "";
 		let settled = false;
 		const killTree = () => {
 			try {
-				if (child.pid) {
+				if (useDetached && child.pid) {
 					process.kill(-child.pid, "SIGKILL");
+				} else {
+					child.kill("SIGKILL");
 				}
 			} catch {
 				child.kill("SIGKILL");
 			}
 		};
-		const timer = setTimeout(() => {
-			if (settled) {
-				return;
-			}
-			settled = true;
-			killTree();
-			reject(new CommandTimeoutError(timeoutMs));
-		}, timeoutMs);
+		const timer =
+			options.timeoutMs !== undefined
+				? setTimeout(() => {
+						if (settled) {
+							return;
+						}
+						settled = true;
+						killTree();
+						reject(new CommandTimeoutError(options.timeoutMs!));
+					}, options.timeoutMs)
+				: undefined;
 		const append = (current: string, chunk: Buffer) =>
-			current.length >= MAX_TIMED_OUTPUT_BYTES
-				? current
-				: current + chunk.toString();
-		child.stdout.on("data", (chunk: Buffer) => {
+			current.length >= outputLimit ? current : current + chunk.toString();
+		child.stdout?.on("data", (chunk: Buffer) => {
 			stdout = append(stdout, chunk);
 		});
-		child.stderr.on("data", (chunk: Buffer) => {
+		child.stderr?.on("data", (chunk: Buffer) => {
 			stderr = append(stderr, chunk);
 		});
 		child.on("error", (error) => {
@@ -124,6 +139,26 @@ const execWithTimeout = (
 				}),
 			);
 		});
+		if (options.input !== undefined && child.stdin) {
+			child.stdin.on("error", (error) => {
+				// A command that exits before reading all of stdin triggers EPIPE;
+				// letting close settle preserves its exit code and stderr.
+				if (isEpipeError(error) || settled) {
+					return;
+				}
+				settled = true;
+				clearTimeout(timer);
+				reject(
+					new ExecError(`Command stdin error: ${error.message}`, {
+						command,
+						stdout,
+						stderr,
+						originalError: error,
+					}),
+				);
+			});
+			child.stdin.end(options.input);
+		}
 	});
 // Node embeds the full command in error.message; it may carry secrets.
 const withoutCommand = (message: string, command: string) =>
@@ -137,10 +172,11 @@ export const execAsync = async (
 		shell?: string;
 		timeoutMs?: number;
 		maxBuffer?: number;
+		input?: string | Buffer;
 	},
 ): Promise<{ stdout: string; stderr: string }> => {
-	if (options?.timeoutMs !== undefined) {
-		return execWithTimeout(command, options.timeoutMs, options);
+	if (options?.timeoutMs !== undefined || options?.input !== undefined) {
+		return execWithSpawn(command, options);
 	}
 	try {
 		const result = await execAsyncBase(command, options);
@@ -177,6 +213,8 @@ export const execAsync = async (
 interface ExecOptions {
 	cwd?: string;
 	env?: NodeJS.ProcessEnv;
+	shell?: string;
+	input?: string | Buffer;
 }
 
 export const execAsyncStream = (
@@ -184,6 +222,82 @@ export const execAsyncStream = (
 	onData?: (data: string) => void,
 	options: ExecOptions = {},
 ): Promise<{ stdout: string; stderr: string }> => {
+	if (options.input !== undefined) {
+		return new Promise((resolve, reject) => {
+			let stdoutComplete = "";
+			let stderrComplete = "";
+			let settled = false;
+
+			const childProcess = spawn(options.shell || "/bin/sh", ["-c", command], {
+				cwd: options.cwd,
+				env: options.env,
+				stdio: ["pipe", "pipe", "pipe"],
+			});
+
+			childProcess.stdout.on("data", (data: Buffer | string) => {
+				const stringData = data.toString();
+				stdoutComplete += stringData;
+				onData?.(stringData);
+			});
+
+			childProcess.stderr.on("data", (data: Buffer | string) => {
+				const stringData = data.toString();
+				stderrComplete += stringData;
+				onData?.(stringData);
+			});
+
+			childProcess.on("error", (error) => {
+				if (settled) {
+					return;
+				}
+				settled = true;
+				reject(
+					new ExecError(`Command execution error: ${error.message}`, {
+						command,
+						stdout: stdoutComplete,
+						stderr: stderrComplete,
+						originalError: error,
+					}),
+				);
+			});
+
+			childProcess.on("close", (code) => {
+				if (settled) {
+					return;
+				}
+				settled = true;
+				if (code === 0) {
+					resolve({ stdout: stdoutComplete, stderr: stderrComplete });
+					return;
+				}
+				reject(
+					new ExecError(`Command execution failed: exit code ${code}`, {
+						command,
+						stdout: stdoutComplete,
+						stderr: stderrComplete,
+						exitCode: code ?? undefined,
+					}),
+				);
+			});
+
+			childProcess.stdin.on("error", (error) => {
+				if (isEpipeError(error) || settled) {
+					return;
+				}
+				settled = true;
+				reject(
+					new ExecError(`Command stdin error: ${error.message}`, {
+						command,
+						stdout: stdoutComplete,
+						stderr: stderrComplete,
+						originalError: error,
+					}),
+				);
+			});
+			childProcess.stdin.end(options.input);
+		});
+	}
+
 	return new Promise((resolve, reject) => {
 		let stdoutComplete = "";
 		let stderrComplete = "";
@@ -240,16 +354,28 @@ export const execAsyncStream = (
 export const execFileAsync = async (
 	command: string,
 	args: string[],
-	options: { input?: string; timeoutMs?: number } = {},
+	options: {
+		input?: string | Buffer;
+		timeoutMs?: number;
+		env?: NodeJS.ProcessEnv;
+	} = {},
 ): Promise<{ stdout: string; stderr: string }> => {
+	const execFileOptions: { timeout?: number; env?: NodeJS.ProcessEnv } = {};
+	if (options.timeoutMs !== undefined) {
+		execFileOptions.timeout = options.timeoutMs;
+	}
+	if (options.env !== undefined) {
+		execFileOptions.env = options.env;
+	}
 	const child =
-		options.timeoutMs === undefined
+		Object.keys(execFileOptions).length === 0
 			? execFile(command, args)
-			: execFile(command, args, { timeout: options.timeoutMs });
+			: execFile(command, args, execFileOptions);
 
 	return new Promise((resolve, reject) => {
 		let stdout = "";
 		let stderr = "";
+		let settled = false;
 
 		child.stdout?.on("data", (data) => {
 			stdout += data.toString();
@@ -260,6 +386,10 @@ export const execFileAsync = async (
 		});
 
 		child.on("close", (code) => {
+			if (settled) {
+				return;
+			}
+			settled = true;
 			if (child.killed && options.timeoutMs !== undefined) {
 				reject(new Error(`Command timed out after ${options.timeoutMs} ms`));
 			} else if (code === 0) {
@@ -271,10 +401,22 @@ export const execFileAsync = async (
 			}
 		});
 
-		child.on("error", reject);
+		child.on("error", (error) => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			reject(error);
+		});
 
 		if (options.input !== undefined && child.stdin) {
-			child.stdin.on("error", reject);
+			child.stdin.on("error", (error) => {
+				if (isEpipeError(error) || settled) {
+					return;
+				}
+				settled = true;
+				reject(error);
+			});
 			child.stdin.end(options.input);
 		}
 	});
@@ -284,7 +426,7 @@ export const execAsyncRemote = async (
 	serverId: string | null,
 	command: string,
 	onData?: (data: string) => void,
-	options: { timeoutMs?: number; input?: string } = {},
+	options: { timeoutMs?: number; input?: string | Buffer } = {},
 ): Promise<{ stdout: string; stderr: string }> => {
 	if (!serverId) return { stdout: "", stderr: "" };
 	const server = await findServerById(serverId);
@@ -295,10 +437,15 @@ export const execAsyncRemote = async (
 	let stderr = "";
 	return new Promise((resolve, reject) => {
 		const conn = new Client();
+		let settled = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		if (options.timeoutMs !== undefined) {
 			const timeoutMs = options.timeoutMs;
 			timer = setTimeout(() => {
+				if (settled) {
+					return;
+				}
+				settled = true;
 				conn.destroy();
 				reject(new CommandTimeoutError(timeoutMs));
 			}, timeoutMs);
@@ -309,6 +456,10 @@ export const execAsyncRemote = async (
 			.once("ready", () => {
 				conn.exec(command, (err, stream) => {
 					if (err) {
+						if (settled) {
+							return;
+						}
+						settled = true;
 						clearTimeout(timer);
 						conn.end();
 						onData?.(err.message);
@@ -323,6 +474,10 @@ export const execAsyncRemote = async (
 					}
 					stream
 						.on("close", (code: number | null | undefined, _signal: string) => {
+							if (settled) {
+								return;
+							}
+							settled = true;
 							clearTimeout(timer);
 							conn.end();
 							if (code === 0) {
@@ -355,6 +510,11 @@ export const execAsyncRemote = async (
 						});
 					if (options.input !== undefined) {
 						stream.on("error", (error: Error) => {
+							if (isEpipeError(error) || settled) {
+								return;
+							}
+							settled = true;
+							clearTimeout(timer);
 							conn.end();
 							reject(error);
 						});
@@ -363,6 +523,10 @@ export const execAsyncRemote = async (
 				});
 			})
 			.on("error", (err) => {
+				if (settled) {
+					return;
+				}
+				settled = true;
 				clearTimeout(timer);
 				conn.end();
 				if (err.level === "client-authentication") {

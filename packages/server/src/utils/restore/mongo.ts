@@ -2,6 +2,7 @@ import type { apiRestoreBackup } from "@dokploy/server/db/schema";
 import type { Destination } from "@dokploy/server/services/destination";
 import type { Mongo } from "@dokploy/server/services/mongo";
 import type { z } from "zod";
+import { ensureAge, isAgeBackupFile } from "../backups/age";
 import {
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
@@ -17,18 +18,28 @@ export const restoreMongoBackup = async (
 	destination: Destination,
 	backupInput: z.infer<typeof apiRestoreBackup>,
 	emit: (log: string) => void,
+	ageSecretKey?: string,
 ) => {
 	try {
 		const { appName, databasePassword, databaseUser, serverId } = mongo;
 
 		const { objectPath } = normalizeRestoreBackupFile(backupInput.backupFile, [
 			".bson.gz",
+			".bson.gz.age",
 		]);
+		const encrypted = isAgeBackupFile(objectPath);
+		if (encrypted && !ageSecretKey) {
+			throw new Error(
+				"Decryption key is required to restore an encrypted backup",
+			);
+		}
 		const safeDestination = await assertRcloneS3DestinationAllowed(destination);
 		const backupPath = getRcloneS3Destination(safeDestination, objectPath);
-		const rcloneCommand = buildRcloneS3Command("copy", safeDestination, [
-			backupPath,
-		]);
+		const rcloneCommand = buildRcloneS3Command(
+			encrypted ? "cat" : "copyto",
+			safeDestination,
+			[backupPath],
+		);
 
 		const command = getRestoreCommand({
 			appName,
@@ -41,15 +52,26 @@ export const restoreMongoBackup = async (
 			restoreType: "database",
 			rcloneCommand,
 			backupFile: objectPath,
+			encrypted,
 		});
 
 		emit("Starting restore...");
 		emit(`Restoring database: ${backupInput.databaseName} from ${objectPath}`);
 
+		if (encrypted && serverId) {
+			emit("Ensuring age is installed on remote server...");
+			await ensureAge(serverId, emit);
+		}
+
 		if (serverId) {
-			await execAsyncRemote(serverId, command);
+			await execAsyncRemote(
+				serverId,
+				command,
+				undefined,
+				encrypted ? { input: ageSecretKey } : undefined,
+			);
 		} else {
-			await execAsync(command);
+			await execAsync(command, encrypted ? { input: ageSecretKey } : undefined);
 		}
 
 		emit("Restore completed successfully!");

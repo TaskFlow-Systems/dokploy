@@ -138,6 +138,35 @@ RUN apt-get update \
     && install -m 0755 "/tmp/rclone-v${RCLONE_VERSION}-linux-amd64/rclone" /usr/bin/rclone \
     && rm -rf /tmp/rclone.zip "/tmp/rclone-v${RCLONE_VERSION}-linux-amd64" /var/lib/apt/lists/*
 
+# Install age from official static releases (Debian 13 ships 1.2.1 without PQ support).
+# Keep unpacked binaries for both amd64 and arm64 so the panel can upload the
+# matching binary to remote servers over SSH if GitHub is unreachable.
+ARG AGE_VERSION=1.4.0
+ARG AGE_SHA256_AMD64=63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+ARG AGE_SHA256_ARM64=2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436
+RUN set -eu; \
+    host_arch="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"; \
+    for arch in amd64 arm64; do \
+        case "$arch" in \
+            amd64) sum="$AGE_SHA256_AMD64" ;; \
+            arm64) sum="$AGE_SHA256_ARM64" ;; \
+        esac; \
+        github-release-asset FiloSottile/age "v${AGE_VERSION}" "age-v${AGE_VERSION}-linux-${arch}.tar.gz" "/tmp/age-${arch}.tar.gz"; \
+        echo "${sum}  /tmp/age-${arch}.tar.gz" | sha256sum -c -; \
+        mkdir -p "/tmp/age-${arch}" "/usr/local/lib/dokploy/age/${arch}"; \
+        tar -xzf "/tmp/age-${arch}.tar.gz" -C "/tmp/age-${arch}" age/age age/age-keygen age/age-inspect age/LICENSE; \
+        install -m 0755 "/tmp/age-${arch}/age/age" "/usr/local/lib/dokploy/age/${arch}/age"; \
+        sha256sum "/usr/local/lib/dokploy/age/${arch}/age" | cut -d ' ' -f 1 > "/usr/local/lib/dokploy/age/${arch}/age.sha256"; \
+        if [ "$arch" = "$host_arch" ]; then \
+            install -m 0755 "/tmp/age-${arch}/age/age" /usr/local/bin/age; \
+            install -m 0755 "/tmp/age-${arch}/age/age-keygen" /usr/local/bin/age-keygen; \
+            install -m 0755 "/tmp/age-${arch}/age/age-inspect" /usr/local/bin/age-inspect; \
+            install -D -m 0644 "/tmp/age-${arch}/age/LICENSE" /usr/local/lib/dokploy/age/LICENSE; \
+        fi; \
+        rm -rf "/tmp/age-${arch}" "/tmp/age-${arch}.tar.gz"; \
+    done; \
+    [ -x /usr/local/bin/age ] && /usr/local/bin/age --version
+
 # Install Nixpacks and tsx
 
 ARG NIXPACKS_VERSION=1.41.0

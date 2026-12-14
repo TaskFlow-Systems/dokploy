@@ -19,6 +19,7 @@ const UPDATABLE_COMPONENTS = [
 	"docker",
 	"traefik",
 	"rclone",
+	"age",
 	"nixpacks",
 	"railpack",
 	"buildpacks",

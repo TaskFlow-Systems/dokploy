@@ -689,6 +689,7 @@ describe("backup restore route boundary", () => {
 			safeDestination,
 			safePostgresInput,
 			expect.any(Function),
+			undefined,
 		);
 	});
 
@@ -730,6 +731,7 @@ describe("backup restore route boundary", () => {
 			safeDestination,
 			input.backupFile,
 			expect.any(Function),
+			undefined,
 		);
 	});
 
@@ -815,6 +817,7 @@ describe("backup restore route boundary", () => {
 			safeDestination,
 			input.backupFile,
 			expect.any(Function),
+			undefined,
 		);
 	});
 
@@ -892,7 +895,7 @@ describe("backup restore route boundary", () => {
 				]),
 			);
 			expect(args[args.indexOf("--include") + 1]).toBe(
-				"webserver-backup-*.zip",
+				"{webserver-backup-*.zip,webserver-backup-*.zip.age}",
 			);
 		});
 
@@ -1287,6 +1290,22 @@ describe("backup restore command safety", () => {
 		).toThrow("Unexpected backup archive member");
 	});
 
+	it("allows root auth-secret and encryption-secret entries in web-server archives", () => {
+		expect(() =>
+			validateWebServerArchiveMembers([
+				"database.sql",
+				"auth-secret",
+				"encryption-secret",
+				"filesystem/",
+				"filesystem/config.json",
+			]),
+		).not.toThrow();
+
+		expect(() =>
+			validateWebServerArchiveMembers(["database.sql", "nested/auth-secret"]),
+		).toThrow("Unexpected backup archive member");
+	});
+
 	it("validates web-server backup archives before unzip extraction", async () => {
 		mocks.execAsync.mockImplementation(async (command: string) => {
 			if (command.includes("ls -la")) {
@@ -1493,6 +1512,40 @@ describe("backup restore command safety", () => {
 		expect(copyToCommand).not.toMatch(
 			/\/dokploy-restore-[^/\s]+\/dokploy\/prefix\/webserver-backup-2026-06-22\.zip/,
 		);
+	});
+
+	it("accepts .zip.age in panel backup listing and rejects .age restore without a key", async () => {
+		mocks.execAsync.mockResolvedValueOnce({
+			stdout: JSON.stringify([
+				{
+					Name: "webserver-backup-2026-12-14.zip.age",
+					Path: "sched-a/webserver-backup-2026-12-14.zip.age",
+					IsDir: false,
+					Size: 2048,
+					ModTime: "2026-12-14T00:00:00Z",
+				},
+			]),
+		});
+		const files = await createCaller("owner").listBackupFiles({
+			destinationId: "destination-1",
+			search: "",
+			webServerBackups: true,
+		});
+		expect(files.map((f) => f.Name)).toEqual([
+			"webserver-backup-2026-12-14.zip.age",
+		]);
+		const listCmd = String(
+			mocks.execAsync.mock.calls.at(-1)?.[0] ?? "",
+		).replace(/\\/g, "");
+		expect(listCmd).toContain("webserver-backup-*.zip.age");
+
+		await expect(
+			restoreWebServerBackup(
+				safeDestination as never,
+				"dokploy/prefix/webserver-backup-2026-12-14.zip.age",
+				emit,
+			),
+		).rejects.toThrow("Decryption key is required");
 	});
 });
 

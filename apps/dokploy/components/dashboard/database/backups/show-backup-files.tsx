@@ -112,6 +112,20 @@ export const ShowBackupFiles = ({ backupId }: Props) => {
 								{files.map((file) => (
 									<TableRow key={file.Name}>
 										<TableCell className="font-medium break-all whitespace-normal">
+											{file.Name.endsWith(".age") && (
+												<TooltipProvider delayDuration={0}>
+													<Tooltip>
+														<TooltipTrigger asChild>
+															<Lock className="mr-1.5 inline size-3.5 align-[-2px] text-muted-foreground" />
+														</TooltipTrigger>
+														<TooltipContent className="max-w-xs">
+															Encrypted with age. Paste your private key in
+															Restore, or decrypt a downloaded file manually
+															with: age -d -i key.txt -o output {file.Name}
+														</TooltipContent>
+													</Tooltip>
+												</TooltipProvider>
+											)}
 											{file.Name.endsWith(".bin") && (
 												<TooltipProvider delayDuration={0}>
 													<Tooltip>
