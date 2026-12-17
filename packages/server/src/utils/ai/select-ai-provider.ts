@@ -13,6 +13,7 @@ import {
 	isBlockedCloudHost,
 	normalizeHostname,
 } from "@dokploy/server/utils/url/network";
+import type { LanguageModel } from "ai";
 import { createOllama } from "ai-sdk-ollama";
 
 type NormalizeAIProviderUrlOptions = {
@@ -148,7 +149,10 @@ const aiProviderFetch = async (
 	return response as unknown as Response;
 };
 
-export function selectAIProvider(config: { apiUrl: string; apiKey: string }) {
+export function selectAIProvider(config: {
+	apiUrl: string;
+	apiKey: string;
+}): (modelId: string) => LanguageModel {
 	const apiUrl = normalizeAIProviderApiUrl(config.apiUrl);
 	const providerName = getProviderName(apiUrl);
 
