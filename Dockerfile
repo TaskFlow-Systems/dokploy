@@ -192,7 +192,7 @@ RUN mise_arch="$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')" \
     && rm /tmp/mise.tar.gz
 
 # Install buildpacks
-COPY --from=buildpacksio/pack:0.40.11 /usr/local/bin/pack /usr/local/bin/pack
+COPY --from=buildpacksio/pack:0.41.0 /usr/local/bin/pack /usr/local/bin/pack
 
 EXPOSE 3000
 
