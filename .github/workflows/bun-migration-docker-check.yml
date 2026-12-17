@@ -52,6 +52,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
         with:
+          driver: docker
           cleanup: false
 
       - name: Prepare production env file
@@ -75,6 +76,8 @@ jobs:
 
       - name: Smoke main image
         run: |
+          docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' dokploy-bun-check:main | grep -qx 'DOKPLOY_OFFICIAL_VERSION=ci-bun-check'
+          docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' dokploy-bun-check:main | grep -qx 'DOKPLOY_FORK_VERSION=ci-bun-check'
           docker run --rm --entrypoint bun dokploy-bun-check:main --version
           docker run --rm --entrypoint sh dokploy-bun-check:main -lc '
             test -f /app/packages/server/dist/index.js
@@ -241,6 +244,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
         with:
+          driver: docker
           cleanup: false
 
       - name: Prepare production env file

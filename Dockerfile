@@ -59,10 +59,6 @@ RUN --mount=type=cache,id=bun,target=/root/.bun/install/cache \
     && mkdir -p packages/server/node_modules
 
 FROM deps AS build
-ARG DOKPLOY_OFFICIAL_VERSION=v0.29.8
-ARG DOKPLOY_FORK_VERSION=off_v0.29.8/Fork_local
-ENV DOKPLOY_OFFICIAL_VERSION=$DOKPLOY_OFFICIAL_VERSION
-ENV DOKPLOY_FORK_VERSION=$DOKPLOY_FORK_VERSION
 
 # Install dependencies
 RUN --mount=type=cache,id=bun,target=/root/.bun/install/cache bun install --frozen-lockfile
@@ -82,11 +78,7 @@ FROM base AS dokploy
 WORKDIR /app
 
 # Set production
-ARG DOKPLOY_OFFICIAL_VERSION=v0.29.8
-ARG DOKPLOY_FORK_VERSION=off_v0.29.8/Fork_local
 ENV NODE_ENV=production
-ENV DOKPLOY_OFFICIAL_VERSION=$DOKPLOY_OFFICIAL_VERSION
-ENV DOKPLOY_FORK_VERSION=$DOKPLOY_FORK_VERSION
 
 # Recommends would add systemd, dbus and X11 libraries; the packages the panel
 # calls are listed instead: openssh-client for git over SSH and ssh-keyscan,
@@ -193,6 +185,12 @@ RUN mise_arch="$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')" \
 
 # Install buildpacks
 COPY --from=buildpacksio/pack:0.41.0 /usr/local/bin/pack /usr/local/bin/pack
+
+# Runtime-only version metadata: declared late so per-commit values do not invalidate earlier layers.
+ARG DOKPLOY_OFFICIAL_VERSION=v0.29.8
+ARG DOKPLOY_FORK_VERSION=off_v0.29.8/Fork_local
+ENV DOKPLOY_OFFICIAL_VERSION=$DOKPLOY_OFFICIAL_VERSION
+ENV DOKPLOY_FORK_VERSION=$DOKPLOY_FORK_VERSION
 
 EXPOSE 3000
 
