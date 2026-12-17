@@ -2,7 +2,7 @@
 # Debian 13: Debian 12 leaves the critical zlib1g CVE-2023-45853 and dozens of
 # high findings unfixed. The tag is pinned to its multi-arch index digest, the
 # same in every Dockerfile (component-versions-sync.test.ts).
-FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS base
+FROM node:26.15.1-trixie-slim@sha256:4c639e467eb49f2898bf18c790355d70dbc50d4b179af2370e202e30e57d96bf AS base
 ENV BUN_INSTALL="/root/.bun"
 ENV PATH="$BUN_INSTALL/bin:$PATH"
 # Bun, Nixpacks and Railpack come from GitHub releases; the script falls back to
