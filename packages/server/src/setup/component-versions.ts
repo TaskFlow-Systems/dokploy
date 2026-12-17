@@ -3,9 +3,9 @@
 // values; apps/dokploy/__test__/server/component-versions-sync.test.ts fails
 // when they drift from this object.
 export const PINNED_VERSIONS = {
-	node: "26.15.0",
+	node: "26.15.1",
 	docker: "29.10.2",
-	traefik: "3.7.22",
+	traefik: "3.7.23",
 	postgres: "18.7",
 	redis: "8.10.5",
 	nixpacks: "1.41.0",
