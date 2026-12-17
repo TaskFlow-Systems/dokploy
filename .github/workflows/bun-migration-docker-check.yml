@@ -31,6 +31,16 @@ on:
 permissions:
   contents: read
 
+# Cancel superseded PR runs; key non-PR runs by run_id so workflow_dispatch
+# checks (including manual runs on AgentHits-Dev) never cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  DOCKER_BUILD_SUMMARY: "false"
+  DOCKER_BUILD_RECORD_UPLOAD: "false"
+
 jobs:
   main-image-smoke:
     runs-on: ubuntu-24.04
@@ -38,8 +48,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # Ephemeral GitHub-hosted runner is discarded after the job; skip buildx rm.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          cleanup: false
 
       - name: Prepare production env file
         run: |
@@ -224,8 +237,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # Ephemeral GitHub-hosted runner is discarded after the job; skip buildx rm.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          cleanup: false
 
       - name: Prepare production env file
         run: |
