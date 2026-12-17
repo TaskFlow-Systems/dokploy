@@ -27,12 +27,12 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.9",
-		"@types/node": "^26.6.11",
+		"@types/node": "^26.6.12",
 		"dotenv": "^18.0.10",
 		"esbuild": "^0.28.2",
 		"lint-staged": "^17.7.0",
 		"node-gyp": "^13.1.0",
-		"tsx": "^4.23.15"
+		"tsx": "^4.23.16"
 	},
 	"packageManager": "bun@1.4.5",
 	"engines": {
