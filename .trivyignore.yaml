@@ -20,120 +20,87 @@ vulnerabilities:
       - pkg:deb/debian/passwd@4.17.4-2
     statement: postgres 18.7 (rebuilt 2026-12-16, no 18.8 tag yet; rechecked 2026-12-17) ships shadow 1:4.17.4-2; Debian's fix 1:4.17.5-0+deb13u1 waits for its next rebuild. Images built here take it through apt-get upgrade, so the entry matches only the old version.
     expired_at: 2027-01-04
-  # OpenSSL and BusyBox in the Alpine-based Traefik and Redis images. The
-  # entries match only the old package versions, so a rebuilt image drops them.
-  - id: CVE-2026-107494
-    purls:
-      - pkg:apk/alpine/libcrypto3@3.5.9-r0 # temporary until PR #327 (traefik v3.7.22)
-      - pkg:apk/alpine/libssl3@3.5.9-r0 # temporary until PR #327 (traefik v3.7.22)
-    statement: "Temporary until PR #327 merges. traefik v3.7.20 ships OpenSSL 3.5.9-r0 (fix 3.5.10-r0); traefik v3.7.22 (in PR #327) already fixes it (rechecked 2026-12-17)."
-    expired_at: 2027-01-04
-  - id: CVE-2026-124709
-    purls:
-      - pkg:apk/alpine/libcrypto3@3.5.9-r0 # temporary until PR #327 (traefik v3.7.22)
-      - pkg:apk/alpine/libssl3@3.5.9-r0 # temporary until PR #327 (traefik v3.7.22)
-    statement: "Temporary until PR #327 merges. traefik v3.7.20 ships OpenSSL 3.5.9-r0 (fix 3.5.9-r2 on Alpine 3.24); traefik v3.7.22 (in PR #327) already fixes it (rechecked 2026-12-17)."
-    expired_at: 2027-01-04
+  # BusyBox in the Alpine-based Redis image. The entries match only the old
+  # package version, so a rebuilt image drops them.
   - id: CVE-2026-140044
     purls:
-      - pkg:apk/alpine/busybox@1.37.0-r31 # temporary until PR #327 (traefik v3.7.22)
-      - pkg:apk/alpine/busybox-binsh@1.37.0-r31 # temporary until PR #327 (traefik v3.7.22)
-      - pkg:apk/alpine/ssl_client@1.37.0-r31 # temporary until PR #327 (traefik v3.7.22)
       - pkg:apk/alpine/busybox@1.37.0-r30
       - pkg:apk/alpine/busybox-binsh@1.37.0-r30
       - pkg:apk/alpine/ssl_client@1.37.0-r30
-    statement: "traefik v3.7.20 ships BusyBox 1.37.0-r31 (fix r32; temporary until PR #327 bumps to v3.7.22). redis 8.10.4-alpine (and 8.10.5-alpine in PR #327, rechecked 2026-12-17) ships BusyBox 1.37.0-r30 (fix r31) and awaits a newer Alpine rebuild."
+    statement: "redis 8.10.5-alpine (rechecked 2026-12-17) ships BusyBox 1.37.0-r30 (fix r31) and awaits a newer Alpine rebuild."
     expired_at: 2027-01-04
   - id: CVE-2026-38754
     purls:
-      - pkg:apk/alpine/busybox@1.37.0-r31 # temporary until PR #327 (traefik v3.7.22)
-      - pkg:apk/alpine/busybox-binsh@1.37.0-r31 # temporary until PR #327 (traefik v3.7.22)
-      - pkg:apk/alpine/ssl_client@1.37.0-r31 # temporary until PR #327 (traefik v3.7.22)
       - pkg:apk/alpine/busybox@1.37.0-r30
       - pkg:apk/alpine/busybox-binsh@1.37.0-r30
       - pkg:apk/alpine/ssl_client@1.37.0-r30
-    statement: "traefik v3.7.20 ships BusyBox 1.37.0-r31 (fix r33; temporary until PR #327 bumps to v3.7.22). redis 8.10.4-alpine (and 8.10.5-alpine in PR #327, rechecked 2026-12-17) ships BusyBox 1.37.0-r30 (fix r32) and awaits a newer Alpine rebuild."
+    statement: "redis 8.10.5-alpine (rechecked 2026-12-17) ships BusyBox 1.37.0-r30 (fix r32) and awaits a newer Alpine rebuild."
     expired_at: 2027-01-04
   # Go 1.26.12 / 1.27.5 stdlib and golang.org/x/net 0.64.0 wave (rechecked
-  # 2026-12-17). docker, rclone and traefik stdlib entries are temporary until
-  # PR #327 merges; railpack 0.46.1 awaits a dedicated PR (default migration +
+  # 2026-12-17). railpack 0.46.1 awaits a dedicated PR (default migration +
   # mise bump, and still uses x/net 0.63.0).
   - id: CVE-2026-97044
     paths:
-      - usr/bin/docker # temporary until PR #327 (docker 29.10.2)
-      - usr/bin/rclone # stdlib fixed in PR #327 (rclone 1.76.1); x/net 0.62.0 awaits upstream
+      - usr/bin/rclone # stdlib fixed in rclone 1.76.1; x/net 0.62.0 awaits upstream
       - usr/libexec/docker/cli-plugins/docker-buildx
       - usr/libexec/docker/cli-plugins/docker-compose
       - usr/local/bin/age
       - usr/local/lib/dokploy/age/amd64/age
       - usr/local/lib/dokploy/age/arm64/age
       - usr/local/bin/railpack
-      - usr/local/bin/traefik # stdlib fixed in PR #327 (traefik v3.7.22); x/net 0.63.0 awaits upstream
-    statement: "Fix is Go 1.26.12/1.27.5 (stdlib) and golang.org/x/net 0.64.0 (rechecked 2026-12-17). docker (29.10.2), rclone stdlib (1.76.1) and traefik stdlib (v3.7.22) are temporary until PR #327 merges; rclone 1.76.1 (x/net 0.62.0), traefik v3.7.22/v3.8.2 (x/net 0.63.0), buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack 0.46.1 still uses x/net 0.63.0 and awaits a dedicated migration PR."
+      - usr/local/bin/traefik # stdlib fixed in traefik v3.7.22; x/net 0.63.0 awaits upstream
+    statement: "Fix is Go 1.26.12/1.27.5 (stdlib) and golang.org/x/net 0.64.0 (rechecked 2026-12-17). rclone 1.76.1 (x/net 0.62.0), traefik v3.7.22/v3.8.2 (x/net 0.63.0), buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack 0.46.1 still uses x/net 0.63.0 and awaits a dedicated migration PR."
     expired_at: 2027-01-04
   - id: CVE-2026-97047
     paths:
-      - usr/bin/docker # temporary until PR #327 (docker 29.10.2)
-      - usr/bin/rclone # stdlib fixed in PR #327 (rclone 1.76.1); x/net 0.62.0 awaits upstream
+      - usr/bin/rclone # stdlib fixed in rclone 1.76.1; x/net 0.62.0 awaits upstream
       - usr/libexec/docker/cli-plugins/docker-buildx
       - usr/libexec/docker/cli-plugins/docker-compose
       - usr/local/bin/age
       - usr/local/lib/dokploy/age/amd64/age
       - usr/local/lib/dokploy/age/arm64/age
       - usr/local/bin/railpack
-      - usr/local/bin/traefik # stdlib fixed in PR #327 (traefik v3.7.22); x/net 0.63.0 awaits upstream
-    statement: "Fix is Go 1.26.12/1.27.5 (stdlib) and golang.org/x/net 0.64.0 (rechecked 2026-12-17). docker (29.10.2), rclone stdlib (1.76.1) and traefik stdlib (v3.7.22) are temporary until PR #327 merges; rclone 1.76.1 (x/net 0.62.0), traefik v3.7.22/v3.8.2 (x/net 0.63.0), buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack 0.46.1 still uses x/net 0.63.0 and awaits a dedicated migration PR."
+      - usr/local/bin/traefik # stdlib fixed in traefik v3.7.22; x/net 0.63.0 awaits upstream
+    statement: "Fix is Go 1.26.12/1.27.5 (stdlib) and golang.org/x/net 0.64.0 (rechecked 2026-12-17). rclone 1.76.1 (x/net 0.62.0), traefik v3.7.22/v3.8.2 (x/net 0.63.0), buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack 0.46.1 still uses x/net 0.63.0 and awaits a dedicated migration PR."
     expired_at: 2027-01-04
   - id: CVE-2026-97048
     paths:
-      - usr/bin/docker # temporary until PR #327 (docker 29.10.2)
-      - usr/bin/rclone # temporary until PR #327 (rclone 1.76.1)
       - usr/libexec/docker/cli-plugins/docker-buildx
       - usr/libexec/docker/cli-plugins/docker-compose
       - usr/local/bin/age
       - usr/local/lib/dokploy/age/amd64/age
       - usr/local/lib/dokploy/age/arm64/age
       - usr/local/bin/railpack
-      - usr/local/bin/traefik # temporary until PR #327 (traefik v3.7.22)
-    statement: "Fix is Go 1.26.12/1.27.5 stdlib (rechecked 2026-12-17). docker (29.10.2), rclone (1.76.1) and traefik (v3.7.22) are temporary until PR #327 merges; buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack 0.44.0 awaits a dedicated migration PR."
+    statement: "Fix is Go 1.26.12/1.27.5 stdlib (rechecked 2026-12-17). buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack 0.44.0 awaits a dedicated migration PR."
     expired_at: 2027-01-04
   - id: CVE-2026-97049
     paths:
-      - usr/bin/docker # temporary until PR #327 (docker 29.10.2)
-      - usr/bin/rclone # temporary until PR #327 (rclone 1.76.1)
       - usr/libexec/docker/cli-plugins/docker-buildx
       - usr/libexec/docker/cli-plugins/docker-compose
       - usr/local/bin/age
       - usr/local/lib/dokploy/age/amd64/age
       - usr/local/lib/dokploy/age/arm64/age
       - usr/local/bin/railpack
-      - usr/local/bin/traefik # temporary until PR #327 (traefik v3.7.22)
-    statement: "Fix is Go 1.26.12/1.27.5 stdlib (rechecked 2026-12-17). docker (29.10.2), rclone (1.76.1) and traefik (v3.7.22) are temporary until PR #327 merges; buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack 0.44.0 awaits a dedicated migration PR."
+    statement: "Fix is Go 1.26.12/1.27.5 stdlib (rechecked 2026-12-17). buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack 0.44.0 awaits a dedicated migration PR."
     expired_at: 2027-01-04
   - id: CVE-2026-97050
     paths:
-      - usr/bin/docker # temporary until PR #327 (docker 29.10.2)
-      - usr/bin/rclone # temporary until PR #327 (rclone 1.76.1)
       - usr/libexec/docker/cli-plugins/docker-buildx
       - usr/libexec/docker/cli-plugins/docker-compose
       - usr/local/bin/age
       - usr/local/lib/dokploy/age/amd64/age
       - usr/local/lib/dokploy/age/arm64/age
-      - usr/local/bin/traefik # temporary until PR #327 (traefik v3.7.22)
-    statement: "Fix is Go 1.27.5 stdlib (affects Go 1.27.x only, rechecked 2026-12-17). docker (29.10.2), rclone (1.76.1) and traefik (v3.7.22) are temporary until PR #327 merges; buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases."
+    statement: "Fix is Go 1.27.5 stdlib (affects Go 1.27.x only, rechecked 2026-12-17). buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases."
     expired_at: 2027-01-04
   - id: CVE-2026-97053
     paths:
-      - usr/bin/docker # temporary until PR #327 (docker 29.10.2)
-      - usr/bin/rclone # temporary until PR #327 (rclone 1.76.1)
       - usr/libexec/docker/cli-plugins/docker-buildx
       - usr/libexec/docker/cli-plugins/docker-compose
       - usr/local/bin/age
       - usr/local/lib/dokploy/age/amd64/age
       - usr/local/lib/dokploy/age/arm64/age
       - usr/local/bin/railpack
-      - usr/local/bin/traefik # temporary until PR #327 (traefik v3.7.22)
-    statement: "Fix is Go 1.26.12/1.27.5 stdlib (rechecked 2026-12-17). docker (29.10.2), rclone (1.76.1) and traefik (v3.7.22) are temporary until PR #327 merges; buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack 0.44.0 awaits a dedicated migration PR."
+    statement: "Fix is Go 1.26.12/1.27.5 stdlib (rechecked 2026-12-17). buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack 0.44.0 awaits a dedicated migration PR."
     expired_at: 2027-01-04
   - id: CVE-2026-111943
     paths:
