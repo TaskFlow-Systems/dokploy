@@ -198,7 +198,7 @@ describe.skipIf(!dockerAvailable)("keepLatestNBackups with real rclone", () => {
 		const password = getRcloneFlags(destination, ":crypt:x")
 			.find((flag) => flag.startsWith("--crypt-password="))
 			?.replace("--crypt-password=", "");
-		expect(runRclone(`rclone reveal ${password}`).toString().trim()).toBe(
+		expect(runRclone(`rclone reveal -- ${password}`).toString().trim()).toBe(
 			destination.encryptionKey,
 		);
 	}, 120_000);
