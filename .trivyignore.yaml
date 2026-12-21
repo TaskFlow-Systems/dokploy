@@ -7,37 +7,41 @@ vulnerabilities:
   - id: CVE-2026-17106
     paths:
       - usr/libexec/docker/cli-plugins/docker-buildx
-    statement: buildx 0.39.1, the latest release (rechecked 2026-12-17; master has 0.3.0, unreleased), still uses moby/go-archive 0.2.0; the fix is in 0.3.0.
+    statement: buildx 0.39.1, the latest release (rechecked 2026-12-20; master has 0.3.0, unreleased), still uses moby/go-archive 0.2.0; the fix is in 0.3.0.
     expired_at: 2027-01-04
   - id: CVE-2026-78661
     paths:
       - usr/libexec/docker/cli-plugins/docker-compose
-    statement: docker-compose 5.8.1, the latest release (rechecked 2026-12-17, main too), still uses golang.org/x/net 0.60.0; the fix is in 0.62.0. pack moved to 0.41.0 (x/net 0.65.0) and is no longer listed here.
+    statement: docker-compose 5.8.1, the latest release (rechecked 2026-12-20, main too), still uses golang.org/x/net 0.60.0; the fix is in 0.62.0. pack moved to 0.41.0 (x/net 0.65.0) and is no longer listed here.
     expired_at: 2027-01-04
-  - id: CVE-2026-150246
+  # BusyBox in the Alpine-based Redis and Traefik images. The entries match
+  # only the old package version, so a rebuilt image drops them.
+  - id: CVE-2026-124747
     purls:
-      - pkg:deb/debian/login.defs@4.17.4-2
-      - pkg:deb/debian/passwd@4.17.4-2
-    statement: postgres 18.7 (rebuilt 2026-12-16, no 18.8 tag yet; rechecked 2026-12-17) ships shadow 1:4.17.4-2; Debian's fix 1:4.17.5-0+deb13u1 waits for its next rebuild. Images built here take it through apt-get upgrade, so the entry matches only the old version.
+      - pkg:apk/alpine/busybox@1.37.0-r30
+      - pkg:apk/alpine/busybox-binsh@1.37.0-r30
+      - pkg:apk/alpine/ssl_client@1.37.0-r30
+      - pkg:apk/alpine/busybox@1.38.0-r9
+      - pkg:apk/alpine/busybox-binsh@1.38.0-r9
+      - pkg:apk/alpine/ssl_client@1.38.0-r9
+    statement: "redis 8.10.5-alpine (Alpine 3.23, built 2026-12-08) ships BusyBox 1.37.0-r30 (fix r34) and traefik v3.7.23 (Alpine 3.25, built 2026-12-17, the latest 3.7 patch) ships 1.38.0-r9 (fix r12); both await a newer Alpine rebuild (rechecked 2026-12-20)."
     expired_at: 2027-01-04
-  # BusyBox in the Alpine-based Redis image. The entries match only the old
-  # package version, so a rebuilt image drops them.
   - id: CVE-2026-140044
     purls:
       - pkg:apk/alpine/busybox@1.37.0-r30
       - pkg:apk/alpine/busybox-binsh@1.37.0-r30
       - pkg:apk/alpine/ssl_client@1.37.0-r30
-    statement: "redis 8.10.5-alpine (rechecked 2026-12-17) ships BusyBox 1.37.0-r30 (fix r31) and awaits a newer Alpine rebuild."
+    statement: "redis 8.10.5-alpine (rechecked 2026-12-20) ships BusyBox 1.37.0-r30 (fix r31) and awaits a newer Alpine rebuild."
     expired_at: 2027-01-04
   - id: CVE-2026-38754
     purls:
       - pkg:apk/alpine/busybox@1.37.0-r30
       - pkg:apk/alpine/busybox-binsh@1.37.0-r30
       - pkg:apk/alpine/ssl_client@1.37.0-r30
-    statement: "redis 8.10.5-alpine (rechecked 2026-12-17) ships BusyBox 1.37.0-r30 (fix r32) and awaits a newer Alpine rebuild."
+    statement: "redis 8.10.5-alpine (rechecked 2026-12-20) ships BusyBox 1.37.0-r30 (fix r32) and awaits a newer Alpine rebuild."
     expired_at: 2027-01-04
   # Go 1.26.12 / 1.27.5 stdlib and golang.org/x/net 0.64.0 wave (rechecked
-  # 2026-12-17). railpack stays pinned at 0.44.0: latest 0.46.1 still uses
+  # 2026-12-20). railpack stays pinned at 0.44.0: latest 0.46.1 still uses
   # Go 1.26.11 and golang.org/x/net 0.63.0 (0/5 railpack CVEs fixed), so wait
   # for a release > 0.46.1 and a dedicated migration PR (default + mise bump).
   - id: CVE-2026-97044
@@ -49,7 +53,7 @@ vulnerabilities:
       - usr/local/lib/dokploy/age/amd64/age
       - usr/local/lib/dokploy/age/arm64/age
       - usr/local/bin/railpack
-    statement: "Fix is Go 1.26.12/1.27.5 (stdlib) and golang.org/x/net 0.64.0 (rechecked 2026-12-17). rclone 1.76.1 (x/net 0.62.0), buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack stays pinned at 0.44.0 because latest 0.46.1 still uses Go 1.26.11 and golang.org/x/net 0.63.0 (0/5 CVEs fixed) and awaits a release > 0.46.1 with a dedicated migration PR."
+    statement: "Fix is Go 1.26.12/1.27.5 (stdlib) and golang.org/x/net 0.64.0 (rechecked 2026-12-20). rclone 1.76.1 (x/net 0.62.0), buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack stays pinned at 0.44.0 because latest 0.46.1 still uses Go 1.26.11 and golang.org/x/net 0.63.0 (0/5 CVEs fixed) and awaits a release > 0.46.1 with a dedicated migration PR."
     expired_at: 2027-01-04
   - id: CVE-2026-97047
     paths:
@@ -60,7 +64,7 @@ vulnerabilities:
       - usr/local/lib/dokploy/age/amd64/age
       - usr/local/lib/dokploy/age/arm64/age
       - usr/local/bin/railpack
-    statement: "Fix is Go 1.26.12/1.27.5 (stdlib) and golang.org/x/net 0.64.0 (rechecked 2026-12-17). rclone 1.76.1 (x/net 0.62.0), buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack stays pinned at 0.44.0 because latest 0.46.1 still uses Go 1.26.11 and golang.org/x/net 0.63.0 (0/5 CVEs fixed) and awaits a release > 0.46.1 with a dedicated migration PR."
+    statement: "Fix is Go 1.26.12/1.27.5 (stdlib) and golang.org/x/net 0.64.0 (rechecked 2026-12-20). rclone 1.76.1 (x/net 0.62.0), buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack stays pinned at 0.44.0 because latest 0.46.1 still uses Go 1.26.11 and golang.org/x/net 0.63.0 (0/5 CVEs fixed) and awaits a release > 0.46.1 with a dedicated migration PR."
     expired_at: 2027-01-04
   - id: CVE-2026-97048
     paths:
@@ -70,7 +74,7 @@ vulnerabilities:
       - usr/local/lib/dokploy/age/amd64/age
       - usr/local/lib/dokploy/age/arm64/age
       - usr/local/bin/railpack
-    statement: "Fix is Go 1.26.12/1.27.5 stdlib (rechecked 2026-12-17). buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack stays pinned at 0.44.0 because latest 0.46.1 still uses Go 1.26.11 and golang.org/x/net 0.63.0 (0/5 CVEs fixed) and awaits a release > 0.46.1 with a dedicated migration PR."
+    statement: "Fix is Go 1.26.12/1.27.5 stdlib (rechecked 2026-12-20). buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack stays pinned at 0.44.0 because latest 0.46.1 still uses Go 1.26.11 and golang.org/x/net 0.63.0 (0/5 CVEs fixed) and awaits a release > 0.46.1 with a dedicated migration PR."
     expired_at: 2027-01-04
   - id: CVE-2026-97049
     paths:
@@ -80,7 +84,7 @@ vulnerabilities:
       - usr/local/lib/dokploy/age/amd64/age
       - usr/local/lib/dokploy/age/arm64/age
       - usr/local/bin/railpack
-    statement: "Fix is Go 1.26.12/1.27.5 stdlib (rechecked 2026-12-17). buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack stays pinned at 0.44.0 because latest 0.46.1 still uses Go 1.26.11 and golang.org/x/net 0.63.0 (0/5 CVEs fixed) and awaits a release > 0.46.1 with a dedicated migration PR."
+    statement: "Fix is Go 1.26.12/1.27.5 stdlib (rechecked 2026-12-20). buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack stays pinned at 0.44.0 because latest 0.46.1 still uses Go 1.26.11 and golang.org/x/net 0.63.0 (0/5 CVEs fixed) and awaits a release > 0.46.1 with a dedicated migration PR."
     expired_at: 2027-01-04
   - id: CVE-2026-97050
     paths:
@@ -89,7 +93,7 @@ vulnerabilities:
       - usr/local/bin/age
       - usr/local/lib/dokploy/age/amd64/age
       - usr/local/lib/dokploy/age/arm64/age
-    statement: "Fix is Go 1.27.5 stdlib (affects Go 1.27.x only, rechecked 2026-12-17). buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases."
+    statement: "Fix is Go 1.27.5 stdlib (affects Go 1.27.x only, rechecked 2026-12-20). buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases."
     expired_at: 2027-01-04
   - id: CVE-2026-97053
     paths:
@@ -99,33 +103,33 @@ vulnerabilities:
       - usr/local/lib/dokploy/age/amd64/age
       - usr/local/lib/dokploy/age/arm64/age
       - usr/local/bin/railpack
-    statement: "Fix is Go 1.26.12/1.27.5 stdlib (rechecked 2026-12-17). buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack stays pinned at 0.44.0 because latest 0.46.1 still uses Go 1.26.11 and golang.org/x/net 0.63.0 (0/5 CVEs fixed) and awaits a release > 0.46.1 with a dedicated migration PR."
+    statement: "Fix is Go 1.26.12/1.27.5 stdlib (rechecked 2026-12-20). buildx 0.39.1, docker-compose 5.8.1 and age v1.4.0 are the latest releases; railpack stays pinned at 0.44.0 because latest 0.46.1 still uses Go 1.26.11 and golang.org/x/net 0.63.0 (0/5 CVEs fixed) and awaits a release > 0.46.1 with a dedicated migration PR."
     expired_at: 2027-01-04
   - id: CVE-2026-111943
     paths:
       - usr/local/bin/age
       - usr/local/lib/dokploy/age/amd64/age
       - usr/local/lib/dokploy/age/arm64/age
-    statement: age v1.4.0, the latest release (2026-12-01, rechecked 2026-12-14), is built with Go 1.27.0; the fix is in Go 1.27.2/1.27.3. The image ships the official binary pinned by SHA-256, so it moves with the next age release.
-    expired_at: 2026-12-28
+    statement: age v1.4.0, the latest release (2026-12-01, rechecked 2026-12-20), is built with Go 1.27.0; the fix is in Go 1.27.2/1.27.3. The image ships the official binary pinned by SHA-256, so it moves with the next age release.
+    expired_at: 2027-01-04
   - id: CVE-2026-78667
     paths:
       - usr/local/bin/age
       - usr/local/lib/dokploy/age/amd64/age
       - usr/local/lib/dokploy/age/arm64/age
-    statement: age v1.4.0, the latest release (2026-12-01, rechecked 2026-12-14), is built with Go 1.27.0; the fix is in Go 1.27.2/1.27.3. The image ships the official binary pinned by SHA-256, so it moves with the next age release.
-    expired_at: 2026-12-28
+    statement: age v1.4.0, the latest release (2026-12-01, rechecked 2026-12-20), is built with Go 1.27.0; the fix is in Go 1.27.2/1.27.3. The image ships the official binary pinned by SHA-256, so it moves with the next age release.
+    expired_at: 2027-01-04
   - id: CVE-2026-78669
     paths:
       - usr/local/bin/age
       - usr/local/lib/dokploy/age/amd64/age
       - usr/local/lib/dokploy/age/arm64/age
-    statement: age v1.4.0, the latest release (2026-12-01, rechecked 2026-12-14), is built with Go 1.27.0; the fix is in Go 1.27.2/1.27.3. The image ships the official binary pinned by SHA-256, so it moves with the next age release.
-    expired_at: 2026-12-28
+    statement: age v1.4.0, the latest release (2026-12-01, rechecked 2026-12-20), is built with Go 1.27.0; the fix is in Go 1.27.2/1.27.3. The image ships the official binary pinned by SHA-256, so it moves with the next age release.
+    expired_at: 2027-01-04
   - id: CVE-2026-97031
     paths:
       - usr/local/bin/age
       - usr/local/lib/dokploy/age/amd64/age
       - usr/local/lib/dokploy/age/arm64/age
-    statement: age v1.4.0, the latest release (2026-12-01, rechecked 2026-12-14), is built with Go 1.27.0; the fix is in Go 1.27.2/1.27.3. The image ships the official binary pinned by SHA-256, so it moves with the next age release.
-    expired_at: 2026-12-28
+    statement: age v1.4.0, the latest release (2026-12-01, rechecked 2026-12-20), is built with Go 1.27.0; the fix is in Go 1.27.2/1.27.3. The image ships the official binary pinned by SHA-256, so it moves with the next age release.
+    expired_at: 2027-01-04
