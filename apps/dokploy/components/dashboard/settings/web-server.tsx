@@ -1,6 +1,7 @@
 import copy from "copy-to-clipboard";
 import { CopyIcon, ServerIcon } from "lucide-react";
 import { toast } from "sonner";
+import { AlertBlock } from "@/components/shared/alert-block";
 import {
 	Card,
 	CardContent,
@@ -21,6 +22,10 @@ export const WebServer = () => {
 
 	const { data: dokployVersionData } =
 		api.settings.getDokployVersionData.useQuery();
+
+	const { data: startupStatus } = api.settings.getStartupStatus.useQuery();
+	const failedStartupSteps =
+		startupStatus?.steps.filter((step) => step.status === "failed") ?? [];
 
 	return (
 		<div className="w-full">
@@ -43,6 +48,25 @@ export const WebServer = () => {
 						</CardDescription>
 					</CardHeader> */}
 					<CardContent className="px-3 sm:px-6 space-y-6 py-6 border-t">
+						{failedStartupSteps.length > 0 && (
+							<AlertBlock type="warning">
+								<span className="block font-medium">
+									{failedStartupSteps.length}{" "}
+									{failedStartupSteps.length === 1
+										? "startup step failed"
+										: "startup steps failed"}
+								</span>
+								{failedStartupSteps.map((step) => (
+									<span key={step.name} className="block mt-1">
+										<code className="font-mono">{step.name}</code>
+										{step.error ? `: ${step.error}` : ""}
+									</span>
+								))}
+								<span className="block mt-1 text-xs opacity-90">
+									Fix the underlying issue and reload the web server.
+								</span>
+							</AlertBlock>
+						)}
 						<div className="grid md:grid-cols-2 gap-4">
 							<ShowDokployActions />
 							<ShowTraefikActions />

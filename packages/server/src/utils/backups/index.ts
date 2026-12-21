@@ -14,6 +14,7 @@ import { cleanupAll } from "../docker/utils";
 import { sendDockerCleanupNotifications } from "../notifications/docker-cleanup";
 import { execAsync, execAsyncRemote } from "../process/execAsync";
 import { quoteShellArgument } from "../shell";
+import { formatStartupStepError } from "../startup/steps";
 import { redactRcloneCredentials } from "./redact";
 import {
 	assertRcloneS3DestinationAllowed,
@@ -26,68 +27,74 @@ import {
 	shouldRunBackupRetention,
 } from "./utils";
 
-export const initCronJobs = async () => {
-	console.log("Setting up cron jobs....");
-
+export const initPanelDockerCleanupCron = async () => {
 	const webServerSettings = await getWebServerSettings();
 
 	if (webServerSettings?.enableDockerCleanup) {
+		scheduleJob(
+			"docker-cleanup",
+			CLEANUP_CRON_JOB,
+			guardScheduledRun("docker-cleanup", async () => {
+				console.log(
+					`Docker Cleanup ${new Date().toLocaleString()}]  Running docker cleanup`,
+				);
+
+				await cleanupAll();
+
+				const owner = await db.query.member.findFirst({
+					where: eq(member.role, "owner"),
+				});
+				if (owner) {
+					notifyInBackground("docker cleanup", () =>
+						sendDockerCleanupNotifications(owner.organizationId),
+					);
+				}
+			}),
+		);
+	}
+};
+
+export const initServerDockerCleanupCrons = async () => {
+	const servers = await getAllServers();
+	const enabledServers = servers.filter((server) => server.enableDockerCleanup);
+	const errors: unknown[] = [];
+
+	for (const server of enabledServers) {
+		const { serverId, name, organizationId } = server;
 		try {
 			scheduleJob(
-				"docker-cleanup",
+				serverId,
 				CLEANUP_CRON_JOB,
-				guardScheduledRun("docker-cleanup", async () => {
+				guardScheduledRun(serverId, async () => {
 					console.log(
-						`Docker Cleanup ${new Date().toLocaleString()}]  Running docker cleanup`,
+						`SERVER-BACKUP[${new Date().toLocaleString()}] Running Cleanup ${name}`,
 					);
 
-					await cleanupAll();
+					await cleanupAll(serverId);
 
-					const owner = await db.query.member.findFirst({
-						where: eq(member.role, "owner"),
-					});
-					if (owner) {
-						notifyInBackground("docker cleanup", () =>
-							sendDockerCleanupNotifications(owner.organizationId),
-						);
-					}
+					notifyInBackground("docker cleanup", () =>
+						sendDockerCleanupNotifications(
+							organizationId,
+							`Docker cleanup for Server ${name} (${serverId})`,
+						),
+					);
 				}),
 			);
 		} catch (error) {
-			console.error("[Backup] Docker Cleanup Error", error);
+			console.error(`[Backup] ${error}`);
+			errors.push(error);
 		}
 	}
 
-	const servers = await getAllServers();
-
-	for (const server of servers) {
-		const { serverId, enableDockerCleanup, name, organizationId } = server;
-		if (enableDockerCleanup) {
-			try {
-				scheduleJob(
-					serverId,
-					CLEANUP_CRON_JOB,
-					guardScheduledRun(serverId, async () => {
-						console.log(
-							`SERVER-BACKUP[${new Date().toLocaleString()}] Running Cleanup ${name}`,
-						);
-
-						await cleanupAll(serverId);
-
-						notifyInBackground("docker cleanup", () =>
-							sendDockerCleanupNotifications(
-								organizationId,
-								`Docker cleanup for Server ${name} (${serverId})`,
-							),
-						);
-					}),
-				);
-			} catch (error) {
-				console.error(`[Backup] ${error}`);
-			}
-		}
+	if (errors.length > 0) {
+		const first = formatStartupStepError(errors[0]);
+		throw new Error(
+			`${errors.length} of ${enabledServers.length} server docker cleanup crons failed; first: ${first}`,
+		);
 	}
+};
 
+export const initDatabaseBackupCrons = async () => {
 	const backups = await db.query.backups.findMany({
 		with: {
 			destination: true,
@@ -101,28 +108,41 @@ export const initCronJobs = async () => {
 		},
 	});
 
-	for (const backup of backups) {
+	const enabledBackups = backups.filter((backup) => backup.enabled);
+	const errors: unknown[] = [];
+	for (const backup of enabledBackups) {
 		try {
-			if (backup.enabled) {
-				scheduleBackup(backup);
-				console.log(
-					`[Backup] ${backup.databaseType} Enabled with cron: [${backup.schedule}]`,
-				);
-			}
+			scheduleBackup(backup);
+			console.log(
+				`[Backup] ${backup.databaseType} Enabled with cron: [${backup.schedule}]`,
+			);
 		} catch (error) {
 			console.error(`[Backup] ${backup.databaseType} Error`, error);
+			errors.push(error);
 		}
 	}
 
+	if (errors.length > 0) {
+		const first = formatStartupStepError(errors[0]);
+		throw new Error(
+			`${errors.length} of ${enabledBackups.length} database backup crons failed; first: ${first}`,
+		);
+	}
+};
+
+export const initLogCleanupCron = async () => {
+	const webServerSettings = await getWebServerSettings();
+
 	if (webServerSettings?.logCleanupCron) {
-		try {
-			console.log(
-				"Starting log requests cleanup",
-				webServerSettings.logCleanupCron,
+		console.log(
+			"Starting log requests cleanup",
+			webServerSettings.logCleanupCron,
+		);
+		const started = await startLogCleanup(webServerSettings.logCleanupCron);
+		if (!started) {
+			throw new Error(
+				`Failed to start log cleanup cron (${webServerSettings.logCleanupCron})`,
 			);
-			await startLogCleanup(webServerSettings.logCleanupCron);
-		} catch (error) {
-			console.error("[Backup] Log Cleanup Error", error);
 		}
 	}
 };

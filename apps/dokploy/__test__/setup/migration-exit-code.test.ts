@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -45,5 +47,26 @@ describe("startup migration script", () => {
 		await runMigrationScript();
 
 		expect(process.exitCode).toBeUndefined();
+	});
+});
+
+describe("server startup process.exit policy (#6168)", () => {
+	it("exits the process only on server listen error and app.prepare failure", () => {
+		const serverSource = readFileSync(
+			join(__dirname, "../../server/server.ts"),
+			"utf8",
+		);
+		const exitCalls = serverSource.match(/process\.exit\s*\(/g) ?? [];
+		expect(exitCalls).toHaveLength(2);
+		expect(serverSource).toMatch(
+			/server\.on\("error",[\s\S]*?process\.exit\(1\)/,
+		);
+		expect(serverSource).toMatch(/started\.catch\([\s\S]*?process\.exit\(1\)/);
+
+		const stepsSource = readFileSync(
+			join(__dirname, "../../../../packages/server/src/utils/startup/steps.ts"),
+			"utf8",
+		);
+		expect(stepsSource).not.toContain("process.exit");
 	});
 });

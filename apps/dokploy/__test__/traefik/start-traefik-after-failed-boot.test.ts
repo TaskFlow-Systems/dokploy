@@ -90,4 +90,34 @@ describe("startTraefikAfterFailedBoot", () => {
 		expect(start).not.toHaveBeenCalled();
 		expect(createContainer).not.toHaveBeenCalled();
 	});
+
+	it("propagates container start errors so runStartupStep records the failure", async () => {
+		const { start } = fakeTraefik({
+			Running: false,
+			ExitCode: 128,
+			Error: BOOT_ERROR,
+		});
+		start.mockRejectedValueOnce(new Error("port 443 already allocated"));
+
+		await expect(startTraefikAfterFailedBoot()).rejects.toThrow(
+			"port 443 already allocated",
+		);
+	});
+
+	it("propagates non-404 inspect errors instead of treating the container as absent", async () => {
+		const start = vi.fn(async () => {});
+		mocks.getRemoteDocker.mockResolvedValue({
+			getContainer: () => ({
+				inspect: async () => {
+					throw new Error("connect ENOENT /var/run/docker.sock");
+				},
+				start,
+			}),
+		});
+
+		await expect(startTraefikAfterFailedBoot()).rejects.toThrow(
+			"connect ENOENT /var/run/docker.sock",
+		);
+		expect(start).not.toHaveBeenCalled();
+	});
 });

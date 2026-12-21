@@ -75,4 +75,19 @@ describe("readPorts for a standalone Traefik container", () => {
 		await expect(readPorts("dokploy-traefik", "server-1")).resolves.toEqual([]);
 		expect(mocks.execAsync).not.toHaveBeenCalled();
 	});
+
+	it("returns additional published ports on a remote server including custom host ports", async () => {
+		mocks.execAsyncRemote.mockImplementation(
+			(_serverId: string, command: string) =>
+				standaloneWith({
+					...traefikPorts,
+					"8443/tcp": [{ HostIp: "0.0.0.0", HostPort: "9443" }],
+				})(command),
+		);
+
+		await expect(readPorts("dokploy-traefik", "server-1")).resolves.toEqual([
+			{ targetPort: 8443, publishedPort: 9443, protocol: "tcp" },
+		]);
+		expect(mocks.execAsync).not.toHaveBeenCalled();
+	});
 });

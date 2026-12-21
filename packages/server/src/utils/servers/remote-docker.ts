@@ -6,7 +6,14 @@ import { SSH_KEEPALIVE } from "../process/ssh-keepalive";
 import { resolveServerDestinationHost } from "./destination";
 import { createDockerSshAgent } from "./docker-ssh-agent";
 
-export const getRemoteDocker = async (serverId?: string | null) => {
+export interface RemoteDockerOptions {
+	timeoutMs?: number;
+}
+
+export const getRemoteDocker = async (
+	serverId?: string | null,
+	options?: RemoteDockerOptions,
+) => {
 	if (!serverId) return docker;
 	const server = await findServerById(serverId);
 	if (!server.sshKeyId) {
@@ -17,13 +24,16 @@ export const getRemoteDocker = async (serverId?: string | null) => {
 		host,
 		port: server.port,
 		protocol: "http",
-		agent: createDockerSshAgent({
-			host,
-			port: server.port,
-			username: server.username,
-			privateKey: server.sshKey?.privateKey ?? undefined,
-			...SSH_KEEPALIVE,
-		}),
+		agent: createDockerSshAgent(
+			{
+				host,
+				port: server.port,
+				username: server.username,
+				privateKey: server.sshKey?.privateKey ?? undefined,
+				...SSH_KEEPALIVE,
+			},
+			options?.timeoutMs,
+		),
 	};
 	const dockerode = new Dockerode(dockerOptions);
 

@@ -37,6 +37,9 @@ interface FakeOptions {
 	restoreError?: Error;
 	backupRenameError?: Error;
 	oldNetworks?: Record<string, { NetworkID: string; Aliases?: string[] }>;
+	oldPorts?: Record<string, Array<{ HostPort: string }>>;
+	oldEnv?: string[];
+	oldImage?: string;
 	connectError?: Error;
 	// Holds the rename with this log entry until `until` settles.
 	holdRename?: { entry: string; until: Promise<void> };
@@ -53,11 +56,22 @@ const fakeDocker = ({
 	restoreError,
 	backupRenameError,
 	oldNetworks = {},
+	oldPorts = {},
+	oldEnv = [],
+	oldImage = `traefik:v${TRAEFIK_VERSION}`,
 	connectError,
 	holdRename,
 }: FakeOptions = {}) => {
 	const log: string[] = [];
 	const containers: { id: string; name: string; running: boolean }[] = [];
+	const containerMeta = new Map<
+		string,
+		{
+			ports?: Record<string, Array<{ HostPort: string }>>;
+			env?: string[];
+			image?: string;
+		}
+	>();
 	const networks: Record<
 		string,
 		Record<string, { NetworkID: string; Aliases?: string[] }>
@@ -69,12 +83,22 @@ const fakeDocker = ({
 			name: "dokploy-traefik",
 			running: oldRunning,
 		});
+		containerMeta.set("old", {
+			ports: oldPorts,
+			env: oldEnv,
+			image: oldImage,
+		});
 	}
 	if (staleBackup) {
 		containers.push({
 			id: "stale",
 			name: "dokploy-traefik-previous",
 			running: staleBackupRunning,
+		});
+		containerMeta.set("stale", {
+			ports: oldPorts,
+			env: oldEnv,
+			image: oldImage,
 		});
 	}
 	let hasImage = imagePresent;
@@ -84,7 +108,11 @@ const fakeDocker = ({
 
 	const find = (ref: string) => {
 		const found = containers.find((c) => c.id === ref || c.name === ref);
-		if (!found) throw new Error(`No such container: ${ref}`);
+		if (!found) {
+			throw Object.assign(new Error(`No such container: ${ref}`), {
+				statusCode: 404,
+			});
+		}
 		return found;
 	};
 
@@ -104,6 +132,13 @@ const fakeDocker = ({
 							? "created"
 							: "exited",
 					StartedAt: startedAt,
+				},
+				Config: {
+					Image: containerMeta.get(c.id)?.image,
+					Env: containerMeta.get(c.id)?.env ?? [],
+				},
+				HostConfig: {
+					PortBindings: containerMeta.get(c.id)?.ports ?? {},
 				},
 				NetworkSettings: { Networks: networks[c.id] ?? {} },
 			};
@@ -199,7 +234,15 @@ const fakeDocker = ({
 			createdWith = settings;
 			created += 1;
 			const id = created === 1 ? "new" : `new${created}`;
+			const hostConfig = settings.HostConfig as
+				| { PortBindings?: Record<string, Array<{ HostPort: string }>> }
+				| undefined;
 			containers.push({ id, name, running: false });
+			containerMeta.set(id, {
+				ports: hostConfig?.PortBindings ?? {},
+				env: (settings.Env as string[] | undefined) ?? [],
+				image: settings.Image as string | undefined,
+			});
 			neverStarted.add(id);
 			log.push(`create ${id}`);
 			return container(id);
@@ -377,8 +420,8 @@ describe("initializeStandaloneTraefik", () => {
 
 		expect(error).toBeNull();
 		expect(fake.log.slice(0, 4)).toEqual([
-			"create new",
 			"remove stale",
+			"create new",
 			"stop old",
 			"rename old -> dokploy-traefik-previous",
 		]);
@@ -741,13 +784,60 @@ describe("restoreInterruptedTraefik", () => {
 		]);
 	});
 
-	it("leaves things alone when Traefik exists", async () => {
+	it("removes a stale backup when the new Traefik is already running and logs the cleanup", async () => {
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 		const fake = fakeDocker({ staleBackup: true });
 		mocks.getRemoteDocker.mockResolvedValue(fake.docker);
 
 		await restoreInterruptedTraefik();
 
-		expect(fake.log).toEqual([]);
+		expect(fake.log).toEqual(["remove stale"]);
+		expect(fake.containers).toEqual([
+			expect.objectContaining({
+				id: "old",
+				name: "dokploy-traefik",
+				running: true,
+			}),
+		]);
+		expect(
+			logSpy.mock.calls.some((args) =>
+				args
+					.join(" ")
+					.includes(
+						"[traefik-restore] panel: recreate already took effect on dokploy-traefik",
+					),
+			),
+		).toBe(true);
+	});
+
+	it("logs each restore action and unapplied ports from -next without leaking env secrets", async () => {
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		const fake = fakeDocker({
+			oldRunning: false,
+			oldPorts: { "443/tcp": [{ HostPort: "443" }] },
+			oldEnv: ["DNS_TOKEN=previous-secret-value"],
+		});
+		mocks.getRemoteDocker.mockResolvedValue(fake.docker);
+		await fake.docker.createContainer({
+			name: "dokploy-traefik-next",
+			Image: `traefik:v${TRAEFIK_VERSION}`,
+			Env: ["DNS_TOKEN=updated-secret-value"],
+			HostConfig: {
+				PortBindings: {
+					"443/tcp": [{ HostPort: "443" }],
+					"8443/tcp": [{ HostPort: "8443" }],
+				},
+			},
+		});
+
+		await restoreInterruptedTraefik();
+
+		const output = logSpy.mock.calls.map((args) => args.join(" ")).join("\n");
+		expect(output).toContain("[traefik-restore] panel:");
+		expect(output).toContain("unapplied ports: 8443/tcp");
+		expect(output).toContain("environment variables differed");
+		expect(output).not.toContain("updated-secret-value");
+		expect(output).not.toContain("previous-secret-value");
 	});
 
 	it("does nothing when there is no backup", async () => {

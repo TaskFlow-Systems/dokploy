@@ -14,12 +14,18 @@ import { emailTailwindConfig } from "../tailwind-config";
 
 export type TemplateProps = {
 	date: string;
+	failedSteps?: string[];
 };
 
 export const DokployRestartEmail = ({
 	date = "2023-05-01T00:00:00.000Z",
+	failedSteps = [],
 }: TemplateProps) => {
-	const previewText = "Your dokploy server was restarted";
+	const hasFailures = failedSteps.length > 0;
+	const failureSummary = hasFailures
+		? `⚠️ Dokploy restarted, ${failedSteps.length} start steps failed: ${failedSteps.join(", ")}`
+		: null;
+	const previewText = failureSummary ?? "Your dokploy server was restarted";
 	return (
 		<Html>
 			<Preview>{previewText}</Preview>
@@ -46,7 +52,7 @@ export const DokployRestartEmail = ({
 							Hello,
 						</Text>
 						<Text className="text-black text-[14px] leading-[24px]">
-							Your dokploy server was restarted ✅
+							{failureSummary ?? "Your dokploy server was restarted ✅"}
 						</Text>
 
 						<Section className="flex text-black text-[14px]  leading-[24px] bg-[#F4F4F5] rounded-lg p-2">
@@ -54,6 +60,11 @@ export const DokployRestartEmail = ({
 							<Text className="!leading-3">
 								Date: <strong>{date}</strong>
 							</Text>
+							{hasFailures && (
+								<Text className="!leading-4">
+									Failed steps: <strong>{failedSteps.join(", ")}</strong>
+								</Text>
+							)}
 						</Section>
 					</Container>
 				</Body>

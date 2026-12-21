@@ -37,6 +37,7 @@ import {
 	getOfficialUpdateImage,
 	getPostHogKey,
 	getServerUpdateStatus,
+	getStartupStatus,
 	getTraefikOverview,
 	getUpdateData,
 	getUpdateDiskSpace,
@@ -74,6 +75,7 @@ import {
 	reloadDockerResource,
 	removeOldDokployImages,
 	resolveDockerDiskUsageDetailLimit,
+	type StartupStatus,
 	sendDockerCleanupNotifications,
 	setupGPUSupport,
 	startHostDockerUpgrade,
@@ -187,6 +189,12 @@ export const settingsRouter = createTRPCRouter({
 		}
 		const settings = await getWebServerSettings();
 		return redactWebServerSettings(settings);
+	}),
+	getStartupStatus: adminProcedure.query(async (): Promise<StartupStatus> => {
+		if (IS_CLOUD) {
+			return { steps: [] };
+		}
+		return getStartupStatus();
 	}),
 	reloadServer: adminProcedure.mutation(async ({ ctx }) => {
 		if (IS_CLOUD) {
@@ -1265,23 +1273,37 @@ export const settingsRouter = createTRPCRouter({
 		.mutation(async ({ input, ctx }) => {
 			assertNotCloudPanelHost(input?.serverId);
 			await assertSettingsServerAccess(ctx, input?.serverId);
-			const envs = prepareEnvironmentVariables(input.env);
-			const ports = await readPorts("dokploy-traefik", input?.serverId);
+			const releaseTraefikOperation = await beginTraefikOperation(
+				input.serverId,
+				"env update",
+			);
+			let handedOver = false;
+			try {
+				const envs = prepareEnvironmentVariables(input.env);
+				const ports = await readPorts("dokploy-traefik", input?.serverId);
 
-			// Run in background so the request returns immediately; client polls /api/health.
-			void writeTraefikSetup({
-				env: envs,
-				additionalPorts: ports,
-				serverId: input.serverId,
-			}).catch((err) => {
-				console.error("writeTraefikEnv background writeTraefikSetup:", err);
-			});
-			await audit(ctx, {
-				action: "update",
-				resourceType: "settings",
-				resourceName: "traefik-env",
-			});
-			return true;
+				// Run in background so the request returns immediately; client polls /api/health.
+				void writeTraefikSetup({
+					env: envs,
+					additionalPorts: ports,
+					serverId: input.serverId,
+				})
+					.catch((err) => {
+						console.error("writeTraefikEnv background writeTraefikSetup:", err);
+					})
+					.finally(releaseTraefikOperation);
+				handedOver = true;
+				await audit(ctx, {
+					action: "update",
+					resourceType: "settings",
+					resourceName: "traefik-env",
+				});
+				return true;
+			} finally {
+				if (!handedOver) {
+					releaseTraefikOperation();
+				}
+			}
 		}),
 	getPanelPortStatus: adminProcedure.query(async ({ ctx }) => {
 		if (IS_CLOUD) {

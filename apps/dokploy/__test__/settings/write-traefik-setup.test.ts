@@ -149,5 +149,20 @@ describe("writeTraefikSetup", { timeout: 60_000 }, () => {
 		).toBeGreaterThanOrEqual(0);
 		expect(mocks.execAsyncRemote).not.toHaveBeenCalled();
 		expect(mocks.initializeStandaloneTraefik).toHaveBeenCalledTimes(1);
+		expect(mocks.restoreInterruptedTraefik).toHaveBeenCalledWith(undefined);
+	});
+
+	it("restores any interrupted Traefik recreate on the target server before checking resource type", async () => {
+		mocks.execAsyncRemote.mockImplementation(
+			async (_serverId: string, command: string) =>
+				answerResourceCheck("standalone", command),
+		);
+
+		await writeTraefikSetup({ serverId: "server-1" });
+
+		expect(mocks.restoreInterruptedTraefik).toHaveBeenCalledWith("server-1");
+		expect(
+			mocks.restoreInterruptedTraefik.mock.invocationCallOrder[0],
+		).toBeLessThan(mocks.execAsyncRemote.mock.invocationCallOrder[0] ?? 0);
 	});
 });
