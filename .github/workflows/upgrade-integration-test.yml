@@ -15,9 +15,10 @@ on:
   workflow_dispatch:
     inputs:
       floor_version:
-        description: 'Oldest version tag to include in pairs (e.g. v0.29.4)'
+        description: 'Oldest version tag to include in pairs (e.g. v0.29.9)'
         required: false
-        default: 'v0.29.4'
+        # v0.29.4-v0.29.8 hang during pre-upgrade resource creation
+        default: 'v0.29.9'
       target_version:
         description: 'Target version to upgrade to (version B). Leave empty to use the highest available.'
         required: false
@@ -43,6 +44,7 @@ jobs:
   build-matrix:
     name: Build upgrade pair matrix
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       pairs: ${{ steps.pairs.outputs.pairs }}
 
@@ -112,6 +114,8 @@ jobs:
     name: "${{ matrix.pair.from }} → ${{ matrix.pair.to }}"
     needs: build-matrix
     runs-on: ubuntu-24.04
+    # Cap job runtime so an unbounded step cannot hit the 360m Actions default
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -121,6 +125,7 @@ jobs:
 
       # ── Environment setup ──────────────────────────────────────────────────
       - name: Free disk space
+        timeout-minutes: 10
         run: |
           sudo rm -rf \
             /usr/share/dotnet /opt/ghc /usr/local/share/boost \
@@ -138,6 +143,8 @@ jobs:
       #   • respects ADVERTISE_ADDR → skip the external IP lookup
       #   • initializes Docker Swarm + dokploy-network itself
       - name: Install Dokploy at VERSION A (${{ matrix.pair.from }})
+        # install.sh has no internal timeout
+        timeout-minutes: 15
         run: |
           curl -fsSL https://dokploy.com/install.sh -o /tmp/install.sh
           chmod +x /tmp/install.sh
@@ -147,6 +154,7 @@ jobs:
             bash /tmp/install.sh
 
       - name: Wait for dokploy service to converge on ${{ matrix.pair.from }}
+        timeout-minutes: 6
         run: |
           echo "Waiting for 'dokploy' Swarm service to reach 1/1..."
           timeout 240 bash -c '
@@ -160,6 +168,7 @@ jobs:
           echo "✅ Service running on ${{ matrix.pair.from }}"
 
       - name: Wait for Dokploy API to accept requests
+        timeout-minutes: 5
         run: |
           timeout 180 bash -c '
             until curl -sf -o /dev/null \
@@ -172,6 +181,7 @@ jobs:
       # ── Bootstrap admin user ───────────────────────────────────────────────
       - name: Register first admin user
         id: auth
+        timeout-minutes: 5
         run: |
           COOKIE_JAR="$RUNNER_TEMP/dokploy-cookies.txt"
           : > "$COOKIE_JAR"
@@ -197,6 +207,8 @@ jobs:
       # ── Create test resources ──────────────────────────────────────────────
       - name: Create project, databases and applications
         id: create
+        # trpc_mut curl calls have no --max-time
+        timeout-minutes: 10
         env:
           BASE:   "http://localhost:${{ env.DOKPLOY_PORT }}"
           COOKIE: ${{ steps.auth.outputs.cookie_jar }}
@@ -292,6 +304,7 @@ jobs:
 
       # ── Pre-upgrade health check ───────────────────────────────────────────
       - name: Wait for all services → 'done' (pre-upgrade)
+        timeout-minutes: 35
         env:
           BASE:          "http://localhost:${{ env.DOKPLOY_PORT }}"
           COOKIE:        ${{ steps.auth.outputs.cookie_jar }}
@@ -323,6 +336,7 @@ jobs:
           wait_done go-app    application.one applicationId "$APP_GO_ID"     applicationStatus
 
       - name: Assert Docker Swarm services healthy (pre-upgrade)
+        timeout-minutes: 3
         run: |
           echo "=== docker service ls ==="
           docker service ls
@@ -339,9 +353,11 @@ jobs:
       # ── Upgrade ────────────────────────────────────────────────────────────
       - name: Log in to GHCR for the target image
         if: ${{ startsWith(inputs.target_image, 'ghcr.io/') }}
+        timeout-minutes: 5
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
       - name: Upgrade Dokploy to VERSION B (${{ matrix.pair.to }})
+        timeout-minutes: 15
         env:
           TARGET_IMAGE: ${{ inputs.target_image || format('{0}:{1}', env.DOKPLOY_IMAGE, matrix.pair.to) }}
         run: |
@@ -368,6 +384,7 @@ jobs:
           echo "✅ Service running on ${{ matrix.pair.to }}"
 
       - name: Wait for Dokploy API to respond post-upgrade
+        timeout-minutes: 5
         run: |
           timeout 180 bash -c '
             until curl -sf -o /dev/null \
@@ -380,6 +397,7 @@ jobs:
       # A schema the auth library rejects still serves pages but fails every
       # sign-in, so check a fresh sign-in of the admin created before the upgrade.
       - name: Sign in with the pre-upgrade admin
+        timeout-minutes: 5
         run: |
           JAR="$RUNNER_TEMP/post-upgrade-cookies.txt"
           : > "$JAR"
@@ -396,6 +414,7 @@ jobs:
 
       # ── Post-upgrade health check ──────────────────────────────────────────
       - name: Verify all services still healthy (post-upgrade)
+        timeout-minutes: 5
         env:
           BASE:          "http://localhost:${{ env.DOKPLOY_PORT }}"
           COOKIE:        ${{ steps.auth.outputs.cookie_jar }}
@@ -438,7 +457,9 @@ jobs:
 
       # ── Diagnostics on failure ─────────────────────────────────────────────
       - name: Dump state on failure
-        if: failure()
+        # Job timeout cancels the job, where failure() alone is false
+        if: failure() || cancelled()
+        timeout-minutes: 3
         run: |
           echo "=== docker service ls ===" && docker service ls || true
           echo "=== dokploy service tasks ===" && \
