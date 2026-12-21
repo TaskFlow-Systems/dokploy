@@ -2,7 +2,7 @@
 # Debian 13: Debian 12 leaves the critical zlib1g CVE-2023-45853 and dozens of
 # high findings unfixed. The tag is pinned to its multi-arch index digest, the
 # same in every Dockerfile (component-versions-sync.test.ts).
-FROM node:26.15.1-trixie-slim@sha256:4c639e467eb49f2898bf18c790355d70dbc50d4b179af2370e202e30e57d96bf AS base
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS base
 ENV BUN_INSTALL="/root/.bun"
 ENV PATH="$BUN_INSTALL/bin:$PATH"
 # Bun, Nixpacks and Railpack come from GitHub releases; the script falls back to
@@ -19,7 +19,7 @@ RUN echo "Debian updates of ${DEBIAN_UPDATES_DAY:-the build day}" \
     && apt-get install -y --no-install-recommends apt bash ca-certificates curl unzip \
     && rm -rf /var/lib/apt/lists/* \
     && bun_arch="$(uname -m | sed 's/x86_64/x64/')" \
-    && github-release-asset oven-sh/bun bun-v1.4.5 "bun-linux-$bun_arch.zip" /tmp/bun.zip \
+    && github-release-asset oven-sh/bun bun-v1.5.0 "bun-linux-$bun_arch.zip" /tmp/bun.zip \
     && unzip -q /tmp/bun.zip -d /tmp/bun \
     && install -D -m 0755 "/tmp/bun/bun-linux-$bun_arch/bun" "$BUN_INSTALL/bin/bun" \
     && rm -rf /tmp/bun /tmp/bun.zip \
