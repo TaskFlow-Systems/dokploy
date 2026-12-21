@@ -4,7 +4,9 @@ import DokployRestartEmail from "@dokploy/server/emails/emails/dokploy-restart";
 import { render } from "@react-email/components";
 import { format } from "date-fns";
 import { eq } from "drizzle-orm";
+import type { StartupStepResult } from "../startup/steps";
 import {
+	escapeHtml,
 	sendCustomNotification,
 	sendDiscordNotification,
 	sendEmailNotification,
@@ -19,8 +21,27 @@ import {
 	sendTelegramNotification,
 } from "./utils";
 
-export const sendDokployRestartNotifications = async () => {
+const truncateWithEllipsis = (text: string, maxLength: number): string =>
+	text.length <= maxLength ? text : `${text.slice(0, maxLength - 1)}…`;
+
+export const sendDokployRestartNotifications = async (
+	failedSteps: StartupStepResult[] = [],
+) => {
 	try {
+		const failed = failedSteps.filter((step) => step.status === "failed");
+		const hasFailures = failed.length > 0;
+		const failedStepNames = failed.map((step) => step.name);
+		const failedNamesText = failedStepNames.join(", ");
+		const shortFailureTitle = hasFailures
+			? `⚠️ Dokploy restarted, ${failed.length} start steps failed`
+			: null;
+		const failureSummary = hasFailures
+			? `${shortFailureTitle}: ${failedNamesText}`
+			: null;
+		const plainFailureSummary = hasFailures
+			? `Dokploy restarted, ${failed.length} start steps failed: ${failedNamesText}`
+			: null;
+
 		const date = new Date();
 		const unixDate = ~~(Number(date) / 1000);
 		const notificationList = await db.query.notifications.findMany({
@@ -61,23 +82,19 @@ export const sendDokployRestartNotifications = async () => {
 				try {
 					if (email || resend) {
 						const template = await render(
-							DokployRestartEmail({ date: date.toLocaleString() }),
+							DokployRestartEmail({
+								date: date.toLocaleString(),
+								...(hasFailures && { failedSteps: failedStepNames }),
+							}),
 						).catch();
+						const subject = failureSummary ?? "Dokploy Server Restarted";
 
 						if (email) {
-							await sendEmailNotification(
-								email,
-								"Dokploy Server Restarted",
-								template,
-							);
+							await sendEmailNotification(email, subject, template);
 						}
 
 						if (resend) {
-							await sendResendNotification(
-								resend,
-								"Dokploy Server Restarted",
-								template,
-							);
+							await sendResendNotification(resend, subject, template);
 						}
 					}
 
@@ -86,8 +103,11 @@ export const sendDokployRestartNotifications = async () => {
 							`${discord.decoration ? decoration : ""} ${text}`.trim();
 
 						await sendDiscordNotification(discord, {
-							title: decorate(">", "`✅` Dokploy Server Restarted"),
-							color: 0x57f287,
+							// Discord rejects embed.title > 256 chars, so keep step names in the field below.
+							title: shortFailureTitle
+								? decorate(">", shortFailureTitle)
+								: decorate(">", "`✅` Dokploy Server Restarted"),
+							color: hasFailures ? 0xfee75c : 0x57f287,
 							fields: [
 								{
 									name: decorate("`📅`", "Date"),
@@ -101,9 +121,18 @@ export const sendDokployRestartNotifications = async () => {
 								},
 								{
 									name: decorate("`❓`", "Type"),
-									value: "Successful",
+									value: hasFailures ? "Warning" : "Successful",
 									inline: true,
 								},
+								...(hasFailures
+									? [
+											{
+												name: decorate("`⚠️`", "Failed Steps"),
+												value: truncateWithEllipsis(failedNamesText, 1024),
+												inline: false,
+											},
+										]
+									: []),
 							],
 							timestamp: date.toISOString(),
 							footer: {
@@ -117,25 +146,35 @@ export const sendDokployRestartNotifications = async () => {
 							`${gotify.decoration ? decoration : ""} ${text}\n`;
 						await sendGotifyNotification(
 							gotify,
-							decorate("✅", "Dokploy Server Restarted"),
-							`${decorate("🕒", `Date: ${date.toLocaleString()}`)}`,
+							failureSummary
+								? gotify.decoration
+									? `${failureSummary}\n`
+									: `${plainFailureSummary}\n`
+								: decorate("✅", "Dokploy Server Restarted"),
+							`${decorate("🕒", `Date: ${date.toLocaleString()}`)}${failureSummary ? `${failureSummary}\n` : ""}`,
 						);
 					}
 
 					if (ntfy) {
+						// ntfy sends X-Title as an HTTP header (ISO-8859-1 only), so keep emoji in the UTF-8 body.
 						await sendNtfyNotification(
 							ntfy,
-							"Dokploy Server Restarted",
-							"white_check_mark",
+							plainFailureSummary ?? "Dokploy Server Restarted",
+							hasFailures ? "warning" : "white_check_mark",
 							"",
-							`🕒Date: ${date.toLocaleString()}`,
+							failureSummary
+								? `${failureSummary}\n🕒Date: ${date.toLocaleString()}`
+								: `🕒Date: ${date.toLocaleString()}`,
 						);
 					}
 
 					if (telegram) {
+						const headline = failureSummary
+							? escapeHtml(failureSummary)
+							: "✅ Dokploy Server Restarted";
 						await sendTelegramNotification(
 							telegram,
-							`<b>✅ Dokploy Server Restarted</b>\n\n<b>Date:</b> ${format(
+							`<b>${headline}</b>\n\n<b>Date:</b> ${format(
 								date,
 								"PP",
 							)}\n<b>Time:</b> ${format(date, "pp")}`,
@@ -148,14 +187,25 @@ export const sendDokployRestartNotifications = async () => {
 							channel: channel,
 							attachments: [
 								{
-									color: "#00FF00",
-									pretext: ":white_check_mark: *Dokploy Server Restarted*",
+									color: hasFailures ? "#FFA500" : "#00FF00",
+									pretext: failureSummary
+										? `*${failureSummary}*`
+										: ":white_check_mark: *Dokploy Server Restarted*",
 									fields: [
 										{
 											title: "Time",
 											value: date.toLocaleString(),
 											short: true,
 										},
+										...(hasFailures
+											? [
+													{
+														title: "Failed Steps",
+														value: failedNamesText,
+														short: false,
+													},
+												]
+											: []),
 									],
 								},
 							],
@@ -163,8 +213,9 @@ export const sendDokployRestartNotifications = async () => {
 					}
 
 					if (mattermost) {
+						const headline = failureSummary ?? "✅ Dokploy Server Restarted";
 						await sendMattermostNotification(mattermost, {
-							text: `**✅ Dokploy Server Restarted**\n\n**Date:** ${format(date, "PP")}\n**Time:** ${format(date, "pp")}`,
+							text: `**${headline}**\n\n**Date:** ${format(date, "PP")}\n**Time:** ${format(date, "pp")}`,
 							channel: mattermost.channel,
 							username: mattermost.username || "Dokploy",
 						});
@@ -173,12 +224,15 @@ export const sendDokployRestartNotifications = async () => {
 					if (custom) {
 						try {
 							await sendCustomNotification(custom, {
-								title: "Dokploy Server Restarted",
-								message: "Dokploy server has been restarted successfully",
+								title: failureSummary ?? "Dokploy Server Restarted",
+								message:
+									failureSummary ??
+									"Dokploy server has been restarted successfully",
 								timestamp: date.toISOString(),
 								date: date.toLocaleString(),
-								status: "success",
+								status: hasFailures ? "warning" : "success",
 								type: "dokploy-restart",
+								...(hasFailures && { failedSteps: failedStepNames }),
 							});
 						} catch (error) {
 							console.log(error);
@@ -205,13 +259,13 @@ export const sendDokployRestartNotifications = async () => {
 								header: {
 									title: {
 										tag: "plain_text",
-										content: "✅ Dokploy Server Restarted",
+										content: failureSummary ?? "✅ Dokploy Server Restarted",
 									},
 									subtitle: {
 										tag: "plain_text",
 										content: "",
 									},
-									template: "green",
+									template: hasFailures ? "orange" : "green",
 									padding: "12px 12px 12px 12px",
 								},
 								body: {
@@ -227,7 +281,9 @@ export const sendDokployRestartNotifications = async () => {
 													elements: [
 														{
 															tag: "markdown",
-															content: "**Status:**\nSuccessful",
+															content: hasFailures
+																? `**Status:**\nWarning\n**Failed Steps:**\n${failedNamesText}`
+																: "**Status:**\nSuccessful",
 															text_align: "left",
 															text_size: "normal_v2",
 														},
@@ -261,18 +317,30 @@ export const sendDokployRestartNotifications = async () => {
 					}
 
 					if (pushover) {
+						// Pushover rejects title > 250 chars and message > 1024 chars.
 						await sendPushoverNotification(
 							pushover,
-							"Dokploy Server Restarted",
-							`Date: ${date.toLocaleString()}`,
+							shortFailureTitle ?? "Dokploy Server Restarted",
+							failureSummary
+								? truncateWithEllipsis(
+										`${failureSummary}\nDate: ${date.toLocaleString()}`,
+										1024,
+									)
+								: `Date: ${date.toLocaleString()}`,
 						);
 					}
 
 					if (teams) {
 						await sendTeamsNotification(teams, {
-							title: "✅ Dokploy Server Restarted",
+							title: failureSummary ?? "✅ Dokploy Server Restarted",
 							facts: [
-								{ name: "Status", value: "Successful" },
+								{
+									name: "Status",
+									value: hasFailures ? "Warning" : "Successful",
+								},
+								...(hasFailures
+									? [{ name: "Failed Steps", value: failedNamesText }]
+									: []),
 								{ name: "Restart Time", value: format(date, "PP pp") },
 							],
 						});

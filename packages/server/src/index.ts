@@ -188,6 +188,7 @@ export * from "./utils/security/redaction";
 export * from "./utils/servers/destination";
 export * from "./utils/servers/remote-docker";
 export * from "./utils/startup/cancel-deployments";
+export * from "./utils/startup/steps";
 export * from "./utils/tracking/hubspot";
 export * from "./utils/tracking/posthog";
 export * from "./utils/traefik/application";

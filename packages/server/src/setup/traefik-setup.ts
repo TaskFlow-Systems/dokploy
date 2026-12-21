@@ -14,12 +14,20 @@ import type {
 } from "dockerode";
 import { stringify } from "yaml";
 import { paths } from "../constants";
+import { findServerById } from "../services/server";
 import { writeSecretFileSync } from "../utils/filesystem/secret-file";
 import { sleep } from "../utils/process/execAsync";
+import { redactSensitiveText } from "../utils/security/redaction";
 import { getRemoteDocker } from "../utils/servers/remote-docker";
 import type { FileConfig } from "../utils/traefik/file-types";
 import type { MainTraefikConfig } from "../utils/traefik/types";
 import { PINNED_VERSIONS } from "./component-versions";
+import {
+	acquireTraefikOperation,
+	listTraefikOperationMarkers,
+	removeTraefikOperationMarkerFile,
+	runningTraefikOperation,
+} from "./traefik-operation-lock";
 
 export const TRAEFIK_SSL_PORT =
 	Number.parseInt(process.env.TRAEFIK_SSL_PORT!, 10) || 443;
@@ -361,8 +369,17 @@ export interface TraefikOptions {
 const withoutHostPort80 = (ports: TraefikOptions["additionalPorts"] = []) =>
 	ports.filter((port) => port.publishedPort !== 80);
 
-// Overlapping recreates and restores of one server would remove each other's containers.
-const recreateQueue = new Map<string, Promise<void>>();
+// Overlapping recreates and restores of one server would remove each other's containers;
+// kept on globalThis so server.ts (esbuild) and Next.js chunks share one queue.
+const globalForTraefikQueue = globalThis as unknown as {
+	traefikRecreateQueue?: Map<string, Promise<void>>;
+};
+
+if (!globalForTraefikQueue.traefikRecreateQueue) {
+	globalForTraefikQueue.traefikRecreateQueue = new Map<string, Promise<void>>();
+}
+
+const recreateQueue = globalForTraefikQueue.traefikRecreateQueue;
 
 export const initializeStandaloneTraefik = (options: TraefikOptions = {}) =>
 	runQueued(options.serverId, () => recreateStandaloneTraefik(options));
@@ -520,8 +537,308 @@ const recreateStandaloneTraefik = async ({
 const NEXT_TRAEFIK_CONTAINER = "dokploy-traefik-next";
 const PREVIOUS_TRAEFIK_CONTAINER = "dokploy-traefik-previous";
 
-export const restoreInterruptedTraefik = (serverId?: string) =>
-	runQueued(serverId, () => restoreBackupTraefik(serverId));
+export const TRAEFIK_STARTUP_RESTORE_SSH_TIMEOUT_MS = 15_000;
+
+export interface RestoreTraefikOptions {
+	timeoutMs?: number;
+	targetLabel?: string;
+	deadlineAt?: number;
+}
+
+interface TraefikInspectLike {
+	Id: string;
+	Created?: string;
+	State: {
+		Running: boolean;
+		Status?: string;
+		Error?: string;
+	};
+	Config?: {
+		Image?: string;
+		Env?: string[] | null;
+	};
+	HostConfig?: {
+		PortBindings?: Record<string, Array<{ HostPort?: string }> | null> | null;
+	};
+}
+
+const shortContainerId = (id: string) => id.slice(0, 12);
+
+const formatPortBindings = (
+	portBindings?: Record<string, Array<{ HostPort?: string }> | null> | null,
+): string[] => {
+	if (!portBindings) return [];
+	const formatted: string[] = [];
+	for (const [containerPort, bindings] of Object.entries(portBindings)) {
+		if (!bindings || bindings.length === 0) continue;
+		for (const binding of bindings) {
+			if (!binding?.HostPort) continue;
+			const targetPort = containerPort.split("/")[0];
+			formatted.push(
+				binding.HostPort === targetPort
+					? containerPort
+					: `${binding.HostPort}->${containerPort}`,
+			);
+		}
+	}
+	return [...new Set(formatted)].sort();
+};
+
+const describeUnappliedChanges = (
+	abortedInfo: TraefikInspectLike | null,
+	activeInfo: TraefikInspectLike | null,
+): string => {
+	if (!abortedInfo) return "";
+	const details: string[] = [];
+	const abortedPorts = formatPortBindings(abortedInfo.HostConfig?.PortBindings);
+	const activePorts = formatPortBindings(activeInfo?.HostConfig?.PortBindings);
+	const activePortSet = new Set(activePorts);
+	const abortedPortSet = new Set(abortedPorts);
+	const unappliedPorts = abortedPorts.filter(
+		(port) => !activePortSet.has(port),
+	);
+	const keptPorts = activePorts.filter((port) => !abortedPortSet.has(port));
+	if (unappliedPorts.length > 0) {
+		details.push(`unapplied ports: ${unappliedPorts.join(", ")}`);
+	}
+	if (keptPorts.length > 0) {
+		details.push(`port removals not applied: ${keptPorts.join(", ")}`);
+	}
+	if (
+		abortedInfo.Config?.Image &&
+		activeInfo?.Config?.Image &&
+		abortedInfo.Config.Image !== activeInfo.Config.Image
+	) {
+		details.push(`unapplied image: ${abortedInfo.Config.Image}`);
+	}
+	const abortedEnv = [...(abortedInfo.Config?.Env ?? [])].sort();
+	const activeEnv = [...(activeInfo?.Config?.Env ?? [])].sort();
+	if (
+		abortedEnv.length !== activeEnv.length ||
+		abortedEnv.some((entry, idx) => entry !== activeEnv[idx])
+	) {
+		// Env entries may hold DNS provider tokens, so only note that they differed.
+		details.push("environment variables differed");
+	}
+	return details.length > 0 ? ` Not applied: ${details.join("; ")}.` : "";
+};
+
+const withTimeout = async <T>(
+	promise: Promise<T>,
+	timeoutMs: number,
+	message: string,
+	onTimeout?: () => void,
+): Promise<T> => {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const deadline = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => {
+			onTimeout?.();
+			reject(new Error(message));
+		}, timeoutMs);
+	});
+	return Promise.race([promise, deadline]).finally(() => {
+		if (timer !== undefined) {
+			clearTimeout(timer);
+		}
+	});
+};
+
+const isServerNotFoundError = (error: unknown): boolean =>
+	typeof error === "object" &&
+	error !== null &&
+	"code" in error &&
+	(error as { code?: unknown }).code === "NOT_FOUND";
+
+const isDockerNotFoundError = (error: unknown): boolean =>
+	(error as { statusCode?: number } | null)?.statusCode === 404;
+
+export const restoreInterruptedTraefik = (
+	serverId?: string,
+	options?: RestoreTraefikOptions,
+) => {
+	const deadlineAt =
+		options?.deadlineAt ??
+		(options?.timeoutMs !== undefined
+			? Date.now() + options.timeoutMs
+			: undefined);
+	return runQueued(serverId, () =>
+		restoreBackupTraefik(serverId, { ...options, deadlineAt }),
+	);
+};
+
+export const restoreInterruptedTraefikOnStartup = async (options?: {
+	sshTimeoutMs?: number;
+}) => {
+	const sshTimeoutMs =
+		options?.sshTimeoutMs ?? TRAEFIK_STARTUP_RESTORE_SSH_TIMEOUT_MS;
+	const markers = listTraefikOperationMarkers();
+	const remoteMarkers = markers.filter(
+		(entry) => entry.marker && entry.marker.serverId !== null,
+	);
+	const invalidMarkers = markers.filter((entry) => entry.marker === null);
+
+	for (const entry of invalidMarkers) {
+		console.warn(
+			`[traefik-restore] removing unreadable operation marker ${entry.fileName}`,
+		);
+		removeTraefikOperationMarkerFile(entry.filePath);
+	}
+
+	const errors: string[] = [];
+
+	const releasePanelLock = acquireTraefikOperation(null, "startup recovery", {
+		writeMarker: false,
+	});
+	if (!releasePanelLock) {
+		console.log(
+			`[traefik-restore] panel: skipping startup restore because Traefik is busy (${runningTraefikOperation(null)})`,
+		);
+	} else {
+		try {
+			const currentLocalMarkers = listTraefikOperationMarkers().filter(
+				(entry) => entry.marker && entry.marker.serverId === null,
+			);
+			await restoreInterruptedTraefik(undefined, { targetLabel: "panel" });
+			for (const entry of currentLocalMarkers) {
+				removeTraefikOperationMarkerFile(entry.filePath);
+			}
+		} catch (error) {
+			const message = redactSensitiveText(
+				error instanceof Error ? error.message : String(error),
+			);
+			console.error(`[traefik-restore] panel: restore failed: ${message}`);
+			errors.push(`panel: ${message}`);
+		} finally {
+			releasePanelLock();
+		}
+	}
+
+	const remoteServerIds = [
+		...new Set(
+			remoteMarkers
+				.map((entry) => entry.marker?.serverId)
+				.filter((id): id is string => Boolean(id)),
+		),
+	];
+
+	// Recover marked remote servers in parallel so one unreachable host never delays another.
+	await Promise.all(
+		remoteServerIds.map(async (serverId) => {
+			const releaseLock = acquireTraefikOperation(
+				serverId,
+				"startup recovery",
+				{ writeMarker: false },
+			);
+			if (!releaseLock) {
+				console.log(
+					`[traefik-restore] server ${serverId}: skipping startup restore because Traefik is busy (${runningTraefikOperation(serverId)})`,
+				);
+				return;
+			}
+
+			let handedToWork = false;
+			try {
+				const currentEntries = listTraefikOperationMarkers().filter(
+					(entry) => entry.marker?.serverId === serverId,
+				);
+				if (currentEntries.length === 0) {
+					return;
+				}
+
+				let serverName: string | undefined;
+				try {
+					const serverRecord = await findServerById(serverId);
+					serverName = serverRecord.name;
+				} catch (error) {
+					if (isServerNotFoundError(error)) {
+						for (const entry of currentEntries) {
+							console.log(
+								`[traefik-restore] removing orphaned operation marker for missing server ${serverId} (${entry.fileName})`,
+							);
+							removeTraefikOperationMarkerFile(entry.filePath);
+						}
+						return;
+					}
+					const message = redactSensitiveText(
+						error instanceof Error ? error.message : String(error),
+					);
+					console.error(
+						`[traefik-restore] server ${serverId}: lookup failed: ${message}`,
+					);
+					errors.push(`server ${serverId}: ${message}`);
+					return;
+				}
+
+				const targetLabel = serverName
+					? `server ${serverName} (${serverId})`
+					: `server ${serverId}`;
+				const deadlineAt = Date.now() + sshTimeoutMs;
+				let timedOut = false;
+
+				const restoreWork = restoreInterruptedTraefik(serverId, {
+					timeoutMs: sshTimeoutMs,
+					targetLabel,
+					deadlineAt,
+				})
+					.then(
+						() => {
+							for (const entry of currentEntries) {
+								removeTraefikOperationMarkerFile(entry.filePath);
+							}
+							if (timedOut) {
+								console.log(
+									`[traefik-restore] ${targetLabel}: restore completed after startup wait timed out; removed operation marker.`,
+								);
+							}
+						},
+						(error) => {
+							if (timedOut) {
+								const message = redactSensitiveText(
+									error instanceof Error ? error.message : String(error),
+								);
+								console.error(
+									`[traefik-restore] ${targetLabel}: restore failed after startup wait timed out: ${message}`,
+								);
+								return;
+							}
+							throw error;
+						},
+					)
+					.finally(() => {
+						releaseLock();
+					});
+				handedToWork = true;
+
+				try {
+					await withTimeout(
+						restoreWork,
+						sshTimeoutMs,
+						`SSH restore timed out after ${sshTimeoutMs}ms`,
+						() => {
+							timedOut = true;
+						},
+					);
+				} catch (error) {
+					const message = redactSensitiveText(
+						error instanceof Error ? error.message : String(error),
+					);
+					console.error(
+						`[traefik-restore] ${targetLabel}: restore failed: ${message}`,
+					);
+					errors.push(`${targetLabel}: ${message}`);
+				}
+			} finally {
+				if (!handedToWork) {
+					releaseLock();
+				}
+			}
+		}),
+	);
+
+	if (errors.length > 0) {
+		throw new Error(errors.join("; "));
+	}
+};
 
 // At boot Docker starts Traefik once, often before the swarm network exists,
 // and never retries (#5960). Dokploy runs on that network, so it exists now.
@@ -530,35 +847,88 @@ export const startTraefikAfterFailedBoot = () =>
 	runQueued(undefined, async () => {
 		const docker = await getRemoteDocker();
 		const container = docker.getContainer("dokploy-traefik");
-		const info = await container.inspect().catch(() => null);
+		const info = await container.inspect().catch((error: unknown) => {
+			if (isDockerNotFoundError(error)) {
+				return null;
+			}
+			throw error;
+		});
 		if (!info || info.State.Running || !info.State.Error) return;
 		await container.start();
 		console.log("Started Traefik after it failed to start at boot");
 	});
 
 // Undoes an update interrupted by a Dokploy restart.
-const restoreBackupTraefik = async (serverId?: string) => {
-	const docker = await getRemoteDocker(serverId);
-	const inspect = (name: string) =>
+const restoreBackupTraefik = async (
+	serverId?: string,
+	options?: RestoreTraefikOptions,
+) => {
+	const checkDeadlineBeforeMutation = () => {
+		if (options?.deadlineAt !== undefined && Date.now() >= options.deadlineAt) {
+			throw new Error(
+				`SSH restore timed out after ${options.timeoutMs ?? TRAEFIK_STARTUP_RESTORE_SSH_TIMEOUT_MS}ms before applying changes`,
+			);
+		}
+	};
+	checkDeadlineBeforeMutation();
+
+	const docker =
+		options?.timeoutMs !== undefined
+			? await getRemoteDocker(serverId, { timeoutMs: options.timeoutMs })
+			: await getRemoteDocker(serverId);
+	const target =
+		options?.targetLabel ?? (serverId ? `server ${serverId}` : "panel");
+	const inspect = (name: string): Promise<TraefikInspectLike | null> =>
 		docker
 			.getContainer(name)
 			.inspect()
-			.catch(() => null);
+			.catch((error: unknown) => {
+				if (isDockerNotFoundError(error)) {
+					return null;
+				}
+				throw error;
+			}) as Promise<TraefikInspectLike | null>;
 	const nextInfo = await inspect(NEXT_TRAEFIK_CONTAINER);
 	const backupInfo = await inspect(PREVIOUS_TRAEFIK_CONTAINER);
 	if (!nextInfo && !backupInfo) {
 		return;
 	}
 	let currentInfo = await inspect("dokploy-traefik");
+	// Check once after reading state and before mutating; stopping mid-way would leave Traefik down.
+	checkDeadlineBeforeMutation();
+	let removedUnstarted: TraefikInspectLike | null = null;
 	if (currentInfo?.State.Status === "created" && backupInfo) {
+		removedUnstarted = currentInfo;
 		await docker.getContainer(currentInfo.Id).remove({ force: true });
+		console.log(
+			`[traefik-restore] ${target}: removed unstarted dokploy-traefik (${shortContainerId(currentInfo.Id)}) left by an interrupted recreate.`,
+		);
 		currentInfo = null;
 	}
 	if (currentInfo) {
-		if (nextInfo && !currentInfo.State.Running) {
-			await docker.getContainer(currentInfo.Id).start();
+		if (nextInfo) {
+			const unapplied = describeUnappliedChanges(nextInfo, currentInfo);
+			if (!currentInfo.State.Running) {
+				await docker.getContainer(currentInfo.Id).start();
+				await docker.getContainer(nextInfo.Id).remove({ force: true });
+				console.log(
+					`[traefik-restore] ${target}: interrupted recreate aborted; started previous dokploy-traefik (${shortContainerId(currentInfo.Id)}) and removed ${NEXT_TRAEFIK_CONTAINER} (${shortContainerId(nextInfo.Id)}).${unapplied}`,
+				);
+			} else {
+				await docker.getContainer(nextInfo.Id).remove({ force: true });
+				console.log(
+					`[traefik-restore] ${target}: interrupted recreate aborted before stop; kept running dokploy-traefik (${shortContainerId(currentInfo.Id)}) and removed ${NEXT_TRAEFIK_CONTAINER} (${shortContainerId(nextInfo.Id)}).${unapplied}`,
+				);
+			}
+		} else if (backupInfo && currentInfo.State.Running) {
+			await docker.getContainer(backupInfo.Id).remove({ force: true });
+			console.log(
+				`[traefik-restore] ${target}: recreate already took effect on dokploy-traefik (${shortContainerId(currentInfo.Id)}); removed stale ${PREVIOUS_TRAEFIK_CONTAINER} (${shortContainerId(backupInfo.Id)}).`,
+			);
 		}
-	} else if (backupInfo) {
+		return;
+	}
+	if (backupInfo) {
 		const backup = docker.getContainer(backupInfo.Id);
 		if (backupInfo.State.Running) {
 			await backup.stop().catch(() => {});
@@ -568,10 +938,24 @@ const restoreBackupTraefik = async (serverId?: string) => {
 		} finally {
 			await backup.start();
 		}
-		console.log("Restored Traefik left behind by an interrupted recreate");
+		if (nextInfo) {
+			await docker.getContainer(nextInfo.Id).remove({ force: true });
+		}
+		const unapplied = describeUnappliedChanges(
+			nextInfo ?? removedUnstarted,
+			backupInfo,
+		);
+		console.log(
+			`[traefik-restore] ${target}: restored ${PREVIOUS_TRAEFIK_CONTAINER} (${shortContainerId(backupInfo.Id)}) as dokploy-traefik and started it${nextInfo ? `; removed ${NEXT_TRAEFIK_CONTAINER} (${shortContainerId(nextInfo.Id)})` : ""}.${unapplied}`,
+		);
+		return;
 	}
 	if (nextInfo) {
 		await docker.getContainer(nextInfo.Id).remove({ force: true });
+		const unapplied = describeUnappliedChanges(nextInfo, null);
+		console.log(
+			`[traefik-restore] ${target}: removed orphaned ${NEXT_TRAEFIK_CONTAINER} (${shortContainerId(nextInfo.Id)}).${unapplied}`,
+		);
 	}
 };
 

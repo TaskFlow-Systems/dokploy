@@ -45,6 +45,7 @@ import {
 	apiUpdateTelegram,
 } from "@dokploy/server/db/schema/notification";
 import { sendDokployBackupNotifications } from "@dokploy/server/utils/notifications/dokploy-backup";
+import { sendDokployRestartNotifications } from "@dokploy/server/utils/notifications/dokploy-restart";
 
 const channel = (name: string, dokployBackupErrorsOnly: boolean) => ({
 	name,
@@ -85,6 +86,42 @@ describe("sendDokployBackupNotifications", () => {
 		const [, text] = mocks.sendTelegramNotification.mock.calls[1] ?? [];
 		expect(text).toContain("Dokploy Backup Failed");
 		expect(text).toContain("upload refused");
+	});
+});
+
+describe("sendDokployRestartNotifications", () => {
+	it("keeps the original message when no startup steps failed", async () => {
+		mocks.findMany.mockResolvedValue([channel("ops", false)]);
+
+		await sendDokployRestartNotifications([]);
+
+		const [, text] = mocks.sendTelegramNotification.mock.calls[0] ?? [];
+		expect(text).toContain("✅ Dokploy Server Restarted");
+		expect(text).not.toContain("start steps failed");
+	});
+
+	it("lists failed startup steps when any step failed", async () => {
+		mocks.findMany.mockResolvedValue([channel("ops", false)]);
+
+		await sendDokployRestartNotifications([
+			{
+				name: "initDatabaseBackupCrons",
+				status: "failed",
+				durationMs: 12,
+				error: "db error",
+			},
+			{
+				name: "initSchedules",
+				status: "failed",
+				durationMs: 5,
+				error: "bad cron",
+			},
+		]);
+
+		const [, text] = mocks.sendTelegramNotification.mock.calls[0] ?? [];
+		expect(text).toContain(
+			"⚠️ Dokploy restarted, 2 start steps failed: initDatabaseBackupCrons, initSchedules",
+		);
 	});
 });
 

@@ -7,16 +7,21 @@ import {
 	createDefaultServerTraefikConfig,
 	createDefaultTraefikConfig,
 	encryptStoredNotificationSecrets,
+	getFailedStartupSteps,
 	IS_CLOUD,
 	initCancelDeployments,
-	initCronJobs,
+	initDatabaseBackupCrons,
 	initEnterpriseBackupCronJobs,
 	initializeNetwork,
+	initLogCleanupCron,
+	initPanelDockerCleanupCron,
 	initSchedules,
+	initServerDockerCleanupCrons,
 	initVolumeBackupsCronJobs,
 	keepTraefikServiceConnected,
 	reloadTraefikDynamicConfig,
-	restoreInterruptedTraefik,
+	restoreInterruptedTraefikOnStartup,
+	runStartupStep,
 	sendDokployRestartNotifications,
 	setupDirectories,
 	startDiskHistorySampler,
@@ -148,46 +153,86 @@ const started = app.prepare().then(async () => {
 		server.listen(PORT, HOST);
 		console.log(`Server Started on: http://${HOST}:${PORT}`);
 		if (process.env.NODE_ENV === "production" && !IS_CLOUD) {
-			createDefaultMiddlewares();
-			createDefaultProbeShield();
-			await initializeNetwork();
-			await restoreInterruptedTraefik().catch((error) => {
-				console.error("Failed to restore Traefik:", error);
-			});
-			await startTraefikAfterFailedBoot().catch((error) => {
-				console.error("Failed to start Traefik:", error);
-			});
-			reloadTraefikDynamicConfig();
-			void keepTraefikServiceConnected();
-			await initCronJobs();
-			await initSchedules();
-			await initCancelDeployments();
-			await initVolumeBackupsCronJobs();
-			await encryptStoredNotificationSecrets().catch((error) => {
-				console.error("Failed to encrypt notification secrets:", error);
-			});
-			notifyInBackground("restart", () => sendDokployRestartNotifications());
-			void cleanupOldDokployImages();
-			startDiskHistorySampler();
-			void warnAboutInterruptedTraefikDeletion();
-		}
-		await initEnterpriseBackupCronJobs();
-		if (IS_CLOUD) {
-			initOnboardingEmailJobs();
-			initInactiveAccountsJob();
-		}
-
-		if (IS_CLOUD) {
-			const { initCloudServerCrons } = await import(
-				"./utils/cloud-server-billing"
+			await runStartupStep("createDefaultMiddlewares", () =>
+				createDefaultMiddlewares(),
 			);
-			initCloudServerCrons();
+			await runStartupStep("createDefaultProbeShield", () =>
+				createDefaultProbeShield(),
+			);
+			await runStartupStep("initializeNetwork", () => initializeNetwork());
+			await runStartupStep("restoreInterruptedTraefik", () =>
+				restoreInterruptedTraefikOnStartup(),
+			);
+			await runStartupStep("startTraefikAfterFailedBoot", () =>
+				startTraefikAfterFailedBoot(),
+			);
+			await runStartupStep("reloadTraefikDynamicConfig", () =>
+				reloadTraefikDynamicConfig(),
+			);
+			void runStartupStep("keepTraefikServiceConnected", () =>
+				keepTraefikServiceConnected(),
+			);
+			await runStartupStep("initPanelDockerCleanupCron", () =>
+				initPanelDockerCleanupCron(),
+			);
+			await runStartupStep("initServerDockerCleanupCrons", () =>
+				initServerDockerCleanupCrons(),
+			);
+			await runStartupStep("initDatabaseBackupCrons", () =>
+				initDatabaseBackupCrons(),
+			);
+			await runStartupStep("initLogCleanupCron", () => initLogCleanupCron());
+			await runStartupStep("initSchedules", () => initSchedules());
+			await runStartupStep("initCancelDeployments", () =>
+				initCancelDeployments(),
+			);
+			await runStartupStep("initVolumeBackupsCronJobs", () =>
+				initVolumeBackupsCronJobs(),
+			);
+			await runStartupStep("encryptStoredNotificationSecrets", () =>
+				encryptStoredNotificationSecrets(),
+			);
+			void runStartupStep("cleanupOldDokployImages", () =>
+				cleanupOldDokployImages(),
+			);
+			await runStartupStep("startDiskHistorySampler", () =>
+				startDiskHistorySampler(),
+			);
+			void runStartupStep("warnAboutInterruptedTraefikDeletion", () =>
+				warnAboutInterruptedTraefikDeletion(),
+			);
+		}
+		await runStartupStep("initEnterpriseBackupCronJobs", () =>
+			initEnterpriseBackupCronJobs(),
+		);
+		if (IS_CLOUD) {
+			await runStartupStep("initOnboardingEmailJobs", () =>
+				initOnboardingEmailJobs(),
+			);
+			await runStartupStep("initInactiveAccountsJob", () =>
+				initInactiveAccountsJob(),
+			);
+			await runStartupStep("initCloudServerCrons", async () => {
+				const { initCloudServerCrons } = await import(
+					"./utils/cloud-server-billing"
+				);
+				initCloudServerCrons();
+			});
 		}
 
 		if (!IS_CLOUD) {
-			console.log("Starting Deployment Worker");
-			const { startDeploymentWorker } = await import("./queues/queueSetup");
-			await startDeploymentWorker();
+			await runStartupStep("startDeploymentWorker", async () => {
+				console.log("Starting Deployment Worker");
+				const { startDeploymentWorker } = await import("./queues/queueSetup");
+				await startDeploymentWorker();
+			});
+		}
+
+		if (process.env.NODE_ENV === "production" && !IS_CLOUD) {
+			// Sent after all awaited startup steps finish so the failure list is complete.
+			notifyInBackground("restart", () =>
+				sendDokployRestartNotifications(getFailedStartupSteps()),
+			);
 		}
 	} catch (e) {
 		console.error("Main Server Error", e);

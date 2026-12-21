@@ -52,7 +52,11 @@ const createStandaloneContainer = async (
 	mocks.getRemoteDocker.mockResolvedValue({
 		createContainer,
 		getContainer: () => ({
-			inspect: vi.fn().mockRejectedValue(new Error("no such container")),
+			inspect: vi
+				.fn()
+				.mockRejectedValue(
+					Object.assign(new Error("no such container"), { statusCode: 404 }),
+				),
 		}),
 		getImage: () => ({ inspect: vi.fn().mockResolvedValue({}) }),
 	});

@@ -61,7 +61,10 @@ vi.mock("@dokploy/server/constants", async (importOriginal) => ({
 	paths: mocks.paths,
 }));
 
-import { initCronJobs } from "@dokploy/server/utils/backups";
+import {
+	initPanelDockerCleanupCron,
+	initServerDockerCleanupCrons,
+} from "@dokploy/server/utils/backups";
 import { initEnterpriseBackupCronJobs } from "@dokploy/server/utils/crons/enterprise";
 import { guardScheduledRun } from "@dokploy/server/utils/crons/guard";
 import { settleBackgroundNotifications } from "@dokploy/server/utils/notifications/background";
@@ -108,7 +111,7 @@ describe("scheduled jobs never reject", () => {
 	it("the panel's docker cleanup", async () => {
 		mocks.getAllServers.mockResolvedValue([]);
 		mocks.cleanupAll.mockRejectedValue(new Error("docker is gone"));
-		await initCronJobs();
+		await initPanelDockerCleanupCron();
 
 		await expectGuarded(callbackOf("docker-cleanup"), "docker-cleanup");
 	});
@@ -123,7 +126,7 @@ describe("scheduled jobs never reject", () => {
 			},
 		]);
 		mocks.cleanupAll.mockRejectedValue(new Error("docker is gone"));
-		await initCronJobs();
+		await initServerDockerCleanupCrons();
 
 		await expectGuarded(callbackOf("srv-1"), "srv-1");
 	});
@@ -142,7 +145,7 @@ describe("scheduled jobs never reject", () => {
 			new Error("channel down"),
 		);
 		const log = vi.spyOn(console, "error").mockImplementation(() => {});
-		await initCronJobs();
+		await initServerDockerCleanupCrons();
 
 		await expect(callbackOf("srv-1")()).resolves.toBeUndefined();
 		await settleBackgroundNotifications();
