@@ -395,8 +395,11 @@ docker run --rm -v '${volName}:/volume_data' -v "$WORK_DIR:/backup" alpine:3.21 
 					"postgres:18.7",
 				]);
 
-				// Wait for Postgres readiness.
-				for (let attempt = 0; attempt < 30; attempt += 1) {
+				// The image's init step runs a temporary server on the Unix socket
+				// only and then shuts it down, so a socket check can pass just
+				// before that shutdown. Only the final server listens on TCP.
+				let ready = false;
+				for (let attempt = 0; attempt < 60 && !ready; attempt += 1) {
 					try {
 						execFileSync(
 							"docker",
@@ -404,6 +407,8 @@ docker run --rm -v '${volName}:/volume_data' -v "$WORK_DIR:/backup" alpine:3.21 
 								"exec",
 								containerName,
 								"pg_isready",
+								"-h",
+								"127.0.0.1",
 								"-U",
 								"postgres",
 								"-d",
@@ -411,11 +416,12 @@ docker run --rm -v '${volName}:/volume_data' -v "$WORK_DIR:/backup" alpine:3.21 
 							],
 							{ stdio: "ignore" },
 						);
-						break;
+						ready = true;
 					} catch {
 						await new Promise((r) => setTimeout(r, 1000));
 					}
 				}
+				expect(ready).toBe(true);
 
 				execFileSync("docker", [
 					"exec",
