@@ -116,7 +116,7 @@ create_secret_strict() {
 	local var_name="$3"
 
 	if docker secret inspect "$name" >/dev/null 2>&1; then
-		echo "Error: Docker secret '$name' already exists; refusing to overwrite it from $var_name." >&2
+		echo "Error: Docker secret '$name' already exists; refusing to overwrite it from $var_name. If an interrupted installation left it, remove it with: docker secret rm $name" >&2
 		exit 1
 	fi
 	printf '%s' "$value" | docker secret create "$name" - >/dev/null
@@ -327,11 +327,11 @@ inspect_swarm_state() {
 		fi
 
 		if [ -n "${DOKPLOY_AUTH_SECRET_FILE:-}" ] && grep -qx 'dokploy_auth_secret' <<<"$secrets_out"; then
-			echo "Error: Docker secret 'dokploy_auth_secret' already exists; refusing to overwrite it from DOKPLOY_AUTH_SECRET_FILE." >&2
+			echo "Error: Docker secret 'dokploy_auth_secret' already exists; refusing to overwrite it from DOKPLOY_AUTH_SECRET_FILE. If an interrupted installation left it, remove it with: docker secret rm dokploy_auth_secret" >&2
 			exit 1
 		fi
 		if [ -n "${DOKPLOY_ENCRYPTION_KEY_FILE:-}" ] && grep -qx 'dokploy_encryption_key' <<<"$secrets_out"; then
-			echo "Error: Docker secret 'dokploy_encryption_key' already exists; refusing to overwrite it from DOKPLOY_ENCRYPTION_KEY_FILE." >&2
+			echo "Error: Docker secret 'dokploy_encryption_key' already exists; refusing to overwrite it from DOKPLOY_ENCRYPTION_KEY_FILE. If an interrupted installation left it, remove it with: docker secret rm dokploy_encryption_key" >&2
 			exit 1
 		fi
 		require_postgres_volume_consistent "$secrets_out"

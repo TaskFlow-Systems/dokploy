@@ -343,29 +343,47 @@ bash install-agenthits.sh update
 
 ### Порядок переезда
 
-1. **Сделайте свежий бэкап и остановите старую панель**, если она ещё работает.
-   Две панели с одной базой будут писать в одно хранилище и запускать одни и те же
-   задания:
+1. **Пока старая панель работает, получите секрет.** Обновите её: в бэкапах
+   прежних версий секрета нет. Сделайте свежий бэкап панели и откройте его лог. Там
+   должна быть строка `Included encryption key and auth secret in backup`. Если
+   вместо неё `Skipped encryption key and auth secret`, устраните названную причину
+   и повторите бэкап.
+
+   Если обновить панель нельзя, возьмите секрет прямо с её сервера и пропустите
+   шаг 3:
+
+   ```bash
+   umask 077
+   C="$(docker ps -q -f label=com.docker.swarm.service.name=dokploy | head -n1)"
+   docker exec "$C" sh -c 'cat "$BETTER_AUTH_SECRET_FILE" 2>/dev/null || printf %s "$BETTER_AUTH_SECRET"' > auth-secret
+   docker exec "$C" sh -c 'cat "$ENCRYPTION_KEY_FILE" 2>/dev/null || printf %s "$ENCRYPTION_KEY"' > encryption-secret
+   [ -s encryption-secret ] || rm encryption-secret
+   ```
+
+2. **Остановите старую панель.** Две панели с одной базой будут писать в одно
+   хранилище и запускать одни и те же задания:
 
    ```bash
    docker service scale dokploy=0
    ```
 
-2. **Достаньте секрет из бэкапа на своём компьютере.** Скачайте из S3 последний
-   файл `webserver-backup-*.zip.age` и расшифруйте его своим закрытым ключом:
+3. **Достаньте секрет из бэкапа на своём компьютере.** Скачайте из S3 этот файл
+   `webserver-backup-*.zip.age` и расшифруйте его своим закрытым ключом:
 
    ```bash
    umask 077
    age -d -i primary-age-key.txt -o panel.zip webserver-backup-*.zip.age
    unzip -p panel.zip auth-secret > auth-secret
-   unzip -l panel.zip encryption-secret && unzip -p panel.zip encryption-secret > encryption-secret
+   unzip -p panel.zip encryption-secret > encryption-secret
+   [ -s encryption-secret ] || rm encryption-secret
    rm panel.zip
    ```
 
-   Файл `encryption-secret` есть, только если на старой панели был задан отдельный
-   `ENCRYPTION_KEY`.
+   Файл `encryption-secret` нужен, только если на старой панели был задан отдельный
+   `ENCRYPTION_KEY`. Если пуст `auth-secret`, секрета в бэкапе нет: запустите старую
+   панель (`docker service scale dokploy=1`) и вернитесь к шагу 1.
 
-3. **Установите панель на новом сервере с этим секретом** (Linux, под `root`).
+4. **Установите панель на новом сервере с этим секретом** (Linux, под `root`).
    Скопируйте файл, например, в `/root/auth-secret`:
 
    ```bash
@@ -376,21 +394,22 @@ bash install-agenthits.sh update
    `DOKPLOY_ENCRYPTION_KEY_FILE=/root/encryption-secret`. После установки удалите
    файлы с сервера и со своего компьютера: секрет уже лежит в Docker.
 
-4. **Создайте первого пользователя и добавьте то же S3 хранилище.** Этот
+5. **Создайте первого пользователя и добавьте то же S3 хранилище.** Этот
    пользователь временный: восстановление заменит всю базу.
 
-5. **Восстановите бэкап**: `Settings` → `Web Server` → `Restore`, тот же файл
+6. **Восстановите бэкап**: `Settings` → `Web Server` → `Restore`, тот же файл
    `.zip.age` и закрытый ключ `age`. До проверки архива ничего не стирается. Адрес
    нового сервера сохраняется, домен панели берётся из бэкапа.
 
-6. **Перезапустите панель командой на сервере.** Кнопка в браузере не сработает:
+7. **Перезапустите панель и Traefik командами на сервере.** Кнопка в браузере не сработает:
    сессия временного пользователя исчезла вместе со старой базой.
 
    ```bash
    docker service update --force dokploy
+   docker restart dokploy-traefik
    ```
 
-7. **Войдите прежним пользователем** и откройте `Settings` → `Web Server`. Если
+8. **Войдите прежним пользователем** и откройте `Settings` → `Web Server`. Если
    часть секретов не расшифровалась, там будет предупреждение с таблицами и
    числом строк. Затем переключите DNS домена панели на новый сервер.
 
@@ -411,7 +430,7 @@ bash install-agenthits.sh update
 придётся сбросить на сервере для каждого пользователя и включить заново:
 
 ```bash
-docker exec "$(docker ps -q -f name=dokploy.1 | head -n1)" bun dist/reset-2fa.mjs user@example.com
+docker exec "$(docker ps -q -f label=com.docker.swarm.service.name=dokploy | head -n1)" bun dist/reset-2fa.mjs user@example.com
 ```
 
 Без почты команда сбрасывает 2FA владельцу. Нечитаемые секреты панель не
@@ -423,13 +442,16 @@ docker exec "$(docker ps -q -f name=dokploy.1 | head -n1)" bun dist/reset-2fa.mj
 ## Если установка была прервана
 
 Если во время первой установки нажали `Ctrl+C` или сервисы создались
-частично, для чистого тестового VPS можно сбросить состояние и запустить
-installer заново:
+частично, удалите всё, что успел создать installer, и запустите его заново.
+Чужие сервисы и секреты в том же Swarm эти команды не трогают:
 
 ```bash
 docker service rm dokploy dokploy-postgres dokploy-redis 2>/dev/null || true
 docker rm -f dokploy-traefik 2>/dev/null || true
-docker swarm leave --force 2>/dev/null || true
+sleep 15 # контейнеры сервисов останавливаются не сразу
+docker network rm dokploy-network 2>/dev/null || true
+docker secret rm dokploy_postgres_password dokploy_auth_secret dokploy_encryption_key \
+  dokploy_schedules_signing_key dokploy_deployments_signing_key 2>/dev/null || true
 docker volume rm dokploy dokploy-postgres dokploy-redis 2>/dev/null || true
 rm -rf /etc/dokploy
 ```

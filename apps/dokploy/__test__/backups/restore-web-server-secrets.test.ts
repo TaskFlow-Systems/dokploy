@@ -136,6 +136,7 @@ type HarnessOptions = {
 	currentServerIp?: string;
 	selectServerIpError?: Error;
 	updateServerIpError?: Error;
+	copyError?: Error;
 };
 
 const setupHarness = (options: HarnessOptions) => {
@@ -188,6 +189,9 @@ const setupHarness = (options: HarnessOptions) => {
 			return { stdout: "", stderr: "" };
 		}
 		if (command.startsWith("cp -rp ")) {
+			if (options.copyError) {
+				throw options.copyError;
+			}
 			const srcDir = path.join(capturedTempDir, "filesystem");
 			for (const entry of readdirSync(srcDir)) {
 				if (entry.startsWith(".")) continue;
@@ -564,5 +568,27 @@ describe("web-server restore encryption.key merge, root secrets, and serverIp pr
 			readdirSync(basePath).some((name) => name.startsWith(".encryption.key.")),
 		).toBe(false);
 		expect(keysSeenInRelogin).toContain(archiveKey);
+	});
+
+	it("keeps the host's keys when the copy fails and the current database stays", async () => {
+		const hostKey = "a".repeat(64);
+		const targetKeyPath = path.join(basePath, "encryption.key");
+		writeFileSync(targetKeyPath, hostKey, { mode: 0o600 });
+
+		const { commands } = setupHarness({
+			copyError: new Error("cp: No space left on device"),
+			onUnzip: (tempDir) => {
+				mkdirSync(path.join(tempDir, "filesystem"), { recursive: true });
+				writeFileSync(path.join(tempDir, "filesystem", "config.json"), "{}");
+				writeFileSync(path.join(tempDir, "database.sql"), "PGDMP-VALID");
+			},
+		});
+
+		await expect(
+			restoreWebServerBackup(destination as never, backupFile, () => {}),
+		).rejects.toThrow("No space left on device");
+
+		expect(commands.some((cmd) => cmd.includes("DROP DATABASE"))).toBe(false);
+		expect(readFileSync(targetKeyPath, "utf8")).toBe(hostKey);
 	});
 });

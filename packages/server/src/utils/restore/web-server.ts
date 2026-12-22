@@ -378,18 +378,25 @@ export const restoreWebServerBackup = async (
 			emit("Setting up target directory...");
 			await execAsync(`mkdir -p ${quoteRestoreShellArg(basePath)}`);
 
+			const saveEncryptionKeys = async () => {
+				try {
+					await writeMergedEncryptionKeys(basePath, mergedEncryptionKeys);
+				} catch (error) {
+					emit(
+						`Warning: could not update encryption.key: ${formatRestoreError(error)}`,
+					);
+				}
+			};
+			// Before the copy too: if that fails, the current database stays, and it
+			// may need the keys that were just wiped.
+			await saveEncryptionKeys();
+
 			emit("Copying files...");
 			await execAsync(
 				`cp -rp ${quoteRestoreShellArg(filesystemPath)}* ${quoteRestoreShellArg(basePathWithSlash)}`,
 			);
 
-			try {
-				await writeMergedEncryptionKeys(basePath, mergedEncryptionKeys);
-			} catch (error) {
-				emit(
-					`Warning: could not update encryption.key: ${formatRestoreError(error)}`,
-				);
-			}
+			await saveEncryptionKeys();
 			resetRestoredKeysCache();
 
 			// Keep this host's serverIp across pg_restore so trustedOrigins still
