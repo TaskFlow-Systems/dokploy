@@ -751,19 +751,13 @@ describe("syncApplicationRoutes (I/O, locking, middlewares, remote servers)", ()
 		mocks.findForwardAuthFirst.mockResolvedValue(null);
 		mocks.findServerFirst.mockResolvedValue({ buildTimeoutMinutes: 60 });
 		mocks.appendToBuildLog.mockResolvedValue(undefined);
-		mocks.createPathMiddlewares.mockImplementation(
-			async (app: ApplicationNested, domain: Domain) =>
-				// Simulate Part N taking the middlewares lock inside createPathMiddlewares.
-				withTraefikConfigLock("middlewares", app.serverId, () =>
-					mocks.realCreatePathMiddlewares!(app, domain),
-				),
+		// The real functions take the "middlewares" lock themselves, so a caller
+		// that still holds it would hang here.
+		mocks.createPathMiddlewares.mockImplementation((...args) =>
+			mocks.realCreatePathMiddlewares(...args),
 		);
-		mocks.createForwardAuthMiddleware.mockImplementation(
-			async (app: ApplicationNested, domain: Domain) =>
-				// Simulate Part N taking the middlewares lock inside createForwardAuthMiddleware.
-				withTraefikConfigLock("middlewares", app.serverId, () =>
-					mocks.realCreateForwardAuthMiddleware!(app, domain),
-				),
+		mocks.createForwardAuthMiddleware.mockImplementation((...args) =>
+			mocks.realCreateForwardAuthMiddleware(...args),
 		);
 	});
 

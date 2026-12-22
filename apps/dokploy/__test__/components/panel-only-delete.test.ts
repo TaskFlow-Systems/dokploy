@@ -170,7 +170,7 @@ describe("delete dialogs and hooks wiring", () => {
 		const source = readAppFile(
 			"components/dashboard/compose/delete-service.tsx",
 		);
-		expect(source).toContain("usePanelOnlyDelete(isRunning)");
+		expect(source).toContain("usePanelOnlyDelete(isRunning &&");
 		expect(source).toContain("canConfirmDelete(");
 		expect(source).toContain("panelOnly: panelOnly.enabled || undefined");
 		expect(source).toContain("PanelOnlyDeleteSection");
