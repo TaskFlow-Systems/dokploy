@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { toast } from "sonner";
 import { AlertBlock } from "@/components/shared/alert-block";
 import { DialogAction } from "@/components/shared/dialog-action";
@@ -23,16 +24,31 @@ interface Props {
 	serverId?: string;
 }
 export const ShowTraefikActions = ({ serverId }: Props) => {
+	const [menuOpen, setMenuOpen] = useState(false);
+
 	const { mutateAsync: reloadTraefik, isPending: reloadTraefikIsLoading } =
 		api.settings.reloadTraefik.useMutation();
 
 	const { mutateAsync: toggleDashboard, isPending: toggleDashboardIsLoading } =
 		api.settings.toggleDashboard.useMutation();
 
-	const { data: haveTraefikDashboardPortEnabled, refetch: refetchDashboard } =
-		api.settings.haveTraefikDashboardPortEnabled.useQuery({
+	const {
+		data: haveTraefikDashboardPortEnabled,
+		isLoading: isDashboardLoading,
+		isError: isDashboardError,
+		error: dashboardError,
+		refetch: refetchDashboard,
+	} = api.settings.haveTraefikDashboardPortEnabled.useQuery(
+		{
 			serverId,
-		});
+		},
+		{
+			enabled: menuOpen,
+			retry: false,
+		},
+	);
+
+	const isDashboardUnavailable = isDashboardLoading || isDashboardError;
 
 	const {
 		execute: executeWithHealthCheck,
@@ -56,7 +72,7 @@ export const ShowTraefikActions = ({ serverId }: Props) => {
 	});
 
 	return (
-		<DropdownMenu>
+		<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 			<DropdownMenuTrigger
 				asChild
 				disabled={
@@ -81,6 +97,14 @@ export const ShowTraefikActions = ({ serverId }: Props) => {
 			<DropdownMenuContent className="w-56" align="start">
 				<DropdownMenuLabel>Actions</DropdownMenuLabel>
 				<DropdownMenuSeparator />
+				{isDashboardError && (
+					<div className="px-2 py-1.5">
+						<AlertBlock type="error">
+							{dashboardError?.message ||
+								"Failed to check Traefik dashboard status."}
+						</AlertBlock>
+					</div>
+				)}
 				<DropdownMenuGroup>
 					<DropdownMenuItem
 						onClick={async () => {
@@ -142,6 +166,7 @@ export const ShowTraefikActions = ({ serverId }: Props) => {
 							</div>
 						}
 						onClick={async () => {
+							if (isDashboardUnavailable) return;
 							try {
 								await executeWithHealthCheck(() =>
 									toggleDashboard({
@@ -156,16 +181,26 @@ export const ShowTraefikActions = ({ serverId }: Props) => {
 								toast.error(errorMessage);
 							}
 						}}
-						disabled={toggleDashboardIsLoading || isHealthCheckExecuting}
+						disabled={
+							isDashboardUnavailable ||
+							toggleDashboardIsLoading ||
+							isHealthCheckExecuting
+						}
 						type="default"
 					>
 						<DropdownMenuItem
 							onSelect={(e) => e.preventDefault()}
+							disabled={
+								isDashboardUnavailable ||
+								toggleDashboardIsLoading ||
+								isHealthCheckExecuting
+							}
 							className="w-full cursor-pointer space-x-3"
 						>
 							<span>
-								{haveTraefikDashboardPortEnabled ? "Disable" : "Enable"}{" "}
-								Dashboard
+								{haveTraefikDashboardPortEnabled === undefined
+									? "Traefik Dashboard"
+									: `${haveTraefikDashboardPortEnabled ? "Disable" : "Enable"} Dashboard`}
 							</span>
 						</DropdownMenuItem>
 					</DialogAction>

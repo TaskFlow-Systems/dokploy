@@ -6,6 +6,8 @@ type ServiceAction = "start" | "stop" | "deploy" | "move" | "delete";
 interface ServiceActionOptions {
 	/** Compose only: also remove its volumes when deleting. */
 	deleteVolumes?: boolean;
+	/** Remove records from the panel without contacting the server. */
+	panelOnly?: boolean;
 	/** Required for "move". */
 	targetEnvironmentId?: string;
 }
@@ -79,13 +81,17 @@ export const useServiceActions = () => {
 	) => {
 		const { id } = service;
 		const targetEnvironmentId = options.targetEnvironmentId ?? "";
+		const panelOnly = options.panelOnly;
 		switch (service.type) {
 			case "application":
-				return action === "move"
-					? application.move.mutateAsync({
-							applicationId: id,
-							targetEnvironmentId,
-						})
+				if (action === "move") {
+					return application.move.mutateAsync({
+						applicationId: id,
+						targetEnvironmentId,
+					});
+				}
+				return action === "delete"
+					? application.delete.mutateAsync({ applicationId: id, panelOnly })
 					: application[action].mutateAsync({ applicationId: id });
 			case "compose":
 				if (action === "move") {
@@ -97,32 +103,62 @@ export const useServiceActions = () => {
 				return action === "delete"
 					? compose.delete.mutateAsync({
 							composeId: id,
-							deleteVolumes: options.deleteVolumes ?? false,
+							deleteVolumes: panelOnly
+								? false
+								: (options.deleteVolumes ?? false),
+							panelOnly,
 						})
 					: compose[action].mutateAsync({ composeId: id });
 			case "postgres":
-				return action === "move"
-					? postgres.move.mutateAsync({ postgresId: id, targetEnvironmentId })
+				if (action === "move") {
+					return postgres.move.mutateAsync({
+						postgresId: id,
+						targetEnvironmentId,
+					});
+				}
+				return action === "delete"
+					? postgres.delete.mutateAsync({ postgresId: id, panelOnly })
 					: postgres[action].mutateAsync({ postgresId: id });
 			case "mysql":
-				return action === "move"
-					? mysql.move.mutateAsync({ mysqlId: id, targetEnvironmentId })
+				if (action === "move") {
+					return mysql.move.mutateAsync({ mysqlId: id, targetEnvironmentId });
+				}
+				return action === "delete"
+					? mysql.delete.mutateAsync({ mysqlId: id, panelOnly })
 					: mysql[action].mutateAsync({ mysqlId: id });
 			case "mariadb":
-				return action === "move"
-					? mariadb.move.mutateAsync({ mariadbId: id, targetEnvironmentId })
+				if (action === "move") {
+					return mariadb.move.mutateAsync({
+						mariadbId: id,
+						targetEnvironmentId,
+					});
+				}
+				return action === "delete"
+					? mariadb.delete.mutateAsync({ mariadbId: id, panelOnly })
 					: mariadb[action].mutateAsync({ mariadbId: id });
 			case "mongo":
-				return action === "move"
-					? mongo.move.mutateAsync({ mongoId: id, targetEnvironmentId })
+				if (action === "move") {
+					return mongo.move.mutateAsync({ mongoId: id, targetEnvironmentId });
+				}
+				return action === "delete"
+					? mongo.delete.mutateAsync({ mongoId: id, panelOnly })
 					: mongo[action].mutateAsync({ mongoId: id });
 			case "redis":
-				return action === "move"
-					? redis.move.mutateAsync({ redisId: id, targetEnvironmentId })
+				if (action === "move") {
+					return redis.move.mutateAsync({ redisId: id, targetEnvironmentId });
+				}
+				return action === "delete"
+					? redis.delete.mutateAsync({ redisId: id, panelOnly })
 					: redis[action].mutateAsync({ redisId: id });
 			case "libsql":
-				return action === "move"
-					? libsql.move.mutateAsync({ libsqlId: id, targetEnvironmentId })
+				if (action === "move") {
+					return libsql.move.mutateAsync({
+						libsqlId: id,
+						targetEnvironmentId,
+					});
+				}
+				return action === "delete"
+					? libsql.delete.mutateAsync({ libsqlId: id, panelOnly })
 					: libsql[action].mutateAsync({ libsqlId: id });
 		}
 	};

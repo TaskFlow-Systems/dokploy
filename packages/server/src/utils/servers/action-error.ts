@@ -15,7 +15,7 @@ export const toServerActionError = (error: unknown, action: string) => {
 	const reason = error instanceof Error ? error.message : String(error);
 	return new TRPCError({
 		code: "PRECONDITION_FAILED",
-		message: `${action} failed on the server, nothing was changed in the panel: ${reason}`,
+		message: `${action} failed on the server: ${reason}`,
 		cause: error,
 	});
 };

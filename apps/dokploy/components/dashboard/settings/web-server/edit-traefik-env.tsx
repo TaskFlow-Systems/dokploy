@@ -38,11 +38,25 @@ interface Props {
 }
 
 export const EditTraefikEnv = ({ children, serverId }: Props) => {
+	const [isOpen, setIsOpen] = useState(false);
 	const [canEdit, setCanEdit] = useState(true);
 
-	const { data } = api.settings.readTraefikEnv.useQuery({
-		serverId,
-	});
+	const {
+		data,
+		isLoading: isLoadingEnv,
+		isError: isReadError,
+		error: readError,
+	} = api.settings.readTraefikEnv.useQuery(
+		{
+			serverId,
+		},
+		{
+			enabled: isOpen,
+			retry: false,
+		},
+	);
+
+	const isEnvUnavailable = isLoadingEnv || isReadError;
 
 	const { mutateAsync, isPending, error, isError } =
 		api.settings.writeTraefikEnv.useMutation();
@@ -59,19 +73,27 @@ export const EditTraefikEnv = ({ children, serverId }: Props) => {
 		defaultValues: {
 			env: data || "",
 		},
-		disabled: canEdit,
+		disabled: canEdit || isEnvUnavailable,
 		resolver: zodResolver(schema),
 	});
 
 	useEffect(() => {
-		if (data) {
+		if (data !== undefined) {
 			form.reset({
-				env: data || "",
+				env: data,
 			});
 		}
-	}, [form, form.reset, data]);
+	}, [form, data]);
+
+	const handleOpenChange = (open: boolean) => {
+		setIsOpen(open);
+		if (!open) {
+			setCanEdit(true);
+		}
+	};
 
 	const onSubmit = async (data: Schema) => {
+		if (isEnvUnavailable) return;
 		try {
 			await executeWithHealthCheck(() =>
 				mutateAsync({
@@ -88,10 +110,12 @@ export const EditTraefikEnv = ({ children, serverId }: Props) => {
 	useEffect(() => {
 		const handleKeyDown = (e: KeyboardEvent) => {
 			if (
+				isOpen &&
 				(e.ctrlKey || e.metaKey) &&
 				e.code === "KeyS" &&
 				!isPending &&
-				!canEdit
+				!canEdit &&
+				!isEnvUnavailable
 			) {
 				e.preventDefault();
 				form.handleSubmit(onSubmit)();
@@ -102,10 +126,10 @@ export const EditTraefikEnv = ({ children, serverId }: Props) => {
 		return () => {
 			document.removeEventListener("keydown", handleKeyDown);
 		};
-	}, [form, onSubmit, isPending, canEdit]);
+	}, [form, onSubmit, isOpen, isPending, canEdit, isEnvUnavailable]);
 
 	return (
-		<Dialog>
+		<Dialog open={isOpen} onOpenChange={handleOpenChange}>
 			<DialogTrigger asChild>{children}</DialogTrigger>
 			<DialogContent className="sm:max-w-4xl">
 				<DialogHeader>
@@ -114,7 +138,11 @@ export const EditTraefikEnv = ({ children, serverId }: Props) => {
 						Update the traefik environment variables
 					</DialogDescription>
 				</DialogHeader>
-				{isError && <AlertBlock type="error">{error?.message}</AlertBlock>}
+				{(isReadError || isError) && (
+					<AlertBlock type="error">
+						{readError?.message || error?.message}
+					</AlertBlock>
+				)}
 
 				<Form {...form}>
 					<form
@@ -153,6 +181,7 @@ TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_HTTP_CHALLENGE_DNS_PROVIDER=cloudflare
 												className="shadow-xs"
 												variant="secondary"
 												type="button"
+												disabled={isEnvUnavailable}
 												onClick={async () => {
 													setCanEdit(!canEdit);
 												}}
@@ -169,7 +198,12 @@ TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_HTTP_CHALLENGE_DNS_PROVIDER=cloudflare
 					<DialogFooter>
 						<Button
 							isLoading={isPending || isHealthCheckExecuting}
-							disabled={canEdit || isPending || isHealthCheckExecuting}
+							disabled={
+								canEdit ||
+								isEnvUnavailable ||
+								isPending ||
+								isHealthCheckExecuting
+							}
 							form="hook-form-update-server-traefik-config"
 							type="submit"
 						>

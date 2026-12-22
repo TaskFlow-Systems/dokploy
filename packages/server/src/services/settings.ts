@@ -6,6 +6,7 @@ import {
 	execAsync,
 	execAsyncRemote,
 } from "@dokploy/server/utils/process/execAsync";
+import { TRPCError } from "@trpc/server";
 import { and, eq } from "drizzle-orm";
 
 import semver from "semver";
@@ -24,6 +25,7 @@ import {
 	TRAEFIK_VERSION,
 	type TraefikOptions,
 } from "../setup/traefik-setup";
+import { SERVER_ACTION_TIMEOUT_MS } from "../utils/servers/action-error";
 import { UPDATE_IMAGE_PULLED_MARKER } from "./web-server-update";
 export interface IUpdateData {
 	latestVersion: string | null;
@@ -1029,11 +1031,12 @@ export const getDockerResourceType = async (
 	resourceName: string,
 	serverId?: string,
 ) => {
-	try {
-		let result = "";
-		const command = `
+	// Check `docker info` first so a stopped daemon is not mistaken for a missing resource.
+	const command = `
 RESOURCE_NAME="${resourceName}"
-if docker service inspect "$RESOURCE_NAME" >/dev/null 2>&1; then
+if ! docker info >/dev/null 2>&1; then
+	echo "docker-unavailable"
+elif docker service inspect "$RESOURCE_NAME" >/dev/null 2>&1; then
 	echo "service"
 elif docker inspect "$RESOURCE_NAME" >/dev/null 2>&1; then
 	echo "standalone"
@@ -1041,24 +1044,25 @@ else
 	echo "unknown"
 fi`;
 
-		if (serverId) {
-			const { stdout } = await execAsyncRemote(serverId, command);
-			result = stdout.trim();
-		} else {
-			const { stdout } = await execAsync(command);
-			result = stdout.trim();
-		}
-		if (result === "service") {
-			return "service";
-		}
-		if (result === "standalone") {
-			return "standalone";
-		}
-		return "unknown";
-	} catch (error) {
-		console.error(error);
-		return "unknown";
+	const { stdout } = serverId
+		? await execAsyncRemote(serverId, command, undefined, {
+				timeoutMs: SERVER_ACTION_TIMEOUT_MS,
+			})
+		: await execAsync(command, { timeoutMs: SERVER_ACTION_TIMEOUT_MS });
+	const result = stdout.trim();
+
+	if (result === "docker-unavailable") {
+		throw new Error(
+			"Docker is not reachable on this server. Check that it is installed and running.",
+		);
 	}
+	if (result === "service") {
+		return "service";
+	}
+	if (result === "standalone") {
+		return "standalone";
+	}
+	return "unknown";
 };
 
 export const reloadDockerResource = async (
@@ -1109,15 +1113,18 @@ export const readEnvironmentVariableList = async (
 		command = `docker service inspect ${resourceName} --format '{{json .Spec.TaskTemplate.ContainerSpec.Env}}'`;
 	} else if (resourceType === "standalone") {
 		command = `docker container inspect ${resourceName} --format '{{json .Config.Env}}'`;
-	}
-	let result = "";
-	if (serverId) {
-		const { stdout } = await execAsyncRemote(serverId, command);
-		result = stdout.trim();
 	} else {
-		const { stdout } = await execAsync(command);
-		result = stdout.trim();
+		throw new TRPCError({
+			code: "NOT_FOUND",
+			message: `Resource ${resourceName} not found`,
+		});
 	}
+	const { stdout } = serverId
+		? await execAsyncRemote(serverId, command, undefined, {
+				timeoutMs: SERVER_ACTION_TIMEOUT_MS,
+			})
+		: await execAsync(command, { timeoutMs: SERVER_ACTION_TIMEOUT_MS });
+	const result = stdout.trim();
 	if (result === "null") {
 		return [];
 	}
@@ -1137,16 +1144,17 @@ export const readPorts = async (
 	} else if (resourceType === "standalone") {
 		command = `docker container inspect ${resourceName} --format '{{json .NetworkSettings.Ports}}'`;
 	} else {
-		throw new Error("Resource type not found");
+		throw new TRPCError({
+			code: "NOT_FOUND",
+			message: `Resource ${resourceName} not found`,
+		});
 	}
-	let result = "";
-	if (serverId) {
-		const { stdout } = await execAsyncRemote(serverId, command);
-		result = stdout.trim();
-	} else {
-		const { stdout } = await execAsync(command);
-		result = stdout.trim();
-	}
+	const { stdout } = serverId
+		? await execAsyncRemote(serverId, command, undefined, {
+				timeoutMs: SERVER_ACTION_TIMEOUT_MS,
+			})
+		: await execAsync(command, { timeoutMs: SERVER_ACTION_TIMEOUT_MS });
+	const result = stdout.trim();
 
 	if (result === "null") {
 		return [];
