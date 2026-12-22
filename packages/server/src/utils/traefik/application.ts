@@ -11,6 +11,7 @@ import {
 	execAsyncRemote,
 	writeFileRemote,
 } from "../process/execAsync";
+import { SERVER_ACTION_TIMEOUT_MS } from "../servers/action-error";
 import type { FileConfig, HttpLoadBalancerService } from "./file-types";
 
 export const createTraefikConfig = (appName: string) => {
@@ -73,6 +74,25 @@ export const removeTraefikConfig = async (
 	}
 };
 
+/** Like removeTraefikConfig, but a failure reaches the caller. */
+export const removeTraefikConfigStrict = async (
+	appName: string,
+	serverId?: string | null,
+) => {
+	const { DYNAMIC_TRAEFIK_PATH } = paths(!!serverId);
+	const configPath = path.join(DYNAMIC_TRAEFIK_PATH, `${appName}.yml`);
+	if (serverId) {
+		await execAsyncRemote(
+			serverId,
+			`rm -f ${quoteShellArg(configPath)}`,
+			undefined,
+			{ timeoutMs: SERVER_ACTION_TIMEOUT_MS },
+		);
+	} else {
+		await fs.promises.rm(configPath, { force: true });
+	}
+};
+
 export const removeTraefikConfigRemote = async (
 	appName: string,
 	serverId: string,
@@ -89,7 +109,15 @@ export const removeTraefikConfigRemote = async (
 	}
 };
 
-const configLocks = new Map<string, Promise<unknown>>();
+// On globalThis: the deployment worker (server.mjs) and the API routes (Next.js
+// chunks) load their own copies of this module and must share the locks.
+const globalForTraefikLocks = globalThis as typeof globalThis & {
+	__dokployTraefikConfigLocks?: Map<string, Promise<unknown>>;
+};
+if (!globalForTraefikLocks.__dokployTraefikConfigLocks) {
+	globalForTraefikLocks.__dokployTraefikConfigLocks = new Map();
+}
+const configLocks = globalForTraefikLocks.__dokployTraefikConfigLocks;
 
 export const withTraefikConfigLock = async <T>(
 	appName: string,

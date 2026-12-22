@@ -187,6 +187,7 @@ export * from "./utils/schedules/signed-job";
 export * from "./utils/schedules/utils";
 export * from "./utils/security/redaction";
 export * from "./utils/servers/destination";
+export * from "./utils/servers/action-error";
 export * from "./utils/servers/remote-docker";
 export * from "./utils/startup/cancel-deployments";
 export * from "./utils/startup/steps";

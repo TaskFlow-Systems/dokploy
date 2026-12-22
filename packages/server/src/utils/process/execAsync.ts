@@ -589,6 +589,8 @@ export const execAsyncRemote = async (
 export type WriteFileRemoteOptions = {
 	mode?: number;
 	inPlace?: boolean;
+	/** Rejects with CommandTimeoutError and drops the connection. */
+	timeoutMs?: number;
 };
 
 const replaceRemoteFile = (
@@ -650,8 +652,25 @@ export const writeFileRemote = async (
 	);
 	const mode = options?.mode ?? 0o600;
 
-	return new Promise((resolve, reject) => {
+	return new Promise((resolvePromise, rejectPromise) => {
 		const conn = new Client();
+		let settled = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const settle = (action: () => void) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			action();
+		};
+		const resolve = () => settle(resolvePromise);
+		const reject = (error: Error) => settle(() => rejectPromise(error));
+		if (options?.timeoutMs !== undefined) {
+			const { timeoutMs } = options;
+			timer = setTimeout(() => {
+				reject(new CommandTimeoutError(timeoutMs));
+				conn.destroy();
+			}, timeoutMs);
+		}
 		conn
 			.once("ready", () => {
 				conn.sftp((err, sftp) => {
