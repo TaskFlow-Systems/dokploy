@@ -5,7 +5,7 @@ import util from "node:util";
 import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { findServerById } from "@dokploy/server/services/server";
 import { resolveServerDestinationHost } from "@dokploy/server/utils/servers/destination";
-import { Client, type SFTPWrapper, utils } from "ssh2";
+import ssh2, { Client, type SFTPWrapper } from "ssh2";
 import { ExecError } from "./ExecError";
 import { SSH_KEEPALIVE } from "./ssh-keepalive";
 
@@ -597,7 +597,7 @@ const replaceRemoteFile = (
 	remotePath: string,
 	callback: (err?: Error | null) => void,
 ) => {
-	const { FAILURE, OP_UNSUPPORTED } = utils.sftp.STATUS_CODE;
+	const { FAILURE, OP_UNSUPPORTED } = ssh2.utils.sftp.STATUS_CODE;
 	const fallbackRename = () => {
 		sftp.rename(tmpPath, remotePath, (renameErr) => {
 			if (!renameErr) {

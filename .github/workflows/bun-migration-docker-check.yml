@@ -204,6 +204,13 @@ jobs:
             server.close();
             process.exit(res.status === 200 ? 0 : 1);
           '
+          # The maintenance commands run on Node, which refuses a named import
+          # from a CommonJS package that Bun accepts, and with it the bundle.
+          for command in reset-password reset-2fa; do
+            out="$(docker exec -w /app bun-smoke-panel node -r dotenv/config "dist/$command.mjs" nobody@example.com 2>&1 || true)"
+            echo "$command on Node: $out"
+            grep -q "User not found" <<<"$out"
+          done
           docker rm -f bun-smoke-panel bun-smoke-pg >/dev/null
           docker network rm bun-smoke >/dev/null
 
