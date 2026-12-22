@@ -52,7 +52,7 @@ Store `primary-age-key.txt` and `backup-age-key.txt` offline (for example, in a 
 
 Once recipients are configured:
 - New backups of databases, compose databases, volumes, and the panel itself are encrypted before upload and saved with an `.age` suffix (`.sql.gz.age`, `.bson.gz.age`, `.tar.age`, `.zip.age`).
-- For panel (web-server) backups, `encryption.key` is included only when the destination has `age` recipients configured.
+- Panel (web-server) backups also carry what a new host needs to read the panel's secrets: `encryption.key`, the sign-in secret `auth-secret` and, if one is set, `encryption-secret`. They are included only when the destination has `age` recipients **and** the schedule's **Include encryption key and auth secret** option is on (the default), so whoever holds the private key can open everything the panel stores.
 - Remote servers without `/usr/local/bin/age` `v1.4.0` install it automatically (from GitHub with SHA-256 verification, or by uploading the panel's bundled binary over SSH if GitHub is unreachable). If installation fails, the backup fails and never uploads plaintext data.
 - Retention ("keep the latest N") counts old plaintext backups and new `.age` backups together so older unencrypted files age out naturally.
 
@@ -85,3 +85,16 @@ age -d -i primary-age-key.txt -o volume.tar volume.tar.age
 age -d -i primary-age-key.txt -o webserver-backup.zip webserver-backup.zip.age
 unzip webserver-backup.zip
 ```
+
+### Moving the panel to a new host
+
+Two-factor authentication and the panel's stored secrets depend on the old panel's sign-in secret, so install the new panel with it. Take it out of the decrypted backup:
+
+```sh
+umask 077
+unzip -p webserver-backup.zip auth-secret > auth-secret
+# Only if the old panel had its own ENCRYPTION_KEY
+unzip -p webserver-backup.zip encryption-secret > encryption-secret
+```
+
+Then run the installer on the new host with `DOKPLOY_AUTH_SECRET_FILE` (and `DOKPLOY_ENCRYPTION_KEY_FILE`), restore the same backup in the new panel and delete the files. [agenthits-install.md](agenthits-install.md) lists every step.
