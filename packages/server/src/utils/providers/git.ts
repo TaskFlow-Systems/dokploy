@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path, { join } from "node:path";
 import { IS_CLOUD, paths } from "@dokploy/server/constants";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	findSSHKeyById,
 	updateSSHKeyById,
@@ -104,6 +105,9 @@ export const cloneGitRepository = async ({
 	const sshKey = customGitSSHKeyId
 		? await findSSHKeyById(customGitSSHKeyId)
 		: null;
+	const privateKey = sshKey
+		? assertDecrypted(sshKey.privateKey, "SSH private key")
+		: null;
 	const basePath = type === "compose" ? COMPOSE_PATH : APPLICATIONS_PATH;
 	const outputPath = outputPathOverride ?? join(basePath, appName, "code");
 	const knownHostsPath = path.join(SSH_PATH, "known_hosts");
@@ -131,14 +135,14 @@ export const cloneGitRepository = async ({
 	const removeKeyCommand = sshKey
 		? buildRemovePathCommand(temporalKeyPath)
 		: "";
-	if (sshKey) {
+	if (privateKey !== null) {
 		const { port } = sanitizeRepoPathSSH(customGitUrl);
 		command += buildGitSshEnvironmentCommand({
 			knownHostsPath,
 			port,
 			privateKeyPath: temporalKeyPath,
 		});
-		command += buildPrivateKeyWriteCommand(sshKey.privateKey, temporalKeyPath);
+		command += buildPrivateKeyWriteCommand(privateKey, temporalKeyPath);
 	}
 	command += `if ! ${buildGitCloneCommand({
 		branch: customGitBranch,

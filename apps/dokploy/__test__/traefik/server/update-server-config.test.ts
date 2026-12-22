@@ -9,6 +9,7 @@ vi.mock("node:fs", () => ({
 import type { FileConfig } from "@dokploy/server";
 import {
 	createDefaultServerTraefikConfig,
+	DOKPLOY_PANEL_PORT,
 	loadOrCreateConfig,
 	updateServerTraefik,
 } from "@dokploy/server";
@@ -288,5 +289,38 @@ http:
 
 		const config: FileConfig = loadOrCreateConfig("dokploy");
 		expect(config.http?.routers?.["dokploy-router-app"]).toEqual(defaultRouter);
+	});
+});
+
+describe("panel port", () => {
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	test("createDefaultServerTraefikConfig ignores PORT env and uses DOKPLOY_PANEL_PORT", () => {
+		vi.stubEnv("PORT", "4567");
+		vol.reset();
+		createDefaultServerTraefikConfig();
+
+		const config: FileConfig = loadOrCreateConfig("dokploy");
+		expect(config.http?.services?.["dokploy-service-app"]).toEqual({
+			loadBalancer: {
+				servers: [{ url: `http://dokploy:${DOKPLOY_PANEL_PORT}` }],
+				passHostHeader: true,
+			},
+		});
+	});
+
+	test("updateServerTraefik ignores PORT env and uses DOKPLOY_PANEL_PORT", () => {
+		vi.stubEnv("PORT", "4567");
+		updateServerTraefik(baseSettings, "example.com");
+
+		const config: FileConfig = loadOrCreateConfig("dokploy");
+		expect(config.http?.services?.["dokploy-service-app"]).toEqual({
+			loadBalancer: {
+				servers: [{ url: `http://dokploy:${DOKPLOY_PANEL_PORT}` }],
+				passHostHeader: true,
+			},
+		});
 	});
 });

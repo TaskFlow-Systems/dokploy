@@ -130,4 +130,17 @@ describe("user.revealApiKey", () => {
 		});
 		expect(mocks.audit).not.toHaveBeenCalled();
 	});
+
+	it("returns a clear error when the stored API key cannot be decrypted", async () => {
+		mocks.findApiKeySecret.mockResolvedValue(
+			"enc:v1:dW5yZWFkYWJsZS1jaXBoZXJ0ZXh0LXRlc3Q=",
+		);
+		await expect(
+			callerFor().revealApiKey({ apiKeyId: "key-1" }),
+		).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+			message: expect.stringContaining("could not be decrypted"),
+		});
+		expect(mocks.audit).not.toHaveBeenCalled();
+	});
 });

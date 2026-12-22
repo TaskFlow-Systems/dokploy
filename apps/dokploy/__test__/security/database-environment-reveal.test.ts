@@ -327,4 +327,29 @@ describe("database environment reveal boundary", () => {
 			).rejects.toMatchObject({ code: "UNAUTHORIZED" });
 		},
 	);
+
+	it.each(cases)(
+		"returns PRECONDITION_FAILED when $id env cannot be decrypted while keeping .one working",
+		async (testCase) => {
+			const unreadable = "enc:v1:dW5yZWFkYWJsZS1jaXBoZXJ0ZXh0LXRlc3Q=";
+			testCase.find.mockResolvedValue({
+				...databaseService(testCase.idField, testCase.id),
+				env: unreadable,
+			});
+
+			const read = await testCase.router
+				.createCaller(createContext())
+				.one({ [testCase.idField]: testCase.id } as never);
+			expect(read.env).toBe(REDACTED_SECRET_VALUE);
+
+			await expect(
+				testCase.router
+					.createCaller(createContext())
+					.revealEnvironment({ [testCase.idField]: testCase.id } as never),
+			).rejects.toMatchObject({
+				code: "PRECONDITION_FAILED",
+				message: expect.stringContaining("could not be decrypted"),
+			});
+		},
+	);
 });

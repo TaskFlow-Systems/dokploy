@@ -5,6 +5,7 @@ import {
 	IS_CLOUD,
 	validateRequest,
 } from "@dokploy/server";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { SSH_KEEPALIVE } from "@dokploy/server/utils/process/ssh-keepalive";
 import { resolveServerDestinationHost } from "@dokploy/server/utils/servers/destination";
 import { publicIpv4, publicIpv6 } from "public-ip";
@@ -210,12 +211,21 @@ export const setupTerminalWebSocketServer = (
 				return;
 			}
 
+			let privateKey: string | undefined;
+			try {
+				privateKey = assertDecrypted(sshKey?.privateKey, "SSH private key");
+			} catch (error) {
+				ws.send(`${error instanceof Error ? error.message : String(error)}\n`);
+				ws.close();
+				return;
+			}
+
 			const resolvedHost = await resolveServerDestinationHost(server);
 			connectionDetails = {
 				host: resolvedHost,
 				port,
 				username,
-				privateKey: sshKey?.privateKey,
+				privateKey,
 			};
 		}
 

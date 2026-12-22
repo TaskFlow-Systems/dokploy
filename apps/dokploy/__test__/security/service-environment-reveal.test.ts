@@ -594,4 +594,99 @@ describe("service environment reveal boundary", () => {
 		).toHaveBeenCalledWith(expect.anything(), "app-1", { envVars: ["read"] });
 		expect(findService).not.toHaveBeenCalled();
 	});
+
+	it("returns PRECONDITION_FAILED when application or compose env/build/webhook secrets cannot be decrypted", async () => {
+		const unreadable = "enc:v1:dW5yZWFkYWJsZS1jaXBoZXJ0ZXh0LXRlc3Q=";
+		const browserCtx = {
+			db: {},
+			req: {},
+			res: {},
+			session: {
+				id: "session-1",
+				userId: "user-1",
+				activeOrganizationId: "org-1",
+				authMethod: "session",
+			},
+			user: { id: "user-1", role: "owner" },
+		} as never;
+
+		for (const field of ["env", "buildArgs", "buildSecrets"] as const) {
+			serverMocks.findApplicationById.mockResolvedValueOnce({
+				...application(),
+				[field]: unreadable,
+			});
+			await expect(
+				applicationRouter
+					.createCaller(createContext())
+					.revealEnvironment({ applicationId: "app-1" }),
+			).rejects.toMatchObject({
+				code: "PRECONDITION_FAILED",
+				message: expect.stringContaining("could not be decrypted"),
+			});
+		}
+
+		serverMocks.findComposeById.mockResolvedValueOnce({
+			...compose(),
+			env: unreadable,
+		});
+		await expect(
+			composeRouter
+				.createCaller(createContext())
+				.revealEnvironment({ composeId: "compose-1" }),
+		).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+			message: expect.stringContaining("could not be decrypted"),
+		});
+
+		serverMocks.findApplicationById.mockResolvedValueOnce({
+			...application(),
+			webhookSecret: unreadable,
+		});
+		await expect(
+			applicationRouter
+				.createCaller(browserCtx)
+				.revealWebhookSecret({ applicationId: "app-1" }),
+		).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+			message: expect.stringContaining("could not be decrypted"),
+		});
+
+		serverMocks.findComposeById.mockResolvedValueOnce({
+			...compose(),
+			webhookSecret: unreadable,
+		});
+		await expect(
+			composeRouter
+				.createCaller(browserCtx)
+				.revealWebhookSecret({ composeId: "compose-1" }),
+		).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+			message: expect.stringContaining("could not be decrypted"),
+		});
+		expect(auditMocks.audit).not.toHaveBeenCalled();
+	});
+
+	it("keeps application.one and compose.one working when stored secrets cannot be decrypted", async () => {
+		const unreadable = "enc:v1:dW5yZWFkYWJsZS1jaXBoZXJ0ZXh0LXRlc3Q=";
+		serverMocks.findApplicationById.mockResolvedValueOnce({
+			...application(),
+			env: unreadable,
+			webhookSecret: unreadable,
+		});
+		serverMocks.findComposeById.mockResolvedValueOnce({
+			...compose(),
+			env: unreadable,
+			webhookSecret: unreadable,
+		});
+
+		const appOne = await applicationRouter
+			.createCaller(createContext())
+			.one({ applicationId: "app-1" });
+		const composeOne = await composeRouter
+			.createCaller(createContext())
+			.one({ composeId: "compose-1" });
+
+		expect(appOne.env).toBe(REDACTED_SECRET_VALUE);
+		expect(composeOne.env).toBe(REDACTED_SECRET_VALUE);
+	});
 });

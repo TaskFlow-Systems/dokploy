@@ -10,6 +10,7 @@ import { and, eq } from "drizzle-orm";
 
 import semver from "semver";
 import { docker } from "../constants";
+import { DOKPLOY_PANEL_PORT } from "../constants/panel-port";
 import { db } from "../db";
 import { compose } from "../db/schema";
 import {
@@ -265,7 +266,8 @@ export const getAgentHitsLatestImageData = async () => {
 		latestDigest,
 		latestPlatformDigest: imageManifestDigest,
 		forkVersion: findEnvValue(env, "DOKPLOY_FORK_VERSION") || tag,
-		officialVersion: findEnvValue(env, "DOKPLOY_OFFICIAL_VERSION") || "v0.29.8",
+		officialVersion:
+			findEnvValue(env, "DOKPLOY_OFFICIAL_VERSION")?.trim() || null,
 	};
 };
 
@@ -288,7 +290,9 @@ export const getAgentHitsUpdateData = async (
 	const metadataUpdateAvailable =
 		!digestKnown &&
 		(currentVersionData.forkVersion !== latestImageData.forkVersion ||
-			currentVersionData.officialVersion !== latestImageData.officialVersion);
+			(latestImageData.officialVersion !== null &&
+				currentVersionData.officialVersion !==
+					latestImageData.officialVersion));
 	const digestUpdateAvailable = digestKnown && !digestMatchesLatest;
 	// A panel on a build made after the newest release is not offered that older
 	// release: its database may already carry the build's migrations.
@@ -555,8 +559,8 @@ export const getDokployImages = async (): Promise<DokployImageInfo[]> => {
 				createdAt,
 				sizeBytes: size,
 				uniqueSizeBytes: uniqueSizes.get(id) ?? null,
-				forkVersion: findEnvValue(env, "DOKPLOY_FORK_VERSION") ?? null,
-				officialVersion: findEnvValue(env, "DOKPLOY_OFFICIAL_VERSION") ?? null,
+				forkVersion: findEnvValue(env, "DOKPLOY_FORK_VERSION") || null,
+				officialVersion: findEnvValue(env, "DOKPLOY_OFFICIAL_VERSION") || null,
 				isCurrent: imageContainers.some(
 					(container) => container.isDokployTask && container.running,
 				),
@@ -691,7 +695,6 @@ fi`;
 };
 
 export const getAgentHitsUpdateCommand = (
-	currentVersion: string,
 	forkVersion?: string | null,
 	officialVersion?: string | null,
 	keepImages?: number | null,
@@ -701,8 +704,8 @@ export const getAgentHitsUpdateCommand = (
 		? `--env-add ${quoteShellArg(`DOKPLOY_FORK_VERSION=${forkVersion.trim()}`)}`
 		: "$fork_version_env_arg";
 	const officialVersionArg = officialVersion?.trim()
-		? officialVersion.trim()
-		: getOfficialDokployVersion(currentVersion);
+		? `--env-add ${quoteShellArg(`DOKPLOY_OFFICIAL_VERSION=${officialVersion.trim()}`)}`
+		: "$official_version_env_arg";
 	const keepImagesArg =
 		keepImages === undefined ? "" : getDokployKeepImagesEnvArg(keepImages);
 
@@ -714,14 +717,19 @@ docker pull ${quoteShellArg(image)} || exit 1
 echo ${quoteShellArg(UPDATE_IMAGE_PULLED_MARKER)}
 ${RECORD_PREVIOUS_IMAGE}
 ${getPinPulledImageCommand(image)}
+service_env=$(docker service inspect dokploy --format '{{range .Spec.TaskTemplate.ContainerSpec.Env}}{{println .}}{{end}}' 2>/dev/null || true)
+official_version_env_arg=""
+if printf '%s\\n' "$service_env" | grep -q '^DOKPLOY_OFFICIAL_VERSION='; then
+	official_version_env_arg="--env-rm DOKPLOY_OFFICIAL_VERSION"
+fi
 fork_version_env_arg=""
-if docker service inspect dokploy --format '{{range .Spec.TaskTemplate.ContainerSpec.Env}}{{println .}}{{end}}' 2>/dev/null | grep -q '^DOKPLOY_FORK_VERSION='; then
+if printf '%s\\n' "$service_env" | grep -q '^DOKPLOY_FORK_VERSION='; then
 	fork_version_env_arg="--env-rm DOKPLOY_FORK_VERSION"
 fi
 docker service update --force --no-resolve-image \\
 	--image "$pinned_image" \\
 	--env-add ${quoteShellArg(`RELEASE_TAG=${getAgentHitsUpdateTag()}`)} \\
-	--env-add ${quoteShellArg(`DOKPLOY_OFFICIAL_VERSION=${officialVersionArg}`)} \\
+	${officialVersionArg} \\
 	${forkVersionArg} \\
 	${keepImagesArg} \\
 	${PREVIOUS_IMAGE_ENV_ARG} \\
@@ -1190,7 +1198,7 @@ export const readPorts = async (
 	);
 };
 
-export const DOKPLOY_PANEL_PORT = 3000;
+export { DOKPLOY_PANEL_PORT };
 
 export const PANEL_PORT_RECOVERY_COMMAND = `docker service update --publish-add published=${DOKPLOY_PANEL_PORT},target=${DOKPLOY_PANEL_PORT},mode=host dokploy`;
 

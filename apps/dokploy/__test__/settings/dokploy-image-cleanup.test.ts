@@ -194,20 +194,20 @@ esac
 	});
 
 	it("stores the keep count on the service only when it is given", () => {
-		expect(getAgentHitsUpdateCommand("v0.30.6")).not.toContain(
+		expect(getAgentHitsUpdateCommand()).not.toContain(
 			"DOKPLOY_KEEP_OLD_IMAGES",
 		);
-		expect(getAgentHitsUpdateCommand("v0.30.6", null, null, 0)).toContain(
+		expect(getAgentHitsUpdateCommand(null, null, 0)).toContain(
 			"--env-add DOKPLOY_KEEP_OLD_IMAGES\\=0 \\\n",
 		);
-		expect(getAgentHitsUpdateCommand("v0.30.6", null, null, null)).toContain(
+		expect(getAgentHitsUpdateCommand(null, null, null)).toContain(
 			"--env-add DOKPLOY_KEEP_OLD_IMAGES\\=off",
 		);
 	});
 
 	it("records the running image before replacing it", () => {
 		for (const command of [
-			getAgentHitsUpdateCommand("v0.30.6"),
+			getAgentHitsUpdateCommand(),
 			getOfficialUpdateCommand("v0.30.7"),
 		]) {
 			const recordAt = command.indexOf("previous_image=$(docker inspect");
@@ -337,7 +337,7 @@ describe("Dokploy update commands", () => {
 
 	it("pulls the AgentHits image while the old container still runs", () => {
 		expectPullBeforeUpdate(
-			getAgentHitsUpdateCommand("v0.30.6"),
+			getAgentHitsUpdateCommand(),
 			"docker pull ghcr.io/agenthits/dokploy\\:agenthits-stable",
 		);
 	});
@@ -356,7 +356,7 @@ describe("Dokploy update commands", () => {
 
 	it("stops the old task first and rolls back a failed panel update", () => {
 		for (const command of [
-			getAgentHitsUpdateCommand("v0.30.6"),
+			getAgentHitsUpdateCommand(),
 			getOfficialUpdateCommand("v0.30.7"),
 		]) {
 			expect(command).toContain("--update-order stop-first");
@@ -542,7 +542,7 @@ esac
 
 	const runAgentHitsUpdate = (env?: Record<string, string>) =>
 		runUpdate(
-			getAgentHitsUpdateCommand("v0.30.6", FORK_VERSION, "v0.30.7", 2),
+			getAgentHitsUpdateCommand(FORK_VERSION, "v0.30.7", 2),
 			"ghcr.io/agenthits/dokploy",
 			env,
 		);

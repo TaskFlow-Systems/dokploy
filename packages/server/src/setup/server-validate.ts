@@ -1,3 +1,4 @@
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { Client } from "ssh2";
 import { findServerById } from "../services/server";
 import { resolveServerDestinationHost } from "../utils/servers/destination";
@@ -116,6 +117,10 @@ export const serverValidate = async (serverId: string) => {
 	if (!server.sshKeyId) {
 		throw new Error("No SSH Key found");
 	}
+	const privateKey = assertDecrypted(
+		server.sshKey?.privateKey,
+		"SSH private key",
+	);
 	const host = await resolveServerDestinationHost(server);
 
 	return new Promise<string>((resolve, reject) => {
@@ -202,7 +207,7 @@ export const serverValidate = async (serverId: string) => {
 				host,
 				port: server.port,
 				username: server.username,
-				privateKey: server.sshKey?.privateKey,
+				privateKey,
 			});
 	});
 };

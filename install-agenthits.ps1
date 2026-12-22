@@ -182,6 +182,10 @@ function Invoke-Installer {
 
 # `exit` would close the PowerShell window when this runs through iex, so
 # failures are thrown instead.
+if ($env:DOKPLOY_AUTH_SECRET_FILE -or $env:DOKPLOY_ENCRYPTION_KEY_FILE) {
+	throw 'DOKPLOY_AUTH_SECRET_FILE and DOKPLOY_ENCRYPTION_KEY_FILE are not supported from Windows because host files are not visible inside WSL. Run install-agenthits.sh inside Linux instead.'
+}
+
 if (-not (Test-Admin)) {
 	throw 'Run PowerShell as administrator and start the installer again.'
 }

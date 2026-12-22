@@ -1072,8 +1072,23 @@ describe("install-agenthits launchers", () => {
 			.map((match) => match[1])
 			.sort();
 
+		// Secret file paths are host-local and cannot cross into OrbStack/WSL VMs;
+		// PASSTHROUGH_VARS keeps them for sudo on Linux, while macOS and .ps1 refuse them.
+		const linuxOnlySecretFileVars = [
+			"DOKPLOY_AUTH_SECRET_FILE",
+			"DOKPLOY_ENCRYPTION_KEY_FILE",
+		];
 		expect(macosSettings).toContain("DOCKER_ENGINE_UPGRADE");
-		expect(wslSettings).toEqual(macosSettings);
+		for (const name of linuxOnlySecretFileVars) {
+			expect(macosSettings).toContain(name);
+			expect(wslSettings).not.toContain(name);
+			expect(powershell).toContain(name);
+		}
+		expect(wslSettings).toEqual(
+			macosSettings.filter(
+				(name) => name !== undefined && !linuxOnlySecretFileVars.includes(name),
+			),
+		);
 	});
 });
 
@@ -1923,4 +1938,658 @@ describe("install-agenthits.sh Traefik ACME migration", () => {
 			rmSync(root, { force: true, recursive: true });
 		}
 	});
+});
+
+type InstallScenario = {
+	swarmState?: string;
+	controlAvailable?: string;
+	nodeAddr?: string;
+	nodes?: string[];
+	services?: string[];
+	secrets?: string[];
+	configs?: string[];
+	overlayNetworks?: string[];
+	allNetworks?: string[];
+	dokployNetworkProps?: string;
+	containers?: string[];
+	volumes?: string[];
+	failDockerCmd?: string;
+	busyPorts?: number[];
+	uid?: string;
+	unameS?: string;
+	args?: string[];
+	env?: Record<string, string>;
+	redirectEtc?: boolean;
+};
+
+const runInstallMode = (scenario: InstallScenario = {}) => {
+	const dir = mkdtempSync(path.join(tmpdir(), "dokploy-install-mode-"));
+	try {
+		const callLog = path.join(dir, "docker-calls.log");
+		const secretLog = path.join(dir, "secrets-stdin.log");
+		const sudoLog = path.join(dir, "sudo-calls.log");
+		const etcDir = path.join(dir, "etc-dokploy");
+		const traefikConfig = path.join(etcDir, "traefik/traefik.yml");
+		writeFileSync(callLog, "");
+		writeFileSync(secretLog, "");
+		writeFileSync(sudoLog, "");
+
+		const nodes = (scenario.nodes ?? []).join("\n");
+		const services = (scenario.services ?? []).join("\n");
+		const secrets = (scenario.secrets ?? []).join("\n");
+		const configs = (scenario.configs ?? []).join("\n");
+		const overlayNetworks = (scenario.overlayNetworks ?? ["ingress"]).join(
+			"\n",
+		);
+		const allNetworks = (
+			scenario.allNetworks ?? [
+				"bridge",
+				"host",
+				"none",
+				...(scenario.overlayNetworks ?? ["ingress"]),
+			]
+		).join("\n");
+		const containers = (scenario.containers ?? []).join("\n");
+		const volumes = (scenario.volumes ?? []).join("\n");
+		const busyPorts = (scenario.busyPorts ?? []).join(" ");
+
+		const fakeDocker = `#!/bin/sh
+printf '%s\\n' "$*" >> "$DOCKER_CALL_LOG"
+cmd="$1 $2"
+if [ -n "$FAKE_FAIL_DOCKER_CMD" ] && [ "$cmd" = "$FAKE_FAIL_DOCKER_CMD" ]; then
+	echo "Error response from daemon: simulated failure for $cmd" >&2
+	exit 1
+fi
+case "$1" in
+	info)
+		case "$*" in
+			*LocalNodeState*) printf '%s\\n' "$FAKE_SWARM_STATE" ;;
+			*ControlAvailable*) printf '%s\\n' "$FAKE_CONTROL_AVAILABLE" ;;
+			*NodeAddr*) printf '%s\\n' "$FAKE_NODE_ADDR" ;;
+			*) echo "Server Version: 29.10.2" ;;
+		esac
+		exit 0
+		;;
+	node)
+		[ -n "$FAKE_NODES" ] && printf '%s\\n' "$FAKE_NODES"
+		exit 0
+		;;
+	service)
+		case "$2" in
+			ls) [ -n "$FAKE_SERVICES" ] && printf '%s\\n' "$FAKE_SERVICES" ;;
+			create) ;;
+		esac
+		exit 0
+		;;
+	secret)
+		case "$2" in
+			ls) [ -n "$FAKE_SECRETS" ] && printf '%s\\n' "$FAKE_SECRETS" ;;
+			inspect)
+				if printf '%s\\n' "$FAKE_SECRETS" | grep -qx "$3"; then exit 0; fi
+				if [ -f "$FAKE_CREATED_SECRETS_FILE" ] && grep -qx "$3" "$FAKE_CREATED_SECRETS_FILE"; then exit 0; fi
+				exit 1
+				;;
+			create)
+				name="$3"
+				printf '%s\\n' "$name" >> "$FAKE_CREATED_SECRETS_FILE"
+				printf '%s=' "$name" >> "$DOCKER_SECRET_LOG"
+				cat >> "$DOCKER_SECRET_LOG"
+				printf '<END>\\n' >> "$DOCKER_SECRET_LOG"
+				;;
+		esac
+		exit 0
+		;;
+	config)
+		[ -n "$FAKE_CONFIGS" ] && printf '%s\\n' "$FAKE_CONFIGS"
+		exit 0
+		;;
+	network)
+		case "$2" in
+			ls)
+				case "$*" in
+					*"driver=overlay"*) [ -n "$FAKE_OVERLAY_NETWORKS" ] && printf '%s\\n' "$FAKE_OVERLAY_NETWORKS" ;;
+					*) [ -n "$FAKE_ALL_NETWORKS" ] && printf '%s\\n' "$FAKE_ALL_NETWORKS" ;;
+				esac
+				;;
+			inspect)
+				if printf '%s\\n' "$FAKE_ALL_NETWORKS" | grep -qx "$3"; then
+					case "$*" in
+						*Attachable*) printf '%s\\n' "$FAKE_DOKPLOY_NETWORK_PROPS" ;;
+					esac
+					exit 0
+				fi
+				exit 1
+				;;
+			create) ;;
+			connect) ;;
+		esac
+		exit 0
+		;;
+	ps)
+		[ -n "$FAKE_CONTAINERS" ] && printf '%s\\n' "$FAKE_CONTAINERS"
+		exit 0
+		;;
+	volume)
+		case "$2" in
+			ls) [ -n "$FAKE_VOLUMES" ] && printf '%s\\n' "$FAKE_VOLUMES" ;;
+			inspect)
+				printf '%s\\n' "$FAKE_VOLUMES" | grep -qx "$3" && exit 0
+				exit 1
+				;;
+		esac
+		exit 0
+		;;
+	swarm | create | start)
+		exit 0
+		;;
+esac
+exit 0
+`;
+		const fakeSs = `#!/bin/sh
+for port in $FAKE_BUSY_PORTS; do
+	printf 'tcp LISTEN 0 128 0.0.0.0:%s 0.0.0.0:*\\n' "$port"
+done
+exit 0
+`;
+		const fakeIp = `#!/bin/sh
+echo "    inet 10.20.30.40/24 brd 10.20.30.255 scope global eth0"
+exit 0
+`;
+		const fakeId = `#!/bin/sh
+if [ "$1" = "-u" ]; then
+	echo "${scenario.uid ?? "0"}"
+	exit 0
+fi
+exec ${realPath("id")} "$@"
+`;
+		const fakeUname = `#!/bin/sh
+case "$1" in
+	-s) echo "${scenario.unameS ?? "Linux"}" ;;
+	-m) echo "x86_64" ;;
+	*) echo "${scenario.unameS ?? "Linux"}" ;;
+esac
+exit 0
+`;
+		const fakeSudo = `#!/bin/sh
+printf '%s\\n' "$@" >> "$SUDO_CALL_LOG"
+exit 0
+`;
+		const fakes: Record<string, string> = {
+			docker: fakeDocker,
+			ss: fakeSs,
+			ip: fakeIp,
+			id: fakeId,
+			uname: fakeUname,
+			sudo: fakeSudo,
+			curl: FAKE_CURL,
+			nixpacks: "#!/bin/sh\necho 1.41.0\n",
+			railpack: "#!/bin/sh\necho 0.44.0\n",
+			pack: "#!/bin/sh\necho 0.41.0\n",
+			rclone: "#!/bin/sh\necho v1.76.1\n",
+		};
+		for (const [name, body] of Object.entries(fakes)) {
+			writeFileSync(path.join(dir, name), body);
+			chmodSync(path.join(dir, name), 0o755);
+		}
+
+		let targetScript = installerScript;
+		if (scenario.redirectEtc) {
+			targetScript = path.join(dir, "install-agenthits.sh");
+			writeFileSync(
+				targetScript,
+				readFileSync(installerScript, "utf8").replaceAll(
+					"/etc/dokploy",
+					etcDir,
+				),
+			);
+			chmodSync(targetScript, 0o755);
+		}
+
+		const result = spawnSync("bash", [targetScript, ...(scenario.args ?? [])], {
+			cwd: dir,
+			encoding: "utf8",
+			env: {
+				...process.env,
+				PATH: `${dir}:${process.env.PATH}`,
+				AGENTHITS_SKIP_HOST_CHECK: "1",
+				DOCKER_CALL_LOG: callLog,
+				DOCKER_SECRET_LOG: secretLog,
+				SUDO_CALL_LOG: sudoLog,
+				FAKE_CREATED_SECRETS_FILE: path.join(dir, "created-secrets"),
+				TRAEFIK_CONFIG_FILE: traefikConfig,
+				PUBLIC_IP: "198.51.100.10",
+				FAKE_SWARM_STATE: scenario.swarmState ?? "inactive",
+				FAKE_CONTROL_AVAILABLE: scenario.controlAvailable ?? "false",
+				FAKE_NODE_ADDR: scenario.nodeAddr ?? "",
+				FAKE_NODES: nodes,
+				FAKE_SERVICES: services,
+				FAKE_SECRETS: secrets,
+				FAKE_CONFIGS: configs,
+				FAKE_OVERLAY_NETWORKS: overlayNetworks,
+				FAKE_ALL_NETWORKS: allNetworks,
+				FAKE_DOKPLOY_NETWORK_PROPS:
+					scenario.dokployNetworkProps ?? "overlay swarm true",
+				FAKE_CONTAINERS: containers,
+				FAKE_VOLUMES: volumes,
+				FAKE_FAIL_DOCKER_CMD: scenario.failDockerCmd ?? "",
+				FAKE_BUSY_PORTS: busyPorts,
+				...scenario.env,
+			},
+		});
+
+		return {
+			dir,
+			result,
+			calls: readFileSync(callLog, "utf8").split("\n").filter(Boolean),
+			secretsStdin: readFileSync(secretLog, "utf8"),
+			sudoArgs: readFileSync(sudoLog, "utf8").split("\n").filter(Boolean),
+		};
+	} finally {
+		rmSync(dir, { force: true, recursive: true });
+	}
+};
+
+describe("install-agenthits.sh install Swarm branches and secret files", () => {
+	it(
+		"branch 1 (inactive): runs swarm init without leave and omits DOKPLOY_OFFICIAL_VERSION by default",
+		() => {
+			const { result, calls } = runInstallMode({
+				swarmState: "inactive",
+				redirectEtc: true,
+			});
+
+			expect(result.status).toBe(0);
+			expect(calls.some((c) => c.startsWith("swarm leave"))).toBe(false);
+			expect(calls).toContain("swarm init --advertise-addr 10.20.30.40");
+			expect(calls).toContain(
+				"network create --driver overlay --attachable dokploy-network",
+			);
+			const panelCreate =
+				calls.find((c) => c.startsWith("service create --name dokploy ")) ?? "";
+			expect(panelCreate).not.toContain("DOKPLOY_OFFICIAL_VERSION");
+			expect(panelCreate).not.toContain("dokploy_encryption_key");
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"passes DOKPLOY_OFFICIAL_VERSION to the dokploy service only when set explicitly",
+		() => {
+			const { result, calls } = runInstallMode({
+				swarmState: "inactive",
+				redirectEtc: true,
+				env: { DOKPLOY_OFFICIAL_VERSION: "v0.31.8" },
+			});
+
+			expect(result.status).toBe(0);
+			const panelCreate =
+				calls.find((c) => c.startsWith("service create --name dokploy ")) ?? "";
+			expect(panelCreate).toContain("-e DOKPLOY_OFFICIAL_VERSION=v0.31.8");
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"branch 2 (empty manager): leaves and re-initializes Swarm",
+		() => {
+			const { result, calls } = runInstallMode({
+				swarmState: "active",
+				controlAvailable: "true",
+				nodes: ["node-1"],
+				overlayNetworks: ["ingress"],
+				redirectEtc: true,
+			});
+
+			expect(result.status).toBe(0);
+			const leave = calls.indexOf("swarm leave --force");
+			const init = calls.indexOf("swarm init --advertise-addr 10.20.30.40");
+			expect(leave).toBeGreaterThanOrEqual(0);
+			expect(init).toBeGreaterThan(leave);
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"branch 3 (non-empty manager without Dokploy): reuses Swarm, prefers NodeAddr, keeps valid dokploy-network and existing secrets",
+		() => {
+			const { result, calls } = runInstallMode({
+				swarmState: "active",
+				controlAvailable: "true",
+				nodeAddr: "192.168.50.10",
+				nodes: ["node-1"],
+				services: ["other-app"],
+				secrets: ["dokploy_auth_secret", "dokploy_encryption_key"],
+				overlayNetworks: ["ingress", "dokploy-network"],
+				allNetworks: ["bridge", "ingress", "dokploy-network"],
+				dokployNetworkProps: "overlay swarm true",
+				redirectEtc: true,
+			});
+
+			expect(result.status).toBe(0);
+			expect(calls.some((c) => c.startsWith("swarm leave"))).toBe(false);
+			expect(calls.some((c) => c.startsWith("swarm init"))).toBe(false);
+			expect(calls.some((c) => c.startsWith("network rm"))).toBe(false);
+			expect(calls.some((c) => c.startsWith("network create"))).toBe(false);
+			expect(
+				calls.some((c) => c.startsWith("secret create dokploy_auth_secret")),
+			).toBe(false);
+			const panelCreate =
+				calls.find((c) => c.startsWith("service create --name dokploy ")) ?? "";
+			expect(panelCreate).toContain("-e ADVERTISE_ADDR=192.168.50.10");
+			expect(panelCreate).toContain(
+				"--secret source=dokploy_encryption_key,target=/run/secrets/encryption_key",
+			);
+			expect(panelCreate).toContain(
+				"-e ENCRYPTION_KEY_FILE=/run/secrets/encryption_key",
+			);
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"branch 3 falls back to auto-detected private IP when NodeAddr is 0.0.0.0",
+		() => {
+			const { result, calls } = runInstallMode({
+				swarmState: "active",
+				controlAvailable: "true",
+				nodeAddr: "0.0.0.0",
+				nodes: ["node-1"],
+				services: ["other-app"],
+				redirectEtc: true,
+			});
+
+			expect(result.status).toBe(0);
+			const panelCreate =
+				calls.find((c) => c.startsWith("service create --name dokploy ")) ?? "";
+			expect(panelCreate).toContain("-e ADVERTISE_ADDR=10.20.30.40");
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"branch 3 stops before any changes when existing dokploy-network is not overlay/swarm/attachable",
+		() => {
+			const { result, calls } = runInstallMode({
+				swarmState: "active",
+				controlAvailable: "true",
+				nodeAddr: "192.168.50.10",
+				nodes: ["node-1"],
+				services: ["other-app"],
+				allNetworks: ["bridge", "ingress", "dokploy-network"],
+				dokployNetworkProps: "overlay swarm false",
+			});
+
+			expect(result.status).not.toBe(0);
+			expect(result.stderr).toContain("dokploy-network");
+			expect(calls.some((c) => c.startsWith("service create"))).toBe(false);
+			expect(calls.some((c) => c.startsWith("secret create"))).toBe(false);
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"branch 4 stops before port checks when Dokploy services or stopped dokploy-traefik exist",
+		() => {
+			for (const trace of [
+				{ services: ["dokploy"] },
+				{ services: ["dokploy-postgres"] },
+				{ services: ["dokploy-redis"] },
+				{ containers: ["dokploy-traefik"] },
+			]) {
+				const { result, calls } = runInstallMode({
+					swarmState: "active",
+					controlAvailable: "true",
+					nodes: ["node-1"],
+					busyPorts: [443, 3000],
+					...trace,
+				});
+
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/already installed/i);
+				expect(result.stderr).toMatch(/update/i);
+				expect(result.stderr).toContain("docs/agenthits-install.md");
+				expect(result.stderr).not.toContain("port 443");
+				expect(calls.some((c) => c.startsWith("swarm "))).toBe(false);
+				expect(calls.some((c) => c.startsWith("service create"))).toBe(false);
+			}
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"branch 5 stops before port checks on worker, locked, pending, error, unknown states or failed count commands",
+		() => {
+			for (const scenario of [
+				{ swarmState: "active", controlAvailable: "false" },
+				{ swarmState: "locked", controlAvailable: "false" },
+				{ swarmState: "pending", controlAvailable: "false" },
+				{ swarmState: "error", controlAvailable: "false" },
+				{ swarmState: "mystery", controlAvailable: "false" },
+				{
+					swarmState: "active",
+					controlAvailable: "true",
+					failDockerCmd: "secret ls",
+				},
+			] satisfies InstallScenario[]) {
+				const { result, calls } = runInstallMode({
+					busyPorts: [443, 3000],
+					...scenario,
+				});
+
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(/swarm|quorum|failed to list/i);
+				expect(result.stderr).not.toContain("port 443");
+				expect(calls.some((c) => c.startsWith("swarm "))).toBe(false);
+				expect(calls.some((c) => c.startsWith("service create"))).toBe(false);
+			}
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"stops when volume dokploy-postgres exists without secret dokploy_postgres_password",
+		() => {
+			const { result, calls } = runInstallMode({
+				swarmState: "inactive",
+				volumes: ["dokploy-postgres"],
+			});
+
+			expect(result.status).not.toBe(0);
+			expect(result.stderr).toContain("dokploy-postgres");
+			expect(result.stderr).toContain("dokploy_postgres_password");
+			expect(result.stderr).toContain("docker volume rm dokploy-postgres");
+			expect(result.stderr).toMatch(/backup/i);
+			expect(calls.some((c) => c.startsWith("swarm "))).toBe(false);
+			expect(calls.some((c) => c.startsWith("service create"))).toBe(false);
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"creates secrets from DOKPLOY_AUTH_SECRET_FILE and DOKPLOY_ENCRYPTION_KEY_FILE via stdin without trailing newline or argv leak",
+		() => {
+			const secretDir = mkdtempSync(path.join(tmpdir(), "dokploy-sec-files-"));
+			try {
+				const authFile = path.join(secretDir, "auth-secret");
+				const encFile = path.join(secretDir, "enc-secret");
+				writeFileSync(authFile, "  auth-secret-from-file-123  \r\n");
+				writeFileSync(encFile, "  enc-key-from-file-456\t\r\n");
+
+				const { result, calls, secretsStdin } = runInstallMode({
+					swarmState: "inactive",
+					redirectEtc: true,
+					env: {
+						DOKPLOY_AUTH_SECRET_FILE: authFile,
+						DOKPLOY_ENCRYPTION_KEY_FILE: encFile,
+					},
+				});
+
+				expect(result.status).toBe(0);
+				expect(secretsStdin).toContain(
+					"dokploy_auth_secret=auth-secret-from-file-123<END>\n",
+				);
+				expect(secretsStdin).toContain(
+					"dokploy_encryption_key=enc-key-from-file-456<END>\n",
+				);
+				expect(calls.join("\n")).not.toContain("auth-secret-from-file-123");
+				expect(calls.join("\n")).not.toContain("enc-key-from-file-456");
+				const panelCreate =
+					calls.find((c) => c.startsWith("service create --name dokploy ")) ??
+					"";
+				expect(panelCreate).toContain(
+					"--secret source=dokploy_encryption_key,target=/run/secrets/encryption_key",
+				);
+				expect(panelCreate).toContain(
+					"-e ENCRYPTION_KEY_FILE=/run/secrets/encryption_key",
+				);
+			} finally {
+				rmSync(secretDir, { force: true, recursive: true });
+			}
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"rejects invalid, empty, multi-line, directory, or symlink secret files before any changes",
+		() => {
+			const secretDir = mkdtempSync(path.join(tmpdir(), "dokploy-bad-sec-"));
+			try {
+				const missingFile = path.join(secretDir, "missing");
+				const emptyFile = path.join(secretDir, "empty");
+				const multiLineFile = path.join(secretDir, "multi");
+				const subDir = path.join(secretDir, "subdir");
+				const realFile = path.join(secretDir, "real");
+				const linkFile = path.join(secretDir, "link");
+				writeFileSync(emptyFile, "  \r\n\t ");
+				writeFileSync(multiLineFile, "line1\r\nline2\r\n");
+				writeFileSync(realFile, "valid-secret\n");
+				mkdirSync(subDir);
+				symlinkSync(realFile, linkFile);
+
+				for (const badPath of [
+					missingFile,
+					emptyFile,
+					multiLineFile,
+					subDir,
+					linkFile,
+				]) {
+					const { result, calls } = runInstallMode({
+						swarmState: "inactive",
+						env: { DOKPLOY_AUTH_SECRET_FILE: badPath },
+					});
+
+					expect(result.status).not.toBe(0);
+					expect(result.stderr).toContain("DOKPLOY_AUTH_SECRET_FILE");
+					expect(calls).toEqual([]);
+				}
+			} finally {
+				rmSync(secretDir, { force: true, recursive: true });
+			}
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"refuses to overwrite an existing secret only when the corresponding *_FILE variable is passed",
+		() => {
+			const secretDir = mkdtempSync(path.join(tmpdir(), "dokploy-dup-sec-"));
+			try {
+				const authFile = path.join(secretDir, "auth");
+				const encFile = path.join(secretDir, "enc");
+				writeFileSync(authFile, "new-auth-secret\n");
+				writeFileSync(encFile, "new-enc-secret\n");
+
+				const authConflict = runInstallMode({
+					swarmState: "active",
+					controlAvailable: "true",
+					nodes: ["node-1"],
+					secrets: ["dokploy_auth_secret"],
+					env: { DOKPLOY_AUTH_SECRET_FILE: authFile },
+				});
+				expect(authConflict.result.status).not.toBe(0);
+				expect(authConflict.result.stderr).toContain("dokploy_auth_secret");
+				expect(
+					authConflict.calls.some((c) => c.startsWith("service create")),
+				).toBe(false);
+
+				const encConflict = runInstallMode({
+					swarmState: "active",
+					controlAvailable: "true",
+					nodes: ["node-1"],
+					secrets: ["dokploy_encryption_key"],
+					env: { DOKPLOY_ENCRYPTION_KEY_FILE: encFile },
+				});
+				expect(encConflict.result.status).not.toBe(0);
+				expect(encConflict.result.stderr).toContain("dokploy_encryption_key");
+				expect(
+					encConflict.calls.some((c) => c.startsWith("service create")),
+				).toBe(false);
+			} finally {
+				rmSync(secretDir, { force: true, recursive: true });
+			}
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"rejects *_FILE in update, harden, and macOS runs",
+		() => {
+			const scenarios: InstallScenario[] = [
+				{ args: ["update"], env: { DOKPLOY_AUTH_SECRET_FILE: "/tmp/a" } },
+				{
+					args: ["harden", "--ufw"],
+					env: { DOKPLOY_ENCRYPTION_KEY_FILE: "/tmp/e" },
+				},
+				{
+					unameS: "Darwin",
+					uid: "501",
+					env: { DOKPLOY_AUTH_SECRET_FILE: "/tmp/a" },
+				},
+				{
+					unameS: "Darwin",
+					uid: "501",
+					env: { DOKPLOY_ENCRYPTION_KEY_FILE: "/tmp/e" },
+				},
+			];
+			for (const scenario of scenarios) {
+				const { result, calls } = runInstallMode(scenario);
+
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toMatch(
+					/DOKPLOY_AUTH_SECRET_FILE|DOKPLOY_ENCRYPTION_KEY_FILE/,
+				);
+				expect(calls).toEqual([]);
+			}
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"resolves relative *_FILE paths to absolute before re-executing with sudo",
+		() => {
+			const { result, sudoArgs, calls } = runInstallMode({
+				uid: "1000",
+				env: {
+					DOKPLOY_AUTH_SECRET_FILE: "./secrets/auth-secret",
+					DOKPLOY_ENCRYPTION_KEY_FILE: "secrets/enc-key",
+				},
+			});
+
+			expect(result.status).toBe(0);
+			expect(calls).toEqual([]);
+			expect(
+				sudoArgs.some((arg) =>
+					/^DOKPLOY_AUTH_SECRET_FILE=\/.*\/\.\/secrets\/auth-secret$|^DOKPLOY_AUTH_SECRET_FILE=\/.*\/secrets\/auth-secret$/.test(
+						arg,
+					),
+				),
+			).toBe(true);
+			expect(
+				sudoArgs.some((arg) =>
+					/^DOKPLOY_ENCRYPTION_KEY_FILE=\/.*\/secrets\/enc-key$/.test(arg),
+				),
+			).toBe(true);
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
 });

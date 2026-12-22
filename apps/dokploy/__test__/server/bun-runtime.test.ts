@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
@@ -50,4 +50,35 @@ describe("the panel's server runs on Bun", () => {
 			]).toContain(name);
 		}
 	}, 70_000);
+});
+
+// The maintenance commands (reset-password, reset-2fa, transfer-ownership) and
+// the emergency start run on Node. Node finds only `Client` among the named
+// exports of ssh2, a CommonJS module, so any other name stops the whole bundle
+// with a SyntaxError that neither Bun nor vitest shows.
+describe("the bundles also load on Node", () => {
+	it("imports nothing but Client by name from ssh2", () => {
+		const offenders: string[] = [];
+		for (const dir of ["packages/server/src", "apps/dokploy/server"]) {
+			for (const file of readdirSync(path.join(root, dir), {
+				recursive: true,
+				encoding: "utf8",
+			})) {
+				if (!file.endsWith(".ts")) continue;
+				const source = read(path.join(dir, file));
+				for (const [, names] of source.matchAll(
+					/import (?!type)[^;{]*\{([^}]*)\}\s*from "ssh2"/g,
+				)) {
+					const values = (names ?? "")
+						.split(",")
+						.map((name) => name.trim())
+						.filter((name) => name && !name.startsWith("type "));
+					if (values.some((name) => name !== "Client")) {
+						offenders.push(path.join(dir, file));
+					}
+				}
+			}
+		}
+		expect(offenders).toEqual([]);
+	});
 });

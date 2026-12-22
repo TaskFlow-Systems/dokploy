@@ -18,7 +18,10 @@ const mocks = vi.hoisted(() => ({
 	connect: vi.fn(),
 	connections: [] as FakeConnection[],
 	execAsync: vi.fn(),
+	findDeploymentById: vi.fn(),
 	findServerById: vi.fn(),
+	getAccessibleServerIds: vi.fn(async () => new Set<string>()),
+	getDeploymentLogServerId: vi.fn(),
 	getHostSystemStats: vi.fn(),
 	validateRequest: vi.fn(),
 }));
@@ -31,9 +34,9 @@ vi.mock("@dokploy/server", () => ({
 	execAsync: mocks.execAsync,
 	execInSandbox: vi.fn(),
 	findAccessibleSandbox: vi.fn(),
-	findDeploymentById: vi.fn(),
+	findDeploymentById: mocks.findDeploymentById,
 	findServerById: mocks.findServerById,
-	getAccessibleServerIds: vi.fn(async () => new Set()),
+	getAccessibleServerIds: mocks.getAccessibleServerIds,
 	getHostSystemStats: mocks.getHostSystemStats,
 	getLastAdvancedStatsFile: vi.fn(async () => ({})),
 	recordAdvancedStats: vi.fn(async () => {}),
@@ -61,7 +64,7 @@ vi.mock("@dokploy/server/services/permission", () => ({
 }));
 
 vi.mock("@dokploy/server/utils/deployments/log-server", () => ({
-	getDeploymentLogServerId: vi.fn(),
+	getDeploymentLogServerId: mocks.getDeploymentLogServerId,
 }));
 
 vi.mock("@dokploy/server/utils/docker/utils", () => ({
@@ -440,6 +443,41 @@ describe("websocket handler failures", () => {
 			await closed;
 			expect(messages).toEqual(["No SSH key available for this server"]);
 		});
+	});
+
+	describe("undecryptable SSH private keys", () => {
+		const unreadableKey = "enc:v1:dW5yZWFkYWJsZS1jaXBoZXJ0ZXh0LXRlc3Q=";
+
+		it.each([
+			["server terminal", TERMINAL],
+			["container terminal", CONTAINER_TERMINAL],
+			["container logs", CONTAINER_LOGS],
+			["deployment logs", "/listen-deployment?deploymentId=deployment-1"],
+		])(
+			"refuses %s with a clear decryption message without connecting",
+			async (_label, targetPath) => {
+				mocks.findServerById.mockResolvedValue({
+					...SERVER,
+					sshKey: { privateKey: unreadableKey },
+				});
+				mocks.findDeploymentById.mockResolvedValue({
+					deploymentId: "deployment-1",
+					logPath: "/etc/dokploy/logs/app/deploy.log",
+					applicationId: null,
+					composeId: null,
+					serverId: "server-1",
+				});
+				mocks.getAccessibleServerIds.mockResolvedValue(new Set(["server-1"]));
+				mocks.getDeploymentLogServerId.mockReturnValue("server-1");
+
+				const { messages, closed } = open(targetPath);
+
+				await closed;
+				expect(mocks.connect).not.toHaveBeenCalled();
+				expect(messages.join("")).toContain("could not be decrypted");
+				expect(messages.join("")).not.toContain(unreadableKey);
+			},
+		);
 	});
 
 	describe("container stats", () => {

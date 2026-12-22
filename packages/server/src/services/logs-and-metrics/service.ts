@@ -5,6 +5,7 @@ import {
 	telemetryProvider,
 	webServerSettings,
 } from "@dokploy/server/db/schema";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { TRPCError } from "@trpc/server";
 import { and, arrayContains, eq, sql } from "drizzle-orm";
 import type { z } from "zod";
@@ -330,9 +331,12 @@ export const toRuntimeConfig = (
 	telemetryProviderId: provider.telemetryProviderId,
 	name: provider.name,
 	signals: provider.signals as TelemetrySignal[],
-	endpoint: provider.endpoint,
-	apiKey: provider.apiKey,
-	apiSecret: provider.apiSecret,
+	endpoint: assertDecrypted(provider.endpoint, "Telemetry provider endpoint"),
+	apiKey: assertDecrypted(provider.apiKey, "Telemetry provider API key"),
+	apiSecret: assertDecrypted(
+		provider.apiSecret,
+		"Telemetry provider API secret",
+	),
 	extraConfig: provider.extraConfig,
 });
 

@@ -4,14 +4,12 @@ import esbuild from "esbuild";
 const result = dotenv.config({ path: ".env.production", quiet: true });
 
 function prepareDefine(config: DotenvParseOutput | undefined) {
-	const define = {};
-	// @ts-expect-error
-	for (const [key, value] of Object.entries(config)) {
-		// Skip DATABASE_URL to allow runtime environment variable override
-		if (key === "DATABASE_URL") {
+	const define: Record<string, string> = {};
+	for (const [key, value] of Object.entries(config ?? {})) {
+		// Skip DATABASE_URL and PORT so runtime env values are not inlined at build time.
+		if (key === "DATABASE_URL" || key === "PORT") {
 			continue;
 		}
-		// @ts-expect-error
 		define[`process.env.${key}`] = JSON.stringify(value);
 	}
 	return define;

@@ -23,6 +23,7 @@ import {
 	updateMySqlById,
 } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	addNewService,
 	assertNoTraefikLabels,
@@ -176,7 +177,7 @@ export const mysqlRouter = createTRPCRouter({
 			);
 
 			return {
-				env: mysql.env ?? "",
+				env: assertDecrypted(mysql.env ?? "", "MySQL environment variables"),
 			};
 		}),
 	revealCredentials: protectedProcedure

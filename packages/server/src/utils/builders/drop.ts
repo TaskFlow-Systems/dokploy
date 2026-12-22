@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path, { join } from "node:path";
 import { paths } from "@dokploy/server/constants";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import type { Application } from "@dokploy/server/services/application";
 import { findServerById } from "@dokploy/server/services/server";
 import { resolveFilePathInsideDirectory } from "@dokploy/server/utils/filesystem/safe-path";
@@ -116,6 +117,10 @@ export const unzipDrop = async (zipFile: File, application: Application) => {
 const getSFTPConnection = async (serverId: string): Promise<SFTPWrapper> => {
 	const server = await findServerById(serverId);
 	if (!server.sshKeyId) throw new Error("No SSH key available for this server");
+	const privateKey = assertDecrypted(
+		server.sshKey?.privateKey,
+		"SSH private key",
+	);
 	const host = await resolveServerDestinationHost(server);
 
 	return new Promise((resolve, reject) => {
@@ -131,7 +136,7 @@ const getSFTPConnection = async (serverId: string): Promise<SFTPWrapper> => {
 				host,
 				port: server.port,
 				username: server.username,
-				privateKey: server.sshKey?.privateKey,
+				privateKey,
 			});
 	});
 };

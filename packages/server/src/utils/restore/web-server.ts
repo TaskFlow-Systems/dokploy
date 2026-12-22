@@ -1,8 +1,23 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdtemp, readdir, rm } from "node:fs/promises";
+import {
+	lstat,
+	mkdtemp,
+	readdir,
+	readFile,
+	rename,
+	rm,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import { IS_CLOUD, paths } from "@dokploy/server/constants";
+import { betterAuthSecret } from "@dokploy/server/lib/auth-secret";
+import {
+	ENCRYPTION_KEY_BACKUP_FILE,
+	parseEncryptionKeys,
+	resetRestoredKeysCache,
+} from "@dokploy/server/lib/encryption";
+import { encryptionSecret } from "@dokploy/server/lib/encryption-secret";
 import type { Destination } from "@dokploy/server/services/destination";
 import { reloginAllRegistries } from "@dokploy/server/services/registry";
 import { decryptFileWithAge, isAgeBackupFile } from "../backups/age";
@@ -17,12 +32,16 @@ import { normalizeRestoreBackupFile, quoteRestoreShellArg } from "./safe-input";
 
 const WEB_SERVER_ARCHIVE_ROOT = "filesystem";
 const WEB_SERVER_DATABASE_FILES = new Set(["database.sql", "database.sql.gz"]);
-// Allowed in the archive root for forward/rollback compatibility with PR 3;
-// never copied into BASE_PATH because only filesystem/* is restored.
+const AUTH_SECRET_BACKUP_FILE = "auth-secret";
+const ENCRYPTION_SECRET_BACKUP_FILE = "encryption-secret";
+// Allowed in the archive root for panel moves; never copied into BASE_PATH
+// because only filesystem/* is restored.
 const WEB_SERVER_ROOT_SECRET_FILES = new Set([
-	"auth-secret",
-	"encryption-secret",
+	AUTH_SECRET_BACKUP_FILE,
+	ENCRYPTION_SECRET_BACKUP_FILE,
 ]);
+
+const escapeSqlLiteral = (value: string) => `'${value.replace(/'/g, "''")}'`;
 
 const lstatIfExists = async (targetPath: string) => {
 	try {
@@ -31,6 +50,46 @@ const lstatIfExists = async (targetPath: string) => {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
 			return null;
 		}
+		throw error;
+	}
+};
+
+const readRegularFileIfExists = async (
+	targetPath: string,
+): Promise<string | null> => {
+	const stat = await lstatIfExists(targetPath);
+	if (!stat?.isFile()) {
+		return null;
+	}
+	return readFile(targetPath, "utf8");
+};
+
+const readEncryptionKeyFile = async (targetPath: string): Promise<string[]> => {
+	const content = await readRegularFileIfExists(targetPath);
+	return content === null ? [] : parseEncryptionKeys(content);
+};
+
+const writeMergedEncryptionKeys = async (basePath: string, keys: string[]) => {
+	const targetKeyPath = join(basePath, ENCRYPTION_KEY_BACKUP_FILE);
+	if (keys.length === 0) {
+		if (await lstatIfExists(targetKeyPath)) {
+			await rm(targetKeyPath, { force: true });
+		}
+		return;
+	}
+
+	const tmpKeyPath = join(
+		basePath,
+		`.${ENCRYPTION_KEY_BACKUP_FILE}.${randomUUID()}.tmp`,
+	);
+	try {
+		await writeFile(tmpKeyPath, keys.join("\n"), {
+			mode: 0o600,
+			flag: "wx",
+		});
+		await rename(tmpKeyPath, targetKeyPath);
+	} catch (error) {
+		await rm(tmpKeyPath, { force: true }).catch(() => {});
 		throw error;
 	}
 };
@@ -201,6 +260,39 @@ export const restoreWebServerBackup = async (
 				);
 			}
 
+			const authSecretPath = join(tempDir, AUTH_SECRET_BACKUP_FILE);
+			const encryptionSecretPath = join(tempDir, ENCRYPTION_SECRET_BACKUP_FILE);
+			let backupAuthSecret: string | null = null;
+			let backupEncryptionSecret: string | null = null;
+			try {
+				backupAuthSecret = await readRegularFileIfExists(authSecretPath);
+				backupEncryptionSecret =
+					await readRegularFileIfExists(encryptionSecretPath);
+			} finally {
+				// Remove raw root secrets right after reading so they never sit on disk during pg_restore.
+				await Promise.all([
+					rm(authSecretPath, { recursive: true, force: true }),
+					rm(encryptionSecretPath, { recursive: true, force: true }),
+				]);
+			}
+
+			if (
+				backupAuthSecret !== null &&
+				backupAuthSecret.trim() !== betterAuthSecret.trim()
+			) {
+				emit(
+					"Warning: backup auth-secret does not match this panel's BETTER_AUTH_SECRET. Existing 2FA secrets and sessions will not work until BETTER_AUTH_SECRET is restored or 2FA is reset.",
+				);
+			}
+			if (
+				backupEncryptionSecret !== null &&
+				backupEncryptionSecret.trim() !== (encryptionSecret?.trim() ?? "")
+			) {
+				emit(
+					"Warning: backup encryption-secret does not match this panel's ENCRYPTION_KEY. Encrypted secrets will rely on encryption.key fallback until ENCRYPTION_KEY is restored or re-saved.",
+				);
+			}
+
 			const gzStat = await lstatIfExists(databaseGzPath);
 			if (gzStat) {
 				if (!gzStat.isFile()) {
@@ -267,6 +359,16 @@ export const restoreWebServerBackup = async (
 				`docker exec ${quoteRestoreShellArg(postgresContainerId)} pg_restore -f /dev/null ${quoteRestoreShellArg(containerDumpPath)}`,
 			);
 
+			const existingHostKeys = await readEncryptionKeyFile(
+				join(basePath, ENCRYPTION_KEY_BACKUP_FILE),
+			);
+			const archiveKeys = await readEncryptionKeyFile(
+				join(filesystemDir, ENCRYPTION_KEY_BACKUP_FILE),
+			);
+			const mergedEncryptionKeys = [
+				...new Set([...existingHostKeys, ...archiveKeys]),
+			];
+
 			emit("Restoring filesystem...");
 			emit(`Copying from ${tempDir}/filesystem/* to ${BASE_PATH}/`);
 
@@ -276,10 +378,43 @@ export const restoreWebServerBackup = async (
 			emit("Setting up target directory...");
 			await execAsync(`mkdir -p ${quoteRestoreShellArg(basePath)}`);
 
+			const saveEncryptionKeys = async () => {
+				try {
+					await writeMergedEncryptionKeys(basePath, mergedEncryptionKeys);
+				} catch (error) {
+					emit(
+						`Warning: could not update encryption.key: ${formatRestoreError(error)}`,
+					);
+				}
+			};
+			// Before the copy too: if that fails, the current database stays, and it
+			// may need the keys that were just wiped.
+			await saveEncryptionKeys();
+
 			emit("Copying files...");
 			await execAsync(
 				`cp -rp ${quoteRestoreShellArg(filesystemPath)}* ${quoteRestoreShellArg(basePathWithSlash)}`,
 			);
+
+			await saveEncryptionKeys();
+			resetRestoredKeysCache();
+
+			// Keep this host's serverIp across pg_restore so trustedOrigins still
+			// accepts logins by IP on the destination host; host (domain) moves with DNS.
+			let previousServerIp: string | null = null;
+			try {
+				const { stdout: currentIpStdout } = await execAsync(
+					`docker exec ${quoteRestoreShellArg(postgresContainerId)} psql -U dokploy -d dokploy -t -A -v ON_ERROR_STOP=1 -c ${quoteRestoreShellArg('SELECT "serverIp" FROM "webServerSettings" ORDER BY "created_at" ASC LIMIT 1;')}`,
+				);
+				const trimmedIp = currentIpStdout.trim();
+				if (trimmedIp && !/[\0\r\n]/.test(trimmedIp)) {
+					previousServerIp = trimmedIp;
+				}
+			} catch (error) {
+				emit(
+					`Warning: could not read current server IP before restore: ${formatRestoreError(error)}`,
+				);
+			}
 
 			emit("Starting database restore...");
 
@@ -302,6 +437,25 @@ export const restoreWebServerBackup = async (
 			await execAsync(
 				`docker exec ${quoteRestoreShellArg(postgresContainerId)} pg_restore -v -U dokploy -d dokploy ${quoteRestoreShellArg(containerDumpPath)}`,
 			);
+
+			if (previousServerIp) {
+				try {
+					const ipLiteral = escapeSqlLiteral(previousServerIp);
+					const updateServerIpSql = `UPDATE "webServerSettings" SET "serverIp" = ${ipLiteral}, "updated_at" = NOW() WHERE "id" = (SELECT "id" FROM "webServerSettings" ORDER BY "created_at" ASC LIMIT 1) AND "serverIp" IS DISTINCT FROM ${ipLiteral} RETURNING "serverIp";`;
+					const { stdout: updatedIpStdout } = await execAsync(
+						`docker exec ${quoteRestoreShellArg(postgresContainerId)} psql -U dokploy -d dokploy -t -A -v ON_ERROR_STOP=1 -c ${quoteRestoreShellArg(updateServerIpSql)}`,
+					);
+					if (updatedIpStdout.trim()) {
+						emit(
+							`Preserved current server IP (${previousServerIp}) in restored settings`,
+						);
+					}
+				} catch (error) {
+					emit(
+						`Warning: could not restore current server IP: ${formatRestoreError(error)}`,
+					);
+				}
+			}
 
 			// Docker credentials are not part of the backup, restore them from the DB
 			emit("Re-authenticating registries...");

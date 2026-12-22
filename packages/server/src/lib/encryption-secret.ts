@@ -7,7 +7,11 @@ function resolveEncryptionSecret(): string | undefined {
 		return ENCRYPTION_KEY;
 	}
 	if (ENCRYPTION_KEY_FILE) {
-		return readSecret(ENCRYPTION_KEY_FILE);
+		const secret = readSecret(ENCRYPTION_KEY_FILE);
+		if (!secret) {
+			throw new Error(`Secret file at ${ENCRYPTION_KEY_FILE} is empty`);
+		}
+		return secret;
 	}
 	return undefined;
 }

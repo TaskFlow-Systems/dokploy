@@ -1,27 +1,52 @@
-import { findOwner } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
-import { user } from "@dokploy/server/db/schema";
-import { eq } from "drizzle-orm";
+import { twoFactor, user } from "@dokploy/server/db/schema";
+import { findOwner } from "@dokploy/server/services/admin";
+import { eq, sql } from "drizzle-orm";
 
 (async () => {
 	try {
-		const result = await findOwner();
+		const email = process.argv[2]?.trim().toLowerCase();
 
-		const update = await db
-			.update(user)
-			.set({
-				twoFactorEnabled: false,
-			})
-			.where(eq(user.id, result.userId));
+		let userId: string;
 
-		if (update) {
-			console.log("2FA reset successful");
+		if (email) {
+			const foundUser = await db.query.user.findFirst({
+				where: eq(sql`lower(${user.email})`, email),
+				columns: { id: true },
+			});
+
+			if (!foundUser) {
+				console.log(`User not found for email: ${email}`);
+				process.exit(1);
+				return;
+			}
+
+			userId = foundUser.id;
 		} else {
-			console.log("Password reset failed");
+			const owner = await findOwner();
+			userId = owner.userId;
 		}
 
+		await db.transaction(async (tx) => {
+			const updated = await tx
+				.update(user)
+				.set({
+					twoFactorEnabled: false,
+				})
+				.where(eq(user.id, userId))
+				.returning({ id: user.id });
+
+			if (updated.length === 0) {
+				throw new Error("2FA reset failed: user not found");
+			}
+
+			await tx.delete(twoFactor).where(eq(twoFactor.userId, userId));
+		});
+
+		console.log("2FA reset successful");
 		process.exit(0);
 	} catch (error) {
 		console.log("Error resetting 2FA", error);
+		process.exit(1);
 	}
 })();

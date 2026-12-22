@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { paths } from "@dokploy/server/constants";
+import { DOKPLOY_PANEL_PORT } from "@dokploy/server/constants/panel-port";
 import type { webServerSettings } from "@dokploy/server/db/schema/web-server-settings";
 import { parse, stringify } from "yaml";
 import {
@@ -43,7 +44,7 @@ export const updateServerTraefik = (
 			loadBalancer: {
 				servers: [
 					{
-						url: `http://dokploy:${process.env.PORT || 3000}`,
+						url: `http://dokploy:${DOKPLOY_PANEL_PORT}`,
 					},
 				],
 				passHostHeader: true,

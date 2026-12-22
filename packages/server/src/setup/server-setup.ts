@@ -1,6 +1,7 @@
 import { createWriteStream } from "node:fs";
 import path from "node:path";
 import { IS_CLOUD, paths } from "@dokploy/server/constants";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { getDokployUrl } from "@dokploy/server/services/admin";
 import {
 	createServerDeployment,
@@ -326,6 +327,10 @@ const installRequirements = async (
 		onData?.("❌ No SSH Key found, please assign one to this server");
 		throw new Error("No SSH Key found");
 	}
+	const privateKey = assertDecrypted(
+		server.sshKey?.privateKey,
+		"SSH private key",
+	);
 	const host = await resolveServerDestinationHost(server);
 
 	const isBuildServer = server.serverType === "build";
@@ -429,7 +434,7 @@ const installRequirements = async (
 				host,
 				port: server.port,
 				username: server.username,
-				privateKey: server.sshKey?.privateKey,
+				privateKey,
 				...SSH_KEEPALIVE,
 			});
 	});

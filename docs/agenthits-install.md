@@ -16,7 +16,7 @@ ghcr.io/agenthits/dokploy:agenthits-dev
 В dashboard отображаются две версии:
 
 ```text
-Official: v0.29.8
+Official: vX.Y.Z
 Fork: agenthits-vX.Y.Z
 ```
 
@@ -40,8 +40,9 @@ Installer сам определяет систему:
 
 - Свободные порты `443` и `3000`.
 - Доступ к GitHub, GHCR и Docker Hub.
-- На Linux-хосте не должно быть важного Docker Swarm: installer выполняет
-  `docker swarm leave --force` и создает новый single-node Swarm. На macOS и
+- На Linux-хосте с пустым Docker Swarm (1 узел, без сервисов, секретов,
+  конфигов и своих overlay-сетей) installer пересоздаёт Swarm; непустой Swarm
+  управляющего узла без следов Dokploy переиспользуется как есть. На macOS и
   Windows панель живет в своей Linux-машине, и Docker хоста не трогается.
 
 По умолчанию installer использует:
@@ -324,33 +325,133 @@ DOKPLOY_RELEASE_TAG=agenthits-dev \
 bash install-agenthits.sh update
 ```
 
-## Восстановление панели на новом сервере
+## Переезд панели на новый сервер
 
-Панель шифрует часть значений в своей базе: переменные окружения сервисов,
-пароли баз данных, секреты уведомлений, секреты deploy webhook сервисов и SSH
-ключи, созданные или изменённые после этого релиза. Ключ шифрования берётся из
-`ENCRYPTION_KEY` (или файла из `ENCRYPTION_KEY_FILE`), а если они не заданы,
-выводится из `BETTER_AUTH_SECRET` (installer передаёт его как Docker secret
-`dokploy_auth_secret`).
+Панель шифрует часть своей базы: переменные окружения сервисов, секреты
+уведомлений и deploy webhook, SSH ключи. Ключ выводится из секрета входа
+`BETTER_AUTH_SECRET` (Docker secret `dokploy_auth_secret`) или из отдельного
+`ENCRYPTION_KEY`, если он задан. Тем же секретом входа зашифрована
+двухфакторная аутентификация. Поэтому вместе с базой на новый сервер должен
+приехать и секрет.
 
-При восстановлении панели из бэкапа на новом сервере задайте сервису `dokploy`
-тот же ключ, что был на старом: тот же `ENCRYPTION_KEY`, а без него тот же
-`BETTER_AUTH_SECRET`. С другим ключом панель не прочитает эти значения.
-Исключение одно: бэкап панели с включённой опцией `Include encryption key` (она
-включена по умолчанию) кладёт ключи старой панели в файл `encryption.key`, и
-после восстановления файлов панель расшифровывает ими старые значения. Такой
-бэкап расшифрует любой, у кого есть к нему доступ.
+Секрет входа есть в бэкапе панели, если выполнены оба условия:
+
+- у S3 хранилища указаны получатели `age`
+  ([как настроить](agenthits-backup-encryption.md));
+- в расписании бэкапа панели включена опция `Include encryption key and auth
+  secret` (по умолчанию включена).
+
+### Порядок переезда
+
+1. **Пока старая панель работает, получите секрет.** Обновите её: в бэкапах
+   прежних версий секрета нет. Сделайте свежий бэкап панели и откройте его лог. Там
+   должна быть строка `Included encryption key and auth secret in backup`. Если
+   вместо неё `Skipped encryption key and auth secret`, устраните названную причину
+   и повторите бэкап.
+
+   Если обновить панель нельзя, возьмите секрет прямо с её сервера и пропустите
+   шаг 3:
+
+   ```bash
+   umask 077
+   C="$(docker ps -q -f label=com.docker.swarm.service.name=dokploy | head -n1)"
+   docker exec "$C" sh -c 'cat "$BETTER_AUTH_SECRET_FILE" 2>/dev/null || printf %s "$BETTER_AUTH_SECRET"' > auth-secret
+   docker exec "$C" sh -c 'cat "$ENCRYPTION_KEY_FILE" 2>/dev/null || printf %s "$ENCRYPTION_KEY"' > encryption-secret
+   [ -s encryption-secret ] || rm encryption-secret
+   ```
+
+2. **Остановите старую панель.** Две панели с одной базой будут писать в одно
+   хранилище и запускать одни и те же задания:
+
+   ```bash
+   docker service scale dokploy=0
+   ```
+
+3. **Достаньте секрет из бэкапа на своём компьютере.** Скачайте из S3 этот файл
+   `webserver-backup-*.zip.age` и расшифруйте его своим закрытым ключом:
+
+   ```bash
+   umask 077
+   age -d -i primary-age-key.txt -o panel.zip webserver-backup-*.zip.age
+   unzip -p panel.zip auth-secret > auth-secret
+   unzip -p panel.zip encryption-secret > encryption-secret
+   [ -s encryption-secret ] || rm encryption-secret
+   rm panel.zip
+   ```
+
+   Файл `encryption-secret` нужен, только если на старой панели был задан отдельный
+   `ENCRYPTION_KEY`. Если пуст `auth-secret`, секрета в бэкапе нет: запустите старую
+   панель (`docker service scale dokploy=1`) и вернитесь к шагу 1.
+
+4. **Установите панель на новом сервере с этим секретом** (Linux, под `root`).
+   Скопируйте файл, например, в `/root/auth-secret`:
+
+   ```bash
+   DOKPLOY_AUTH_SECRET_FILE=/root/auth-secret bash install-agenthits.sh
+   ```
+
+   Если был и второй файл, добавьте
+   `DOKPLOY_ENCRYPTION_KEY_FILE=/root/encryption-secret`. После установки удалите
+   файлы с сервера и со своего компьютера: секрет уже лежит в Docker.
+
+5. **Создайте первого пользователя и добавьте то же S3 хранилище.** Этот
+   пользователь временный: восстановление заменит всю базу.
+
+6. **Восстановите бэкап**: `Settings` → `Web Server` → `Restore`, тот же файл
+   `.zip.age` и закрытый ключ `age`. До проверки архива ничего не стирается. Адрес
+   нового сервера сохраняется, домен панели берётся из бэкапа.
+
+7. **Перезапустите панель и Traefik командами на сервере.** Кнопка в браузере не сработает:
+   сессия временного пользователя исчезла вместе со старой базой.
+
+   ```bash
+   docker service update --force dokploy
+   docker restart dokploy-traefik
+   ```
+
+8. **Войдите прежним пользователем** и откройте `Settings` → `Web Server`. Если
+   часть секретов не расшифровалась, там будет предупреждение с таблицами и
+   числом строк. Затем переключите DNS домена панели на новый сервер.
+
+### Что сделать отдельно
+
+- Данные сервисов, которые работали на самом сервере панели, в бэкап панели не
+  входят. Восстановите их базы и volumes из своих бэкапов и выполните deploy.
+- Чтобы открыть терминал нового сервера из панели, добавьте её публичный ключ в
+  `/root/.ssh/authorized_keys`.
+- Passkey привязан к домену панели и на другом домене не сработает.
+- В списке восстановления видны файлы `webserver-backup-*`. Старый архив с другим
+  именем переименуйте в S3 так, чтобы имя начиналось с `webserver-backup-`.
+
+### Если секрета нет
+
+Панель восстановится, а сохранённые секреты прочитает по файлу
+`encryption.key` из бэкапа, если он там есть. Двухфакторную аутентификацию
+придётся сбросить на сервере для каждого пользователя и включить заново:
+
+```bash
+docker exec "$(docker ps -q -f label=com.docker.swarm.service.name=dokploy | head -n1)" bun dist/reset-2fa.mjs user@example.com
+```
+
+Без почты команда сбрасывает 2FA владельцу. Нечитаемые секреты панель не
+отправляет на серверы и в уведомления, а показывает ошибку: введите их заново.
+
+Бэкап с этой опцией раскрывает все секреты панели тому, у кого есть закрытый
+ключ `age`. Храните ключ отдельно от хранилища.
 
 ## Если установка была прервана
 
 Если во время первой установки нажали `Ctrl+C` или сервисы создались
-частично, для чистого тестового VPS можно сбросить состояние и запустить
-installer заново:
+частично, удалите всё, что успел создать installer, и запустите его заново.
+Чужие сервисы и секреты в том же Swarm эти команды не трогают:
 
 ```bash
 docker service rm dokploy dokploy-postgres dokploy-redis 2>/dev/null || true
 docker rm -f dokploy-traefik 2>/dev/null || true
-docker swarm leave --force 2>/dev/null || true
+sleep 15 # контейнеры сервисов останавливаются не сразу
+docker network rm dokploy-network 2>/dev/null || true
+docker secret rm dokploy_postgres_password dokploy_auth_secret dokploy_encryption_key \
+  dokploy_schedules_signing_key dokploy_deployments_signing_key 2>/dev/null || true
 docker volume rm dokploy dokploy-postgres dokploy-redis 2>/dev/null || true
 rm -rf /etc/dokploy
 ```
@@ -374,7 +475,15 @@ echo "YOUR_GITHUB_TOKEN" | docker login ghcr.io -u YOUR_GITHUB_USERNAME --passwo
 
 - Installer создает Docker secrets для Postgres, Better Auth, schedule jobs и
   deployment jobs.
-- Fork version обычно зашита в GitHub image build. Передавайте
+- `DOKPLOY_AUTH_SECRET_FILE` и `DOKPLOY_ENCRYPTION_KEY_FILE` (только при
+  `install` внутри Linux, обычный однострочный файл): создают Docker secrets
+  `dokploy_auth_secret` и `dokploy_encryption_key` из файла (без хвостового
+  перевода строки; `dokploy_encryption_key` монтируется в
+  `/run/secrets/encryption_key` с `ENCRYPTION_KEY_FILE=/run/secrets/encryption_key`).
+  В режимах `update`/`harden`, при прямом запуске `update.sh` и с хостов
+  macOS/Windows (`install-agenthits.ps1`) эти переменные запрещены.
+- `DOKPLOY_OFFICIAL_VERSION` по умолчанию не задаётся и берётся из
+  `package.json` образа. Передавайте `DOKPLOY_OFFICIAL_VERSION` и
   `DOKPLOY_FORK_VERSION` вручную только для custom/local images.
 - Dashboard update button в AgentHits fork обновляет из
   `ghcr.io/agenthits/dokploy:agenthits-stable` (последний релиз). Перевести

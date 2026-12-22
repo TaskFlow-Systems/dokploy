@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { betterAuthSecret } from "../lib/auth-secret";
+import { assertDecrypted } from "../lib/encryption";
 
 export const CONNECT_TOKEN_TTL_SECONDS = 60 * 60;
 
@@ -19,7 +20,7 @@ const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 // public legacy default on old installs.
 const signingKey = (privateKey: string) =>
 	createHmac("sha256", betterAuthSecret)
-		.update(`server-connect:${privateKey}`)
+		.update(`server-connect:${assertDecrypted(privateKey, "SSH private key")}`)
 		.digest();
 
 // Truncated to 128 bits to keep the command short enough to paste.

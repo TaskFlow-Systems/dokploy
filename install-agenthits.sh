@@ -3,7 +3,7 @@ set -euo pipefail
 
 DOKPLOY_IMAGE="${DOKPLOY_IMAGE:-ghcr.io/agenthits/dokploy:agenthits-dev}"
 DOKPLOY_RELEASE_TAG="${DOKPLOY_RELEASE_TAG:-agenthits-dev}"
-DOKPLOY_OFFICIAL_VERSION="${DOKPLOY_OFFICIAL_VERSION:-v0.29.8}"
+DOKPLOY_OFFICIAL_VERSION="${DOKPLOY_OFFICIAL_VERSION:-}"
 TRAEFIK_IMAGE="${TRAEFIK_IMAGE:-traefik:v3.7.23}"
 POSTGRES_IMAGE="${POSTGRES_IMAGE:-postgres:18.7}"
 REDIS_IMAGE="${REDIS_IMAGE:-redis:8.10.5-alpine}"
@@ -41,6 +41,8 @@ PASSTHROUGH_VARS=(
 	DOKPLOY_HEALTH_INTERVAL
 	DOKPLOY_TRAEFIK_SETTLE
 	AGENTHITS_PULL_RETRY_DELAY
+	DOKPLOY_AUTH_SECRET_FILE
+	DOKPLOY_ENCRYPTION_KEY_FILE
 )
 ORB=""
 HARDEN_UFW="${HARDEN_UFW:-0}"
@@ -65,6 +67,10 @@ TRAEFIK_EXTRA_NETWORKS=""
 TRAEFIK_OLD_IMAGE=""
 TRAEFIK_OLD_STOPPED=0
 POSTGRES_KEPT=0
+SWARM_ACTION=""
+SWARM_INSPECTED=0
+AUTH_SECRET_VALUE=""
+ENCRYPTION_KEY_VALUE=""
 
 command_exists() {
 	command -v "$@" >/dev/null 2>&1
@@ -99,9 +105,245 @@ create_secret_if_missing() {
 	if docker secret inspect "$name" >/dev/null 2>&1; then
 		echo "Docker secret $name already exists"
 	else
-		echo "$value" | docker secret create "$name" - >/dev/null
+		printf '%s' "$value" | docker secret create "$name" - >/dev/null
 		echo "Docker secret $name created"
 	fi
+}
+
+create_secret_strict() {
+	local name="$1"
+	local value="$2"
+	local var_name="$3"
+
+	if docker secret inspect "$name" >/dev/null 2>&1; then
+		echo "Error: Docker secret '$name' already exists; refusing to overwrite it from $var_name. If an interrupted installation left it, remove it with: docker secret rm $name" >&2
+		exit 1
+	fi
+	printf '%s' "$value" | docker secret create "$name" - >/dev/null
+	echo "Docker secret $name created"
+}
+
+resolve_abs_path() {
+	local p="$1"
+	case "$p" in
+		/*) printf '%s\n' "$p" ;;
+		*) printf '%s/%s\n' "$(pwd -P)" "$p" ;;
+	esac
+}
+
+reject_secret_files_for_mode() {
+	local mode="$1"
+	if [ "$mode" != "install" ] && { [ -n "${DOKPLOY_AUTH_SECRET_FILE:-}" ] || [ -n "${DOKPLOY_ENCRYPTION_KEY_FILE:-}" ]; }; then
+		echo "Error: DOKPLOY_AUTH_SECRET_FILE and DOKPLOY_ENCRYPTION_KEY_FILE are only supported during install, not $mode." >&2
+		exit 1
+	fi
+}
+
+read_secret_file() {
+	local var_name="$1"
+	local path="$2"
+
+	if [ -L "$path" ] || [ ! -f "$path" ] || [ ! -r "$path" ]; then
+		echo "Error: $var_name must point to a readable regular file: $path" >&2
+		exit 1
+	fi
+
+	# Append a sentinel so command substitution preserves trailing newlines,
+	# while builtins strip CR and outer whitespace without putting the secret in argv.
+	local raw=""
+	raw="$(tr -d '\r' <"$path"; printf 'x')"
+	raw="${raw%x}"
+
+	local trimmed="$raw"
+	trimmed="${trimmed#"${trimmed%%[![:space:]]*}"}"
+	trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+
+	if [ -z "$trimmed" ]; then
+		echo "Error: $var_name file '$path' is empty." >&2
+		exit 1
+	fi
+
+	case "$trimmed" in
+		*$'\n'*)
+			echo "Error: $var_name file '$path' must contain a single line." >&2
+			exit 1
+			;;
+	esac
+
+	printf '%s' "$trimmed"
+}
+
+validate_secret_files() {
+	if [ -n "${DOKPLOY_AUTH_SECRET_FILE:-}" ]; then
+		AUTH_SECRET_VALUE="$(read_secret_file DOKPLOY_AUTH_SECRET_FILE "$DOKPLOY_AUTH_SECRET_FILE")"
+	fi
+	if [ -n "${DOKPLOY_ENCRYPTION_KEY_FILE:-}" ]; then
+		ENCRYPTION_KEY_VALUE="$(read_secret_file DOKPLOY_ENCRYPTION_KEY_FILE "$DOKPLOY_ENCRYPTION_KEY_FILE")"
+	fi
+}
+
+count_nonempty_lines() {
+	local text="$1"
+	if [ -z "$text" ]; then
+		echo 0
+		return 0
+	fi
+	printf '%s\n' "$text" | grep -c '[^[:space:]]' || true
+}
+
+require_valid_dokploy_network() {
+	local net_props=""
+	if ! net_props="$(docker network inspect dokploy-network --format '{{.Driver}} {{.Scope}} {{.Attachable}}')"; then
+		echo "Error: failed to inspect existing Docker network 'dokploy-network'." >&2
+		exit 1
+	fi
+	if [ "$net_props" != "overlay swarm true" ]; then
+		echo "Error: existing Docker network 'dokploy-network' has driver/scope/attachable '$net_props', but Dokploy requires 'overlay swarm true'." >&2
+		exit 1
+	fi
+}
+
+require_postgres_volume_consistent() {
+	local secrets_out="$1"
+	local volumes_out=""
+	if ! volumes_out="$(docker volume ls --format '{{.Name}}')"; then
+		echo "Error: failed to list Docker volumes; refusing to modify the host." >&2
+		exit 1
+	fi
+	if grep -qx 'dokploy-postgres' <<<"$volumes_out" &&
+		! grep -qx 'dokploy_postgres_password' <<<"$secrets_out"; then
+		echo "Error: Docker volume 'dokploy-postgres' already exists, but Docker secret 'dokploy_postgres_password' does not. A newly generated password will not match the existing database data." >&2
+		echo "If you do not need the old data, remove the volume ('docker volume rm dokploy-postgres') and run the installer again. If you need the data, do not delete the volume: restore the previous Swarm or restore the panel from a backup." >&2
+		exit 1
+	fi
+}
+
+stop_dokploy_already_installed() {
+	local trace="$1"
+	echo "Error: Dokploy is already installed ($trace). Run this script with 'update' instead." >&2
+	echo "If a previous install was interrupted and left partial services, reset the incomplete install first (see 'Если установка была прервана' in docs/agenthits-install.md)." >&2
+	exit 1
+}
+
+# Five Swarm states: (1) inactive -> init, (2) empty manager -> leave + init,
+# (3) non-empty manager without Dokploy -> reuse, (4) Dokploy traces -> stop and
+# advise update, (5) worker/locked/pending/error/unknown or failed count -> stop
+# without changes. Checked before port checks so an installed panel does not
+# fail with "port 443 in use".
+inspect_swarm_state() {
+	SWARM_INSPECTED=1
+
+	local swarm_state=""
+	local swarm_control=""
+	if ! swarm_state="$(docker info --format '{{.Swarm.LocalNodeState}}')"; then
+		echo "Error: failed to read Docker Swarm state." >&2
+		exit 1
+	fi
+	if ! swarm_control="$(docker info --format '{{.Swarm.ControlAvailable}}')"; then
+		echo "Error: failed to read Docker Swarm control status." >&2
+		exit 1
+	fi
+
+	local containers_out=""
+	if ! containers_out="$(docker ps -a --format '{{.Names}}')"; then
+		echo "Error: failed to list Docker containers; refusing to modify the host." >&2
+		exit 1
+	fi
+
+	if [ "$swarm_state" = "inactive" ]; then
+		if grep -qx 'dokploy-traefik' <<<"$containers_out"; then
+			stop_dokploy_already_installed "container 'dokploy-traefik' exists"
+		fi
+		require_postgres_volume_consistent ""
+		local inactive_networks=""
+		if ! inactive_networks="$(docker network ls --format '{{.Name}}')"; then
+			echo "Error: failed to list Docker networks; refusing to modify the host." >&2
+			exit 1
+		fi
+		if grep -qx 'dokploy-network' <<<"$inactive_networks"; then
+			require_valid_dokploy_network
+		fi
+		SWARM_ACTION="init"
+		return 0
+	fi
+
+	if [ "$swarm_state" = "active" ] && [ "$swarm_control" = "true" ]; then
+		local nodes_out="" services_out="" secrets_out="" configs_out="" overlay_networks_out="" all_networks_out=""
+		if ! nodes_out="$(docker node ls --format '{{.ID}}')"; then
+			echo "Error: failed to list Docker Swarm nodes (Swarm may have lost quorum); refusing to modify it." >&2
+			exit 1
+		fi
+		if ! services_out="$(docker service ls --format '{{.Name}}')"; then
+			echo "Error: failed to list Docker Swarm services (Swarm may have lost quorum); refusing to modify it." >&2
+			exit 1
+		fi
+		if ! secrets_out="$(docker secret ls --format '{{.Name}}')"; then
+			echo "Error: failed to list Docker Swarm secrets (Swarm may have lost quorum); refusing to modify it." >&2
+			exit 1
+		fi
+		if ! configs_out="$(docker config ls --format '{{.Name}}')"; then
+			echo "Error: failed to list Docker Swarm configs (Swarm may have lost quorum); refusing to modify it." >&2
+			exit 1
+		fi
+		if ! overlay_networks_out="$(docker network ls --filter driver=overlay --format '{{.Name}}')"; then
+			echo "Error: failed to list Docker overlay networks (Swarm may have lost quorum); refusing to modify it." >&2
+			exit 1
+		fi
+		if ! all_networks_out="$(docker network ls --format '{{.Name}}')"; then
+			echo "Error: failed to list Docker networks; refusing to modify the host." >&2
+			exit 1
+		fi
+
+		local svc=""
+		for svc in dokploy dokploy-postgres dokploy-redis; do
+			if grep -qx "$svc" <<<"$services_out"; then
+				stop_dokploy_already_installed "Docker service '$svc' exists"
+			fi
+		done
+		if grep -qx 'dokploy-traefik' <<<"$containers_out"; then
+			stop_dokploy_already_installed "container 'dokploy-traefik' exists"
+		fi
+
+		local node_count="" service_count="" secret_count="" config_count="" custom_overlay_networks="" custom_overlay_count=""
+		node_count="$(count_nonempty_lines "$nodes_out")"
+		service_count="$(count_nonempty_lines "$services_out")"
+		secret_count="$(count_nonempty_lines "$secrets_out")"
+		config_count="$(count_nonempty_lines "$configs_out")"
+		custom_overlay_networks="$(grep -vx 'ingress' <<<"$overlay_networks_out" || true)"
+		custom_overlay_count="$(count_nonempty_lines "$custom_overlay_networks")"
+
+		if [ "$node_count" -lt 1 ]; then
+			echo "Error: Docker Swarm reported no nodes; refusing to modify it." >&2
+			exit 1
+		fi
+
+		if [ "$node_count" -eq 1 ] && [ "$service_count" -eq 0 ] && [ "$secret_count" -eq 0 ] && [ "$config_count" -eq 0 ] && [ "$custom_overlay_count" -eq 0 ]; then
+			require_postgres_volume_consistent ""
+			if grep -qx 'dokploy-network' <<<"$all_networks_out"; then
+				require_valid_dokploy_network
+			fi
+			SWARM_ACTION="reinit"
+			return 0
+		fi
+
+		if [ -n "${DOKPLOY_AUTH_SECRET_FILE:-}" ] && grep -qx 'dokploy_auth_secret' <<<"$secrets_out"; then
+			echo "Error: Docker secret 'dokploy_auth_secret' already exists; refusing to overwrite it from DOKPLOY_AUTH_SECRET_FILE. If an interrupted installation left it, remove it with: docker secret rm dokploy_auth_secret" >&2
+			exit 1
+		fi
+		if [ -n "${DOKPLOY_ENCRYPTION_KEY_FILE:-}" ] && grep -qx 'dokploy_encryption_key' <<<"$secrets_out"; then
+			echo "Error: Docker secret 'dokploy_encryption_key' already exists; refusing to overwrite it from DOKPLOY_ENCRYPTION_KEY_FILE. If an interrupted installation left it, remove it with: docker secret rm dokploy_encryption_key" >&2
+			exit 1
+		fi
+		require_postgres_volume_consistent "$secrets_out"
+		if grep -qx 'dokploy-network' <<<"$all_networks_out"; then
+			require_valid_dokploy_network
+		fi
+		SWARM_ACTION="reuse"
+		return 0
+	fi
+
+	echo "Error: Docker Swarm node is in state '${swarm_state:-unknown}' (control available: ${swarm_control:-unknown}); refusing to modify Swarm." >&2
+	exit 1
 }
 
 get_postgres_major_version() {
@@ -265,6 +507,10 @@ format_ip_for_url() {
 }
 
 require_root_linux_host() {
+	if [ "${AGENTHITS_SKIP_HOST_CHECK:-}" = "1" ]; then
+		return 0
+	fi
+
 	if [ "$(id -u)" != "0" ]; then
 		echo "This script must be run as root" >&2
 		exit 1
@@ -950,9 +1196,16 @@ install_agenthits_dokploy() {
 	if [ "$HARDEN_SSH" = "1" ] && command_exists sshd; then
 		require_root_public_key
 	fi
+	validate_secret_files
+	if command_exists docker && docker info >/dev/null 2>&1; then
+		inspect_swarm_state
+	fi
 	require_free_port 443
 	require_free_port 3000
 	install_docker_if_missing
+	if [ "$SWARM_INSPECTED" != "1" ]; then
+		inspect_swarm_state
+	fi
 	install_toolchain
 	ensure_amd64_support
 
@@ -962,28 +1215,53 @@ install_agenthits_dokploy() {
 		endpoint_mode="--endpoint-mode dnsrr"
 	fi
 
-	docker swarm leave --force 2>/dev/null || true
-
-	local detected_private_ip=""
-	if [ -z "${ADVERTISE_ADDR:-}" ]; then
-		detected_private_ip="$(get_private_ip || true)"
-	fi
-	local advertise_addr="${ADVERTISE_ADDR:-$detected_private_ip}"
-	if [ -z "$advertise_addr" ]; then
-		echo "ERROR: private IP was not detected. Set ADVERTISE_ADDR manually." >&2
-		echo "Example: ADVERTISE_ADDR=192.168.1.100 bash install-agenthits.sh" >&2
-		exit 1
-	fi
-
-	local swarm_init_args="${DOCKER_SWARM_INIT_ARGS:-}"
-	if [ -n "$swarm_init_args" ]; then
-		docker swarm init --advertise-addr "$advertise_addr" $swarm_init_args
+	local advertise_addr=""
+	if [ "$SWARM_ACTION" = "reuse" ]; then
+		local node_addr=""
+		node_addr="$(docker info --format '{{.Swarm.NodeAddr}}' 2>/dev/null || true)"
+		if [ "$node_addr" = "0.0.0.0" ]; then
+			node_addr=""
+		fi
+		local detected_private_ip=""
+		if [ -z "${ADVERTISE_ADDR:-}" ] && [ -z "$node_addr" ]; then
+			detected_private_ip="$(get_private_ip || true)"
+		fi
+		advertise_addr="${ADVERTISE_ADDR:-${node_addr:-$detected_private_ip}}"
+		if [ -z "$advertise_addr" ]; then
+			echo "ERROR: private IP was not detected. Set ADVERTISE_ADDR manually." >&2
+			echo "Example: ADVERTISE_ADDR=192.168.1.100 bash install-agenthits.sh" >&2
+			exit 1
+		fi
 	else
-		docker swarm init --advertise-addr "$advertise_addr"
+		local detected_private_ip=""
+		if [ -z "${ADVERTISE_ADDR:-}" ]; then
+			detected_private_ip="$(get_private_ip || true)"
+		fi
+		advertise_addr="${ADVERTISE_ADDR:-$detected_private_ip}"
+		if [ -z "$advertise_addr" ]; then
+			echo "ERROR: private IP was not detected. Set ADVERTISE_ADDR manually." >&2
+			echo "Example: ADVERTISE_ADDR=192.168.1.100 bash install-agenthits.sh" >&2
+			exit 1
+		fi
+
+		if [ "$SWARM_ACTION" = "reinit" ]; then
+			docker swarm leave --force
+		fi
+
+		local swarm_init_args="${DOCKER_SWARM_INIT_ARGS:-}"
+		if [ -n "$swarm_init_args" ]; then
+			# shellcheck disable=SC2086
+			docker swarm init --advertise-addr "$advertise_addr" $swarm_init_args
+		else
+			docker swarm init --advertise-addr "$advertise_addr"
+		fi
 	fi
 
-	docker network rm -f dokploy-network 2>/dev/null || true
-	docker network create --driver overlay --attachable dokploy-network
+	if docker network inspect dokploy-network >/dev/null 2>&1; then
+		require_valid_dokploy_network
+	else
+		docker network create --driver overlay --attachable dokploy-network
+	fi
 
 	mkdir -p /etc/dokploy
 	chmod 755 /etc/dokploy
@@ -991,15 +1269,33 @@ install_agenthits_dokploy() {
 	if ! migrate_traefik_acme_to_tls "$TRAEFIK_CONFIG_FILE"; then echo "Error: could not convert the Traefik config to tlsChallenge. Check the file named above, then run the installer again." >&2; exit 1; fi
 
 	create_secret_if_missing dokploy_postgres_password "$(generate_random_secret)"
-	create_secret_if_missing dokploy_auth_secret "$(generate_random_secret)"
+	if [ -n "${DOKPLOY_AUTH_SECRET_FILE:-}" ]; then
+		create_secret_strict dokploy_auth_secret "$AUTH_SECRET_VALUE" DOKPLOY_AUTH_SECRET_FILE
+	else
+		create_secret_if_missing dokploy_auth_secret "$(generate_random_secret)"
+	fi
+	if [ -n "${DOKPLOY_ENCRYPTION_KEY_FILE:-}" ]; then
+		create_secret_strict dokploy_encryption_key "$ENCRYPTION_KEY_VALUE" DOKPLOY_ENCRYPTION_KEY_FILE
+	fi
 	create_secret_if_missing dokploy_schedules_signing_key "$(generate_random_secret)"
 	create_secret_if_missing dokploy_deployments_signing_key "$(generate_random_secret)"
 
 	local postgres_data_target
 	postgres_data_target="$(get_postgres_data_target)"
+	local official_version_env_args=()
+	if [ -n "${DOKPLOY_OFFICIAL_VERSION:-}" ]; then
+		official_version_env_args=(-e "DOKPLOY_OFFICIAL_VERSION=$DOKPLOY_OFFICIAL_VERSION")
+	fi
 	local fork_version_env_args=()
 	if [ -n "${DOKPLOY_FORK_VERSION:-}" ]; then
 		fork_version_env_args=(-e "DOKPLOY_FORK_VERSION=$DOKPLOY_FORK_VERSION")
+	fi
+	local encryption_key_service_args=()
+	if [ -n "${DOKPLOY_ENCRYPTION_KEY_FILE:-}" ] || docker secret inspect dokploy_encryption_key >/dev/null 2>&1; then
+		encryption_key_service_args=(
+			--secret "source=dokploy_encryption_key,target=/run/secrets/encryption_key"
+			-e "ENCRYPTION_KEY_FILE=/run/secrets/encryption_key"
+		)
 	fi
 	local panel_hardening=""
 	panel_hardening="$(panel_server_hardening)"
@@ -1045,8 +1341,9 @@ install_agenthits_dokploy() {
 		-e RELEASE_TAG="$DOKPLOY_RELEASE_TAG" \
 		-e DOKPLOY_SERVER_HARDENING="$panel_hardening" \
 		-e TRAEFIK_VERSION="$traefik_version" \
-		-e DOKPLOY_OFFICIAL_VERSION="$DOKPLOY_OFFICIAL_VERSION" \
-		"${fork_version_env_args[@]}" \
+		${official_version_env_args[@]+"${official_version_env_args[@]}"} \
+		${fork_version_env_args[@]+"${fork_version_env_args[@]}"} \
+		${encryption_key_service_args[@]+"${encryption_key_service_args[@]}"} \
 		-e ADVERTISE_ADDR="$advertise_addr" \
 		-e API_KEY="$(generate_random_secret)" \
 		-e POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password \
@@ -1736,11 +2033,16 @@ main() {
 		echo "harden needs at least one flag: --harden, --ufw, --ssh-keys-only or --fail2ban." >&2
 		exit 1
 	fi
+	reject_secret_files_for_mode "$mode"
 
 	local platform=""
 	platform="$(detect_platform)"
 	case "$platform" in
 		macos)
+			if [ -n "${DOKPLOY_AUTH_SECRET_FILE:-}" ] || [ -n "${DOKPLOY_ENCRYPTION_KEY_FILE:-}" ]; then
+				echo "Error: DOKPLOY_AUTH_SECRET_FILE and DOKPLOY_ENCRYPTION_KEY_FILE are not supported from macOS because host files are not visible inside the OrbStack Linux machine. Run the installer inside Linux instead." >&2
+				exit 1
+			fi
 			if [ "$(id -u)" = "0" ]; then
 				echo "On macOS run this script as your own user, without sudo." >&2
 				exit 1
@@ -1752,6 +2054,12 @@ main() {
 			esac
 			;;
 		linux | wsl)
+			if [ -n "${DOKPLOY_AUTH_SECRET_FILE:-}" ]; then
+				DOKPLOY_AUTH_SECRET_FILE="$(resolve_abs_path "$DOKPLOY_AUTH_SECRET_FILE")"
+			fi
+			if [ -n "${DOKPLOY_ENCRYPTION_KEY_FILE:-}" ]; then
+				DOKPLOY_ENCRYPTION_KEY_FILE="$(resolve_abs_path "$DOKPLOY_ENCRYPTION_KEY_FILE")"
+			fi
 			reexec_as_root "$@"
 			if [ "$platform" = "wsl" ]; then
 				prepare_wsl

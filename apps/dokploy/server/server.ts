@@ -21,12 +21,17 @@ import {
 	keepTraefikServiceConnected,
 	reloadTraefikDynamicConfig,
 	restoreInterruptedTraefikOnStartup,
+	runEncryptionCheck,
 	runStartupStep,
 	sendDokployRestartNotifications,
 	setupDirectories,
 	startDiskHistorySampler,
 	startTraefikAfterFailedBoot,
 } from "@dokploy/server";
+import {
+	getIgnoredPanelPortWarning,
+	resolvePanelPort,
+} from "@dokploy/server/constants/panel-port";
 import { warnAboutInterruptedTraefikDeletion } from "@dokploy/server/services/domain-overview";
 import { notifyInBackground } from "@dokploy/server/utils/notifications/background";
 import { config } from "dotenv";
@@ -48,9 +53,20 @@ import { setupSandboxExecWebSocketServer } from "./wss/sandbox-exec";
 import { setupTerminalWebSocketServer } from "./wss/terminal";
 
 config({ path: ".env", quiet: true });
-const PORT = Number.parseInt(process.env.PORT || "3000", 10);
-const HOST = process.env.HOST || "0.0.0.0";
 const dev = process.env.NODE_ENV !== "production";
+const PORT = resolvePanelPort({
+	NODE_ENV: process.env.NODE_ENV,
+	PORT: process.env.PORT,
+});
+const HOST = process.env.HOST || "0.0.0.0";
+
+const ignoredPortWarning = getIgnoredPanelPortWarning({
+	NODE_ENV: process.env.NODE_ENV,
+	PORT: process.env.PORT,
+});
+if (ignoredPortWarning) {
+	console.warn(ignoredPortWarning);
+}
 
 // Initialize critical directories and Traefik config BEFORE Next.js starts
 // This prevents race conditions with the install script
@@ -196,6 +212,7 @@ const started = app.prepare().then(async () => {
 			await runStartupStep("encryptStoredNotificationSecrets", () =>
 				encryptStoredNotificationSecrets(),
 			);
+			await runStartupStep("encryptionCheck", () => runEncryptionCheck());
 			void runStartupStep("cleanupOldDokployImages", () =>
 				cleanupOldDokployImages(),
 			);

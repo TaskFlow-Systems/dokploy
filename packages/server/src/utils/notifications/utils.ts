@@ -12,6 +12,7 @@ import type {
 	teams,
 	telegram,
 } from "@dokploy/server/db/schema";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { providerEgressFetch } from "@dokploy/server/services/logs-and-metrics/provider-fetch";
 import { Agent, fetch as undiciFetch } from "@dokploy/server/utils/undici";
 import nodemailer from "nodemailer";
@@ -28,6 +29,7 @@ export const sendEmailNotification = async (
 	htmlContent: string,
 	attachments?: { filename: string; content: Buffer }[],
 ) => {
+	assertDecrypted(connection.password, "Email password");
 	try {
 		const {
 			smtpServer,
@@ -68,6 +70,7 @@ export const sendResendNotification = async (
 	subject: string,
 	htmlContent: string,
 ) => {
+	assertDecrypted(connection.apiKey, "Resend API key");
 	try {
 		const client = new Resend(connection.apiKey);
 
@@ -93,6 +96,7 @@ export const sendDiscordNotification = async (
 	connection: typeof discord.$inferInsert,
 	embed: any,
 ) => {
+	assertDecrypted(connection.webhookUrl, "Discord webhook URL");
 	try {
 		const webhookUrl = await assertNotificationHttpUrlAllowed(
 			connection.webhookUrl,
@@ -210,7 +214,8 @@ export const sendTelegramNotification = async (
 	}[][],
 	transport: TelegramTransport = {},
 ) => {
-	const url = `${transport.baseUrl ?? "https://api.telegram.org"}/bot${connection.botToken}/sendMessage`;
+	const botToken = assertDecrypted(connection.botToken, "Telegram bot token");
+	const url = `${transport.baseUrl ?? "https://api.telegram.org"}/bot${botToken}/sendMessage`;
 	const body = JSON.stringify({
 		chat_id: connection.chatId,
 		message_thread_id: connection.messageThreadId,
@@ -292,6 +297,7 @@ export const sendSlackNotification = async (
 	connection: typeof slack.$inferInsert,
 	message: any,
 ) => {
+	assertDecrypted(connection.webhookUrl, "Slack webhook URL");
 	try {
 		const webhookUrl = await assertNotificationHttpUrlAllowed(
 			connection.webhookUrl,
@@ -326,6 +332,7 @@ export const sendGotifyNotification = async (
 	title: string,
 	message: string,
 ) => {
+	assertDecrypted(connection.appToken, "Gotify app token");
 	const serverUrl = await assertNotificationBaseUrlAllowed(
 		connection.serverUrl,
 		{
@@ -368,6 +375,7 @@ export const sendNtfyNotification = async (
 	actions: string,
 	message: string,
 ) => {
+	assertDecrypted(connection.accessToken, "ntfy access token");
 	const serverUrl = await assertNotificationBaseUrlAllowed(
 		connection.serverUrl,
 		{
@@ -402,6 +410,7 @@ export const sendMattermostNotification = async (
 	connection: typeof mattermost.$inferInsert,
 	message: any,
 ) => {
+	assertDecrypted(connection.webhookUrl, "Mattermost webhook URL");
 	const payload = {
 		...message,
 		// Only include username if it's provided and not empty
@@ -439,6 +448,7 @@ export const sendCustomNotification = async (
 	connection: typeof custom.$inferInsert,
 	payload: Record<string, any>,
 ) => {
+	assertDecrypted(connection.endpoint, "Custom notification endpoint");
 	try {
 		// Merge default headers with custom headers (now already an object from jsonb)
 		const headers: Record<string, string> = {
@@ -486,6 +496,7 @@ export const sendLarkNotification = async (
 	connection: typeof lark.$inferInsert,
 	message: any,
 ) => {
+	assertDecrypted(connection.webhookUrl, "Lark webhook URL");
 	try {
 		const webhookUrl = await assertNotificationHttpUrlAllowed(
 			connection.webhookUrl,
@@ -518,6 +529,7 @@ export const sendTeamsNotification = async (
 	connection: typeof teams.$inferInsert,
 	message: TeamsAdaptiveCardMessage,
 ) => {
+	assertDecrypted(connection.webhookUrl, "Teams webhook URL");
 	try {
 		const bodyElements: Record<string, unknown>[] = [
 			{
@@ -600,9 +612,11 @@ export const sendPushoverNotification = async (
 	title: string,
 	message: string,
 ) => {
+	const apiToken = assertDecrypted(connection.apiToken, "Pushover API token");
+	const userKey = assertDecrypted(connection.userKey, "Pushover user key");
 	const formData = new URLSearchParams();
-	formData.append("token", connection.apiToken);
-	formData.append("user", connection.userKey);
+	formData.append("token", apiToken);
+	formData.append("user", userKey);
 	formData.append("title", title);
 	formData.append("message", message);
 	formData.append("priority", connection.priority?.toString() || "0");

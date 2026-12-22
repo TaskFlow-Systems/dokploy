@@ -1,5 +1,6 @@
 import type http from "node:http";
 import { findServerById, IS_CLOUD, validateRequest } from "@dokploy/server";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { resolveServerDestinationHost } from "@dokploy/server/utils/servers/destination";
 import { Client } from "ssh2";
 import { WebSocketServer } from "ws";
@@ -151,6 +152,10 @@ export const setupDockerContainerLogsWebSocketServer = (
 					ws.close();
 					return;
 				}
+				const privateKey = assertDecrypted(
+					server.sshKey?.privateKey,
+					"SSH private key",
+				);
 				const host = await resolveServerDestinationHost(server);
 
 				if (ws.readyState !== ws.OPEN) {
@@ -205,7 +210,7 @@ export const setupDockerContainerLogsWebSocketServer = (
 						host,
 						port: server.port,
 						username: server.username,
-						privateKey: server.sshKey?.privateKey,
+						privateKey,
 					});
 				ws.on("close", () => {
 					client.end();

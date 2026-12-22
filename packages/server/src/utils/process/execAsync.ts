@@ -2,9 +2,10 @@ import { exec, execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 import util from "node:util";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { findServerById } from "@dokploy/server/services/server";
 import { resolveServerDestinationHost } from "@dokploy/server/utils/servers/destination";
-import { Client, type SFTPWrapper, utils } from "ssh2";
+import ssh2, { Client, type SFTPWrapper } from "ssh2";
 import { ExecError } from "./ExecError";
 import { SSH_KEEPALIVE } from "./ssh-keepalive";
 
@@ -433,6 +434,10 @@ export const execAsyncRemote = async (
 	if (!serverId) return { stdout: "", stderr: "" };
 	const server = await findServerById(serverId);
 	if (!server.sshKeyId) throw new Error("No SSH key available for this server");
+	const privateKey = assertDecrypted(
+		server.sshKey?.privateKey,
+		"SSH private key",
+	);
 	const host = await resolveServerDestinationHost(server);
 
 	let stdout = "";
@@ -574,7 +579,7 @@ export const execAsyncRemote = async (
 				host,
 				port: server.port,
 				username: server.username,
-				privateKey: server.sshKey?.privateKey,
+				privateKey,
 				timeout: 99999,
 				...SSH_KEEPALIVE,
 			});
@@ -592,7 +597,7 @@ const replaceRemoteFile = (
 	remotePath: string,
 	callback: (err?: Error | null) => void,
 ) => {
-	const { FAILURE, OP_UNSUPPORTED } = utils.sftp.STATUS_CODE;
+	const { FAILURE, OP_UNSUPPORTED } = ssh2.utils.sftp.STATUS_CODE;
 	const fallbackRename = () => {
 		sftp.rename(tmpPath, remotePath, (renameErr) => {
 			if (!renameErr) {
@@ -639,6 +644,10 @@ export const writeFileRemote = async (
 ): Promise<void> => {
 	const server = await findServerById(serverId);
 	if (!server.sshKeyId) throw new Error("No SSH key available for this server");
+	const privateKey = assertDecrypted(
+		server.sshKey?.privateKey,
+		"SSH private key",
+	);
 	const mode = options?.mode ?? 0o600;
 
 	return new Promise((resolve, reject) => {
@@ -724,7 +733,7 @@ export const writeFileRemote = async (
 				host: server.ipAddress,
 				port: server.port,
 				username: server.username,
-				privateKey: server.sshKey?.privateKey,
+				privateKey,
 				timeout: 99999,
 				...SSH_KEEPALIVE,
 			});

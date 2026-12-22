@@ -533,7 +533,6 @@ describe("settings Docker server boundary", () => {
 		await expect(createCaller().updateServer()).resolves.toBe(true);
 
 		expect(mocks.getAgentHitsUpdateCommand).toHaveBeenCalledWith(
-			packageInfo.version,
 			"off_v0.29.8/Fork_159+next",
 			"v0.30.0",
 			undefined,
@@ -612,7 +611,6 @@ describe("settings Docker server boundary", () => {
 		);
 
 		expect(mocks.getAgentHitsUpdateCommand).toHaveBeenCalledWith(
-			packageInfo.version,
 			"off_v0.29.8/Fork_159+next",
 			"v0.30.0",
 			4,

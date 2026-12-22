@@ -4,10 +4,12 @@ import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { IS_CLOUD, paths } from "@dokploy/server/constants";
+import { betterAuthSecret } from "@dokploy/server/lib/auth-secret";
 import {
 	ENCRYPTION_KEY_BACKUP_FILE,
 	exportEncryptionKeys,
 } from "@dokploy/server/lib/encryption";
+import { encryptionSecret } from "@dokploy/server/lib/encryption-secret";
 import type { BackupSchedule } from "@dokploy/server/services/backup";
 import {
 	createDeploymentBackup,
@@ -31,6 +33,9 @@ import {
 	getRcloneS3Destination,
 	normalizeS3Path,
 } from "./utils";
+
+const AUTH_SECRET_BACKUP_FILE = "auth-secret";
+const ENCRYPTION_SECRET_BACKUP_FILE = "encryption-secret";
 
 function formatBytes(bytes?: number) {
 	if (bytes === undefined) return "Unknown size";
@@ -120,6 +125,7 @@ export const runWebServerBackup = async (backup: BackupSchedule) => {
 
 			writeStream.write("Copied filesystem to temp directory\n");
 
+			const rootSecretFiles: string[] = [];
 			if (backup.includeEncryptionKey && isEncrypted) {
 				// Restoring the filesystem places this file at BASE_PATH, where
 				// the encryption keyring picks it up as a decryption fallback.
@@ -128,17 +134,50 @@ export const runWebServerBackup = async (backup: BackupSchedule) => {
 					exportEncryptionKeys(),
 					{ mode: 0o600 },
 				);
-				writeStream.write("Included encryption key in backup\n");
+				// Keep raw secrets in the archive root (outside filesystem/) so
+				// restore never copies them into BASE_PATH while a move can extract them.
+				await writeFile(
+					join(tempDir, AUTH_SECRET_BACKUP_FILE),
+					betterAuthSecret,
+					{ mode: 0o600 },
+				);
+				rootSecretFiles.push(AUTH_SECRET_BACKUP_FILE);
+				if (encryptionSecret) {
+					await writeFile(
+						join(tempDir, ENCRYPTION_SECRET_BACKUP_FILE),
+						encryptionSecret,
+						{ mode: 0o600 },
+					);
+					rootSecretFiles.push(ENCRYPTION_SECRET_BACKUP_FILE);
+				}
+				writeStream.write(
+					"Included encryption key and auth secret in backup\n",
+				);
 			} else if (backup.includeEncryptionKey && !isEncrypted) {
 				writeStream.write(
-					"Skipped encryption key: destination has no age recipients configured\n",
+					"Skipped encryption key and auth secret: destination has no age recipients configured\n",
+				);
+			} else if (!backup.includeEncryptionKey && isEncrypted) {
+				writeStream.write(
+					"Skipped encryption key and auth secret: includeEncryptionKey is disabled\n",
 				);
 			}
 
-			await execAsync(
-				// Zip all .sql files since we created more than one
-				`cd ${tempDir} && zip -r ${backupFileName} *.sql filesystem/ > /dev/null 2>&1`,
-			);
+			const zipTargets = ["*.sql", "filesystem/", ...rootSecretFiles].join(" ");
+			try {
+				await execAsync(
+					// Zip all .sql files since we created more than one
+					`cd ${tempDir} && zip -r ${backupFileName} ${zipTargets} > /dev/null 2>&1`,
+				);
+			} finally {
+				if (rootSecretFiles.length > 0) {
+					await Promise.all(
+						rootSecretFiles.map((file) =>
+							rm(join(tempDir, file), { force: true }),
+						),
+					);
+				}
+			}
 
 			writeStream.write("Zipped database and filesystem\n");
 

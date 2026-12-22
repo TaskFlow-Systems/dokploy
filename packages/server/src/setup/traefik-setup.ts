@@ -14,6 +14,7 @@ import type {
 } from "dockerode";
 import { stringify } from "yaml";
 import { paths } from "../constants";
+import { DOKPLOY_PANEL_PORT } from "../constants/panel-port";
 import { findServerById } from "../services/server";
 import { writeSecretFileSync } from "../utils/filesystem/secret-file";
 import { sleep } from "../utils/process/execAsync";
@@ -1135,7 +1136,7 @@ export const createDefaultServerTraefikConfig = () => {
 	}
 
 	const appName = "dokploy";
-	const serviceURLDefault = `http://${appName}:${process.env.PORT || 3000}`;
+	const serviceURLDefault = `http://${appName}:${DOKPLOY_PANEL_PORT}`;
 	const config: FileConfig = {
 		http: {
 			// Traefik rejects an empty `routers: {}` and then loads none of the dynamic files.

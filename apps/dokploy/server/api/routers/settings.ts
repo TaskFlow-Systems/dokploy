@@ -32,6 +32,7 @@ import {
 	getDokployImages,
 	getDokployImageTag,
 	getDokployVersionData,
+	getEncryptionCheckSummary,
 	getLogCleanupStatus,
 	getOfficialUpdateCommand,
 	getOfficialUpdateImage,
@@ -194,7 +195,10 @@ export const settingsRouter = createTRPCRouter({
 		if (IS_CLOUD) {
 			return { steps: [] };
 		}
-		return getStartupStatus();
+		const encryption = getEncryptionCheckSummary();
+		return encryption
+			? { ...getStartupStatus(), encryption }
+			: getStartupStatus();
 	}),
 	reloadServer: adminProcedure.mutation(async ({ ctx }) => {
 		if (IS_CLOUD) {
@@ -997,7 +1001,6 @@ export const settingsRouter = createTRPCRouter({
 				const started = startServerUpdate(
 					data.updateSource === "agenthits"
 						? getAgentHitsUpdateCommand(
-								packageInfo.version,
 								data.latestVersion,
 								data.latestOfficialVersion,
 								keepImages,

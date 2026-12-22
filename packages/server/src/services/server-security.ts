@@ -3,6 +3,7 @@ import { quote } from "shell-quote";
 import ssh2 from "ssh2";
 import { z } from "zod";
 import { IS_CLOUD } from "../constants";
+import { assertDecrypted } from "../lib/encryption";
 import { ExecError } from "../utils/process/ExecError";
 import { execAsyncRemote } from "../utils/process/execAsync";
 import { findServerById } from "./server";
@@ -542,7 +543,8 @@ export const getDokployKeyFingerprint = (sshKey: {
 	privateKey: string;
 	publicKey: string;
 }) => {
-	const parsed = ssh2.utils.parseKey(sshKey.privateKey);
+	const privateKey = assertDecrypted(sshKey.privateKey, "SSH private key");
+	const parsed = ssh2.utils.parseKey(privateKey);
 	const key = Array.isArray(parsed) ? parsed[0] : parsed;
 	if (key && !(key instanceof Error)) {
 		return toFingerprint(key.getPublicSSH());

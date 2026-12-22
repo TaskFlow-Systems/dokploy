@@ -39,7 +39,7 @@ Bun?.plugin({
 	name: "remote-docker-stubs",
 	setup(build) {
 		build.module("@dokploy/server/constants", () => ({
-			exports: { docker: {} },
+			exports: { docker: {}, paths: () => ({ BASE_PATH: "/nonexistent" }) },
 			loader: "object",
 		}));
 		build.module("@dokploy/server/services/server", () => ({

@@ -21,6 +21,7 @@ import {
 	updateMongoById,
 } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	addNewService,
 	assertNoTraefikLabels,
@@ -174,7 +175,7 @@ export const mongoRouter = createTRPCRouter({
 			);
 
 			return {
-				env: mongo.env ?? "",
+				env: assertDecrypted(mongo.env ?? "", "MongoDB environment variables"),
 			};
 		}),
 	revealCredentials: protectedProcedure

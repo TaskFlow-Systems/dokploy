@@ -74,6 +74,12 @@ describe("install-agenthits.sh defaults", () => {
 			pinIn(installer, /RCLONE_VERSION="\$\{RCLONE_VERSION:-([^}]+)\}"/),
 		).toBe(PINNED_VERSIONS.rclone);
 	});
+	it("leaves DOKPLOY_OFFICIAL_VERSION empty by default", () => {
+		expect(installer).toContain(
+			'DOKPLOY_OFFICIAL_VERSION="${DOKPLOY_OFFICIAL_VERSION:-}"',
+		);
+		expect(installer).not.toContain("v0.29.8");
+	});
 });
 
 describe("update.sh defaults", () => {
@@ -83,6 +89,12 @@ describe("update.sh defaults", () => {
 		expect(
 			pinIn(updateScript, /DOCKER_VERSION="\$\{DOCKER_VERSION:-([^}]+)\}"/),
 		).toBe(PINNED_VERSIONS.docker);
+	});
+	it("leaves DOKPLOY_OFFICIAL_VERSION empty by default", () => {
+		expect(updateScript).toContain(
+			'DOKPLOY_OFFICIAL_VERSION="${DOKPLOY_OFFICIAL_VERSION_OVERRIDE:-}"',
+		);
+		expect(updateScript).not.toContain("v0.29.8");
 	});
 });
 
@@ -137,6 +149,11 @@ describe("Dockerfile", () => {
 		expect(pinIn(dockerfile, /buildpacksio\/pack:(\S+) /)).toBe(
 			PINNED_VERSIONS.buildpacks,
 		);
+	});
+	it("sets neutral defaults for Dokploy version ARGs without v0.29.8", () => {
+		expect(dockerfile).toMatch(/^ARG DOKPLOY_OFFICIAL_VERSION=$/m);
+		expect(dockerfile).toMatch(/^ARG DOKPLOY_FORK_VERSION=Fork_local$/m);
+		expect(dockerfile).not.toContain("v0.29.8");
 	});
 });
 

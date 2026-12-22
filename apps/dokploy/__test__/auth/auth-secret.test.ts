@@ -8,6 +8,11 @@ const importAuthSecret = async () => {
 	return await import("@dokploy/server/lib/auth-secret");
 };
 
+const importEncryptionSecret = async () => {
+	vi.resetModules();
+	return await import("@dokploy/server/lib/encryption-secret");
+};
+
 describe("betterAuthSecret", () => {
 	beforeEach(() => {
 		vi.restoreAllMocks();
@@ -113,6 +118,25 @@ describe("betterAuthSecret", () => {
 		expect(betterAuthSecret).not.toBe("better-auth-secret-123456789");
 	});
 
+	it("rejects an empty or whitespace-only BETTER_AUTH_SECRET_FILE", async () => {
+		vi.stubEnv("NODE_ENV", "production");
+		const dir = await mkdtemp(path.join(tmpdir(), "dokploy-auth-secret-"));
+		const emptyPath = path.join(dir, "empty");
+		const whitespacePath = path.join(dir, "whitespace");
+		await writeFile(emptyPath, "");
+		await writeFile(whitespacePath, "  \r\n\t \n");
+
+		try {
+			vi.stubEnv("BETTER_AUTH_SECRET_FILE", emptyPath);
+			await expect(importAuthSecret()).rejects.toThrow(/empty/i);
+
+			vi.stubEnv("BETTER_AUTH_SECRET_FILE", whitespacePath);
+			await expect(importAuthSecret()).rejects.toThrow(/empty/i);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("allows local development bootstrap without a configured secret", async () => {
 		vi.stubEnv("NODE_ENV", "development");
 		vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -124,5 +148,52 @@ describe("betterAuthSecret", () => {
 		expect(console.warn).toHaveBeenCalledWith(
 			expect.stringContaining("[DEVELOPMENT AUTH CONFIG]"),
 		);
+	});
+});
+
+describe("encryptionSecret", () => {
+	beforeEach(() => {
+		vi.restoreAllMocks();
+		vi.unstubAllEnvs();
+		vi.stubEnv("ENCRYPTION_KEY", "");
+		vi.stubEnv("ENCRYPTION_KEY_FILE", "");
+		vi.stubEnv("POSTGRES_PASSWORD", "test-postgres-password-000000000000");
+	});
+
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	it("reads and trims ENCRYPTION_KEY_FILE when configured", async () => {
+		const dir = await mkdtemp(path.join(tmpdir(), "dokploy-enc-secret-"));
+		const secretPath = path.join(dir, "encryption-key");
+		await writeFile(secretPath, "  file-encryption-secret-000000000000\r\n");
+		vi.stubEnv("ENCRYPTION_KEY_FILE", secretPath);
+
+		try {
+			await expect(importEncryptionSecret()).resolves.toMatchObject({
+				encryptionSecret: "file-encryption-secret-000000000000",
+			});
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("rejects an empty or whitespace-only ENCRYPTION_KEY_FILE", async () => {
+		const dir = await mkdtemp(path.join(tmpdir(), "dokploy-enc-secret-"));
+		const emptyPath = path.join(dir, "empty");
+		const whitespacePath = path.join(dir, "whitespace");
+		await writeFile(emptyPath, "");
+		await writeFile(whitespacePath, " \r\n\t ");
+
+		try {
+			vi.stubEnv("ENCRYPTION_KEY_FILE", emptyPath);
+			await expect(importEncryptionSecret()).rejects.toThrow(/empty/i);
+
+			vi.stubEnv("ENCRYPTION_KEY_FILE", whitespacePath);
+			await expect(importEncryptionSecret()).rejects.toThrow(/empty/i);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
 	});
 });

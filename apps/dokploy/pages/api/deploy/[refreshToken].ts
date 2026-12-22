@@ -6,6 +6,7 @@ import {
 	shouldDeploy,
 } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	getEffectiveDeploymentFreeze,
 	recordSkippedEffectiveDeploymentFreeze,
@@ -15,6 +16,7 @@ import {
 	formatDeployFrozenWebhookMessage,
 } from "@dokploy/server/utils/deployments/deploy-freeze-shared";
 import { Webhooks } from "@octokit/webhooks";
+import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { applications } from "@/server/db/schema";
@@ -205,6 +207,7 @@ export const isProviderDeployWebhookAuthenticated = async (
 		provider === "soft-serve" ||
 		providers.service?.sourceType === "git"
 	) {
+		assertDecrypted(serviceSecret, "Deploy webhook secret");
 		// No provider row to take a secret from: only the service's own secret
 		// can prove the sender, and without one the request stays refused.
 		return (
@@ -256,8 +259,17 @@ export const rejectUnauthenticatedProviderDeployWebhook = async (
 	res: NextApiResponse,
 	providers: DeployWebhookProviderCredentials,
 ) => {
-	if (await isProviderDeployWebhookAuthenticated(req, providers)) {
-		return false;
+	try {
+		if (await isProviderDeployWebhookAuthenticated(req, providers)) {
+			return false;
+		}
+	} catch (error) {
+		if (error instanceof TRPCError && error.code === "PRECONDITION_FAILED") {
+			logWebhookError("Webhook secret could not be decrypted:", error);
+			res.status(412).json({ message: error.message });
+			return true;
+		}
+		throw error;
 	}
 
 	res.status(401).json({ message: "Invalid webhook signature" });

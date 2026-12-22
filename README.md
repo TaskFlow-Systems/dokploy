@@ -23,7 +23,7 @@ ghcr.io/agenthits/dokploy:agenthits-dev
 Dashboard показывает две версии:
 
 ```text
-Official: v0.29.8
+Official: vX.Y.Z
 Fork: agenthits-vX.Y.Z
 ```
 
@@ -141,7 +141,7 @@ ghcr.io/agenthits/dokploy:agenthits-dev
 The dashboard shows two versions:
 
 ```text
-Official: v0.29.8
+Official: vX.Y.Z
 Fork: agenthits-vX.Y.Z
 ```
 

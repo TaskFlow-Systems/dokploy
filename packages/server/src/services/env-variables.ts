@@ -17,7 +17,7 @@ import {
 	projects,
 	redis,
 } from "@dokploy/server/db/schema";
-import { isEncrypted } from "@dokploy/server/lib/encryption";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
@@ -255,14 +255,7 @@ const readEnvText = async (
 	const text = typeof row.text === "string" ? row.text : "";
 	// The column read falls back to the ciphertext when it cannot be decrypted;
 	// editing that would store the new variables next to it in plain text.
-	if (isEncrypted(text)) {
-		throw new TRPCError({
-			code: "PRECONDITION_FAILED",
-			message: `The stored ${target.field} of this ${target.scope} cannot be decrypted, so it cannot be read or edited`,
-		});
-	}
-
-	return text;
+	return assertDecrypted(text, `${target.scope} ${target.field}`);
 };
 
 const writeEnvText = async (

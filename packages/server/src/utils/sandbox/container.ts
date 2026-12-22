@@ -1,3 +1,4 @@
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import type Dockerode from "dockerode";
 
 export const SANDBOX_LABEL = "dokploy.sandbox";
@@ -80,6 +81,7 @@ export const buildSandboxLifetimeCommand = (
 
 export const parseSandboxEnvVars = (envVars?: string | null): string[] => {
 	if (!envVars) return [];
+	assertDecrypted(envVars, "Sandbox environment variables");
 	return envVars
 		.split("\n")
 		.map((line) => line.trim())

@@ -378,6 +378,26 @@ describe.each(targets)(
 			// the service secret is not a GitHub App secret
 			expect(response.status).toHaveBeenCalledWith(401);
 		});
+
+		it("answers 412 with a clear error when the stored webhook secret cannot be decrypted", async () => {
+			const unreadable = "enc:v1:dW5yZWFkYWJsZS1jaXBoZXJ0ZXh0LXRlc3Q=";
+			target.mock.mockResolvedValue(
+				target.service({ webhookSecret: unreadable }),
+			);
+			const raw = pushBody("main");
+			const response = createResponse();
+
+			await target.handler(
+				streamRequest(raw, formats[3]!.headers(raw)),
+				response,
+			);
+
+			expect(response.status).toHaveBeenCalledWith(412);
+			expect(response.json).toHaveBeenCalledWith({
+				message: expect.stringContaining("could not be decrypted"),
+			});
+			expect(queueMocks.add).not.toHaveBeenCalled();
+		});
 	},
 );
 

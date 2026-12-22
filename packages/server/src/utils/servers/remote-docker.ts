@@ -1,5 +1,6 @@
 import type http from "node:http";
 import { docker } from "@dokploy/server/constants";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { findServerById } from "@dokploy/server/services/server";
 import Dockerode from "dockerode";
 import { SSH_KEEPALIVE } from "../process/ssh-keepalive";
@@ -19,6 +20,10 @@ export const getRemoteDocker = async (
 	if (!server.sshKeyId) {
 		throw new Error("No SSH key available for this server");
 	}
+	const privateKey = assertDecrypted(
+		server.sshKey?.privateKey,
+		"SSH private key",
+	);
 	const host = await resolveServerDestinationHost(server);
 	const dockerOptions: Dockerode.DockerOptions & { agent: http.Agent } = {
 		host,
@@ -29,7 +34,7 @@ export const getRemoteDocker = async (
 				host,
 				port: server.port,
 				username: server.username,
-				privateKey: server.sshKey?.privateKey ?? undefined,
+				privateKey: privateKey ?? undefined,
 				...SSH_KEEPALIVE,
 			},
 			options?.timeoutMs,

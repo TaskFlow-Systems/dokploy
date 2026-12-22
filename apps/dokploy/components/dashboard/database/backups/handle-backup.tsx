@@ -298,16 +298,6 @@ export const HandleBackup = ({
 		});
 	}, [form, form.reset, backupId, backup]);
 
-	useEffect(() => {
-		if (
-			selectedDestination &&
-			!destinationHasAgeEncryption &&
-			form.getValues("includeEncryptionKey")
-		) {
-			form.setValue("includeEncryptionKey", false);
-		}
-	}, [selectedDestination, destinationHasAgeEncryption, form]);
-
 	const onSubmit = async (data: z.infer<typeof Schema>) => {
 		const getDatabaseId =
 			backupType === "compose"
@@ -346,9 +336,7 @@ export const HandleBackup = ({
 			customName: data.customName ?? "",
 			schedule: data.schedule,
 			enabled: data.enabled,
-			includeEncryptionKey: destinationHasAgeEncryption
-				? data.includeEncryptionKey
-				: false,
+			includeEncryptionKey: data.includeEncryptionKey,
 			database: data.database,
 			keepLatestCount: data.keepLatestCount ?? null,
 			databaseType: data.databaseType || databaseType,
@@ -751,26 +739,21 @@ export const HandleBackup = ({
 									render={({ field }) => (
 										<FormItem className="flex flex-row items-center justify-between rounded-lg border p-3 ">
 											<div className="space-y-0.5">
-												<FormLabel>Include encryption key</FormLabel>
+												<FormLabel>
+													Include encryption key and auth secret
+												</FormLabel>
 												<FormDescription>
-													Stores the encryption key inside the backup so
-													environment variables can be restored on a new server.
+													Stores the encryption key and auth secret inside the
+													backup so encrypted secrets, 2FA, and sessions can be
+													restored on a new server.
 													{selectedDestination && !destinationHasAgeEncryption
-														? " Requires age encryption recipients on the destination; the key is skipped for unencrypted backups."
+														? " Requires age encryption recipients on the destination; skipped while backups are unencrypted."
 														: " Only included when the destination is encrypted with age."}
 												</FormDescription>
 											</div>
 											<FormControl>
 												<Switch
-													checked={
-														selectedDestination && !destinationHasAgeEncryption
-															? false
-															: field.value
-													}
-													disabled={
-														Boolean(selectedDestination) &&
-														!destinationHasAgeEncryption
-													}
+													checked={field.value}
 													onCheckedChange={field.onChange}
 												/>
 											</FormControl>
