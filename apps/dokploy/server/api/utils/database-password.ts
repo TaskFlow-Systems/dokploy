@@ -49,10 +49,17 @@ export const buildMysqlPasswordChangeCommand = ({
 	password: string;
 }) => {
 	const safeTargetUser = assertSafeDatabaseIdentifier(targetUser);
-	const sql = `ALTER USER ${quoteSqlLiteral(safeTargetUser)}@'%' IDENTIFIED BY ${quoteSqlLiteral(password)}; FLUSH PRIVILEGES;`;
+	const quotedPassword = quoteSqlLiteral(password);
+	// The images create 'root'@'%' and 'root'@'localhost'; clients inside the
+	// container, backups included, log in as the second one.
+	const sql =
+		safeTargetUser === "root"
+			? `ALTER USER IF EXISTS 'root'@'%' IDENTIFIED BY ${quotedPassword}, 'root'@'localhost' IDENTIFIED BY ${quotedPassword}; FLUSH PRIVILEGES;`
+			: `ALTER USER ${quoteSqlLiteral(safeTargetUser)}@'%' IDENTIFIED BY ${quotedPassword}; FLUSH PRIVILEGES;`;
 	// A failed command's text is returned in the error; there the root password
-	// only appears as an env assignment, which redactSensitiveText masks.
-	const clientCommand = `${client} -u root -p"$DOKPLOY_DB_PASSWORD" -e ${quoteShellArg(sql)}`;
+	// only appears as an env assignment, which redactSensitiveText masks. TCP
+	// reaches 'root'@'%' when an earlier version changed only that account.
+	const clientCommand = `if ${client} -u root -p"$DOKPLOY_DB_PASSWORD" -e "SELECT 1" >/dev/null 2>&1; then set --; else set -- -h 127.0.0.1; fi; ${client} "$@" -u root -p"$DOKPLOY_DB_PASSWORD" -e ${quoteShellArg(sql)}`;
 	return `docker exec -e DOKPLOY_DB_PASSWORD=${quoteShellArg(databaseRootPassword)} "$CONTAINER_ID" sh -c ${quoteShellArg(clientCommand)}`;
 };
 
