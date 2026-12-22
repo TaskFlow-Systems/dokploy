@@ -7,8 +7,10 @@ const PQ_RECIPIENT =
 	"age1pq1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq";
 
 const mocks = vi.hoisted(() => ({
+	betterAuthSecret: "mock-auth-secret-value-for-backup-test",
 	createDeploymentBackup: vi.fn(),
 	encryptFileWithAge: vi.fn(),
+	encryptionSecret: undefined as string | undefined,
 	execAsync: vi.fn(),
 	exportEncryptionKeys: vi.fn(),
 	findDestinationById: vi.fn(),
@@ -20,6 +22,18 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@dokploy/server/constants", () => ({
 	IS_CLOUD: false,
 	paths: mocks.paths,
+}));
+
+vi.mock("@dokploy/server/lib/auth-secret", () => ({
+	get betterAuthSecret() {
+		return mocks.betterAuthSecret;
+	},
+}));
+
+vi.mock("@dokploy/server/lib/encryption-secret", () => ({
+	get encryptionSecret() {
+		return mocks.encryptionSecret;
+	},
 }));
 
 vi.mock("@dokploy/server/lib/encryption", () => ({
@@ -85,6 +99,8 @@ const baseBackup = {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	mocks.betterAuthSecret = "mock-auth-secret-value-for-backup-test";
+	mocks.encryptionSecret = undefined;
 	logDir = mkdtempSync(path.join(tmpdir(), "ws-backup-key-test-"));
 	logPath = path.join(logDir, "backup.log");
 	mocks.createDeploymentBackup.mockResolvedValue({
@@ -213,5 +229,203 @@ describe("web-server backup encryption key policy and plaintext cleanup", () => 
 			.map(([cmd]) => String(cmd))
 			.find((cmd) => cmd.includes("rclone copyto"));
 		expect(uploadCmd?.replace(/\\/g, "")).not.toContain(".zip.age");
+	});
+
+	it("writes auth-secret (0600) in archive root outside filesystem/, omits encryption-secret when unset, and deletes it before age encryption and upload", async () => {
+		const { existsSync, mkdirSync, statSync } = await import("node:fs");
+		let capturedTempDir = "";
+		let zipCommand = "";
+		let authSecretInRoot = false;
+		let authSecretMode = 0;
+		let authSecretContent = "";
+		let authSecretInFilesystem = true;
+		let encryptionSecretInRoot = true;
+		let authSecretRemovedBeforeAge = false;
+		let authSecretRemovedBeforeUpload = false;
+
+		mocks.execAsync.mockImplementation(async (command: string) => {
+			if (command.startsWith("mkdir -p ")) {
+				const fsDir = command.slice("mkdir -p ".length).trim();
+				capturedTempDir = path.dirname(fsDir);
+				mkdirSync(fsDir, { recursive: true });
+				return { stdout: "", stderr: "" };
+			}
+			if (command.includes("docker ps")) {
+				return { stdout: "pg-container-1\n", stderr: "" };
+			}
+			if (command.startsWith("docker cp ")) {
+				writeFileSync(path.join(capturedTempDir, "database.sql"), "SQLDUMP");
+				return { stdout: "", stderr: "" };
+			}
+			if (command.includes("zip -r ")) {
+				zipCommand = command;
+				const rootAuthPath = path.join(capturedTempDir, "auth-secret");
+				authSecretInRoot = existsSync(rootAuthPath);
+				if (authSecretInRoot) {
+					authSecretMode = statSync(rootAuthPath).mode & 0o777;
+					authSecretContent = readFileSync(rootAuthPath, "utf8");
+				}
+				authSecretInFilesystem = existsSync(
+					path.join(capturedTempDir, "filesystem", "auth-secret"),
+				);
+				encryptionSecretInRoot = existsSync(
+					path.join(capturedTempDir, "encryption-secret"),
+				);
+				const match = command.match(/zip -r (\S+)/);
+				if (match?.[1]) {
+					writeFileSync(path.join(capturedTempDir, match[1]), "ZIPDATA");
+				}
+				return { stdout: "", stderr: "" };
+			}
+			if (command.includes("rclone copyto")) {
+				authSecretRemovedBeforeUpload = !existsSync(
+					path.join(capturedTempDir, "auth-secret"),
+				);
+				return { stdout: "", stderr: "" };
+			}
+			return { stdout: "", stderr: "" };
+		});
+
+		mocks.encryptFileWithAge.mockImplementation(
+			async (_inputPath: string, outputPath: string) => {
+				authSecretRemovedBeforeAge = !existsSync(
+					path.join(capturedTempDir, "auth-secret"),
+				);
+				writeFileSync(outputPath, "AGE_CIPHERTEXT");
+			},
+		);
+
+		await runWebServerBackup(baseBackup as never);
+
+		expect(authSecretInRoot).toBe(true);
+		expect(authSecretMode).toBe(0o600);
+		expect(authSecretContent).toBe(mocks.betterAuthSecret);
+		expect(authSecretInFilesystem).toBe(false);
+		expect(encryptionSecretInRoot).toBe(false);
+		expect(zipCommand).toContain("auth-secret");
+		expect(zipCommand).not.toContain("encryption-secret");
+		expect(authSecretRemovedBeforeAge).toBe(true);
+		expect(authSecretRemovedBeforeUpload).toBe(true);
+
+		const logContent = readFileSync(logPath, "utf8");
+		expect(logContent).not.toContain(mocks.betterAuthSecret);
+	});
+
+	it("writes encryption-secret (0600) alongside auth-secret when configured and deletes both even when zip fails", async () => {
+		const { existsSync, mkdirSync, statSync } = await import("node:fs");
+		mocks.encryptionSecret = "mock-separate-encryption-secret-value";
+		let capturedTempDir = "";
+		let zipCommand = "";
+		let encSecretMode = 0;
+		let encSecretContent = "";
+		let encSecretInFilesystem = true;
+
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		mocks.execAsync.mockImplementation(async (command: string) => {
+			if (command.startsWith("mkdir -p ")) {
+				const fsDir = command.slice("mkdir -p ".length).trim();
+				capturedTempDir = path.dirname(fsDir);
+				mkdirSync(fsDir, { recursive: true });
+				return { stdout: "", stderr: "" };
+			}
+			if (command.includes("docker ps")) {
+				return { stdout: "pg-container-1\n", stderr: "" };
+			}
+			if (command.startsWith("docker cp ")) {
+				writeFileSync(path.join(capturedTempDir, "database.sql"), "SQLDUMP");
+				return { stdout: "", stderr: "" };
+			}
+			if (command.includes("zip -r ")) {
+				zipCommand = command;
+				const encPath = path.join(capturedTempDir, "encryption-secret");
+				if (existsSync(encPath)) {
+					encSecretMode = statSync(encPath).mode & 0o777;
+					encSecretContent = readFileSync(encPath, "utf8");
+				}
+				encSecretInFilesystem = existsSync(
+					path.join(capturedTempDir, "filesystem", "encryption-secret"),
+				);
+				throw new Error("zip failed");
+			}
+			return { stdout: "", stderr: "" };
+		});
+
+		await expect(runWebServerBackup(baseBackup as never)).rejects.toThrow(
+			"zip failed",
+		);
+
+		expect(encSecretMode).toBe(0o600);
+		expect(encSecretContent).toBe(mocks.encryptionSecret);
+		expect(encSecretInFilesystem).toBe(false);
+		expect(zipCommand).toContain("auth-secret");
+		expect(zipCommand).toContain("encryption-secret");
+		expect(existsSync(path.join(capturedTempDir, "auth-secret"))).toBe(false);
+		expect(existsSync(path.join(capturedTempDir, "encryption-secret"))).toBe(
+			false,
+		);
+
+		const logContent = readFileSync(logPath, "utf8");
+		expect(logContent).not.toContain(mocks.betterAuthSecret);
+		expect(logContent).not.toContain(mocks.encryptionSecret);
+	});
+
+	it("skips encryption.key and root secrets and logs clearly when age is enabled but includeEncryptionKey is false", async () => {
+		const { existsSync, mkdirSync } = await import("node:fs");
+		mocks.encryptionSecret = "mock-separate-encryption-secret-value";
+		let capturedTempDir = "";
+		let zipCommand = "";
+		let anySecretWritten = true;
+
+		mocks.execAsync.mockImplementation(async (command: string) => {
+			if (command.startsWith("mkdir -p ")) {
+				const fsDir = command.slice("mkdir -p ".length).trim();
+				capturedTempDir = path.dirname(fsDir);
+				mkdirSync(fsDir, { recursive: true });
+				return { stdout: "", stderr: "" };
+			}
+			if (command.includes("docker ps")) {
+				return { stdout: "pg-container-1\n", stderr: "" };
+			}
+			if (command.startsWith("docker cp ")) {
+				writeFileSync(path.join(capturedTempDir, "database.sql"), "SQLDUMP");
+				return { stdout: "", stderr: "" };
+			}
+			if (command.includes("zip -r ")) {
+				zipCommand = command;
+				anySecretWritten =
+					existsSync(
+						path.join(capturedTempDir, "filesystem", "encryption.key"),
+					) ||
+					existsSync(path.join(capturedTempDir, "auth-secret")) ||
+					existsSync(path.join(capturedTempDir, "encryption-secret"));
+				const match = command.match(/zip -r (\S+)/);
+				if (match?.[1]) {
+					writeFileSync(path.join(capturedTempDir, match[1]), "ZIPDATA");
+				}
+				return { stdout: "", stderr: "" };
+			}
+			return { stdout: "", stderr: "" };
+		});
+
+		mocks.encryptFileWithAge.mockImplementation(
+			async (_inputPath: string, outputPath: string) => {
+				writeFileSync(outputPath, "AGE_CIPHERTEXT");
+			},
+		);
+
+		await runWebServerBackup({
+			...baseBackup,
+			includeEncryptionKey: false,
+		} as never);
+
+		expect(anySecretWritten).toBe(false);
+		expect(mocks.exportEncryptionKeys).not.toHaveBeenCalled();
+		expect(zipCommand).not.toContain("auth-secret");
+		expect(zipCommand).not.toContain("encryption-secret");
+
+		const logContent = readFileSync(logPath, "utf8");
+		expect(logContent).toContain(
+			"Skipped encryption key and auth secret: includeEncryptionKey is disabled",
+		);
 	});
 });
