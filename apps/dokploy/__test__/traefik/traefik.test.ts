@@ -1,5 +1,5 @@
 import type { ApplicationNested, Domain, Redirect } from "@dokploy/server";
-import { createRouterConfig } from "@dokploy/server";
+import { createRouterConfig, createServiceConfig } from "@dokploy/server";
 import { expect, test } from "vitest";
 
 const baseApp: ApplicationNested = {
@@ -537,4 +537,19 @@ test("Subdomain with Russian IDN TLD converts non-ASCII part to punycode", async
 	// app stays ASCII, тест.рф becomes xn--e1aybc.xn--p1ai
 	expect(router.rule).toContain("Host(`app.xn--e1aybc.xn--p1ai`)");
 	expect(router.rule).not.toContain("тест.рф");
+});
+
+test("createServiceConfig falls back to port 80 when domain.port is null", () => {
+	expect(createServiceConfig("my-app", { ...baseDomain, port: null })).toEqual({
+		loadBalancer: {
+			servers: [{ url: "http://my-app:80" }],
+			passHostHeader: true,
+		},
+	});
+	expect(createServiceConfig("my-app", { ...baseDomain, port: 4000 })).toEqual({
+		loadBalancer: {
+			servers: [{ url: "http://my-app:4000" }],
+			passHostHeader: true,
+		},
+	});
 });

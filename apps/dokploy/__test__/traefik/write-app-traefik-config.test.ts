@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { SERVER_ACTION_TIMEOUT_MS } from "@dokploy/server/utils/servers/action-error";
 import { writeAppTraefikConfig } from "@dokploy/server/utils/traefik/application";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parse } from "yaml";
 
 const mocks = vi.hoisted(() => ({
 	execAsyncRemote: vi.fn(),
@@ -112,10 +114,34 @@ describe("writeAppTraefikConfig", () => {
 		);
 
 		expect(mocks.writeFileRemote).toHaveBeenCalledOnce();
-		const [serverId, remotePath, content] =
+		const [serverId, remotePath, content, options] =
 			mocks.writeFileRemote.mock.calls[0] ?? [];
 		expect(serverId).toBe("server-id");
 		expect(remotePath).toContain("with-domain-app.yml");
 		expect(content).toContain("with-domain-app-router-1");
+		expect(options).toMatchObject({ timeoutMs: SERVER_ACTION_TIMEOUT_MS });
+	});
+
+	it("keeps the file and strips empty http maps when tcp, udp, or tls sections exist", async () => {
+		const appName = "tcp-app";
+		const configPath = path.join(dynamicPath, `${appName}.yml`);
+
+		await writeAppTraefikConfig(
+			{
+				http: { routers: {}, services: {} },
+				tls: { options: { modern: { minVersion: "VersionTLS13" } } },
+			},
+			appName,
+		);
+
+		expect(fs.existsSync(configPath)).toBe(true);
+		const parsed = parse(fs.readFileSync(configPath, "utf8")) as Record<
+			string,
+			unknown
+		>;
+		expect(parsed.http).toBeUndefined();
+		expect(parsed.tls).toEqual({
+			options: { modern: { minVersion: "VersionTLS13" } },
+		});
 	});
 });

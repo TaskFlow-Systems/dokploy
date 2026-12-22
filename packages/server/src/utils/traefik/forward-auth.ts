@@ -8,15 +8,16 @@ import {
 import { eq, isNull } from "drizzle-orm";
 import type { ApplicationNested } from "../builders";
 import {
-	removeTraefikConfig,
 	removeTraefikConfigRemote,
+	removeTraefikConfigStrict,
+	withTraefikConfigLock,
 	writeTraefikConfig,
 	writeTraefikConfigRemote,
 } from "./application";
 import type { FileConfig } from "./file-types";
 import {
-	loadMiddlewares,
-	loadRemoteMiddlewares,
+	loadOrCreateMiddlewares,
+	removeMiddlewareKeys,
 	writeMiddleware,
 } from "./middleware";
 
@@ -36,17 +37,6 @@ export const forwardAuthMiddlewareName = (
 
 const proxyUrl = () =>
 	`http://${FORWARD_AUTH_SERVICE_NAME}:${FORWARD_AUTH_PORT}`;
-
-const loadOrEmptyMiddlewares = async (
-	serverId: string | null,
-): Promise<FileConfig> => {
-	if (serverId) return loadRemoteMiddlewares(serverId);
-	try {
-		return loadMiddlewares<FileConfig>();
-	} catch {
-		return { http: { middlewares: {} } };
-	}
-};
 
 const persistMiddlewares = async (
 	config: FileConfig,
@@ -127,18 +117,29 @@ export const createForwardAuthMiddleware = async (
 		return;
 	}
 	const { appName, serverId } = app;
-	const config = await loadOrEmptyMiddlewares(serverId);
-
-	config.http = config.http || {};
-	config.http.middlewares = config.http.middlewares || {};
-
 	const name = forwardAuthMiddlewareName(appName, domain.uniqueConfigKey);
-	Object.assign(
-		config.http.middlewares,
-		buildForwardAuthMiddlewares(name, authGate, app),
-	);
+	const entries = buildForwardAuthMiddlewares(name, authGate, app);
 
-	await persistMiddlewares(config, serverId);
+	await withTraefikConfigLock("middlewares", serverId, async () => {
+		const config = await loadOrCreateMiddlewares(serverId);
+
+		config.http = config.http || {};
+		config.http.middlewares = config.http.middlewares || {};
+
+		let changed = false;
+		for (const [key, value] of Object.entries(entries)) {
+			if (
+				JSON.stringify(config.http.middlewares[key]) !== JSON.stringify(value)
+			) {
+				config.http.middlewares[key] = value;
+				changed = true;
+			}
+		}
+
+		if (changed) {
+			await persistMiddlewares(config, serverId);
+		}
+	});
 };
 
 export const removeForwardAuthMiddleware = async (
@@ -146,26 +147,8 @@ export const removeForwardAuthMiddleware = async (
 	uniqueConfigKey: number,
 ) => {
 	const { appName, serverId } = app;
-	let config: FileConfig;
-	try {
-		config = serverId
-			? await loadRemoteMiddlewares(serverId)
-			: loadMiddlewares<FileConfig>();
-	} catch {
-		return;
-	}
-
 	const name = forwardAuthMiddlewareName(appName, uniqueConfigKey);
-	let changed = false;
-	for (const key of [name, `${name}-errors`]) {
-		if (config.http?.middlewares?.[key]) {
-			delete config.http.middlewares[key];
-			changed = true;
-		}
-	}
-	if (changed) {
-		await persistMiddlewares(config, serverId);
-	}
+	await removeMiddlewareKeys(serverId, [name, `${name}-errors`]);
 };
 
 export const buildAuthDomainRouter = (cfg: AuthDomainConfig): FileConfig => {
@@ -211,17 +194,21 @@ export const manageForwardAuthDomain = async (
 	cfg: AuthDomainConfig,
 ) => {
 	const config = buildAuthDomainRouter(cfg);
-	if (serverId) {
-		await writeTraefikConfigRemote(config, authDomainConfigName, serverId);
-	} else {
-		writeTraefikConfig(config, authDomainConfigName);
-	}
+	await withTraefikConfigLock(authDomainConfigName, serverId, async () => {
+		if (serverId) {
+			await writeTraefikConfigRemote(config, authDomainConfigName, serverId);
+		} else {
+			writeTraefikConfig(config, authDomainConfigName);
+		}
+	});
 };
 
 export const removeForwardAuthDomain = async (serverId: string | null) => {
-	if (serverId) {
-		await removeTraefikConfigRemote(authDomainConfigName, serverId);
-	} else {
-		await removeTraefikConfig(authDomainConfigName);
-	}
+	await withTraefikConfigLock(authDomainConfigName, serverId, async () => {
+		if (serverId) {
+			await removeTraefikConfigRemote(authDomainConfigName, serverId);
+		} else {
+			await removeTraefikConfigStrict(authDomainConfigName);
+		}
+	});
 };

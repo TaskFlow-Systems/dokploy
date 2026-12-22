@@ -140,4 +140,24 @@ describe("domain.create — role domain restriction", () => {
 		).rejects.toMatchObject({ code: "FORBIDDEN" });
 		expect(mocks.createDomain).not.toHaveBeenCalled();
 	});
+
+	it.each(["PRECONDITION_FAILED", "NOT_FOUND", "UNAUTHORIZED"] as const)(
+		"preserves %s from createDomain instead of rewriting it to BAD_REQUEST",
+		async (code) => {
+			mocks.checkServiceAccess.mockResolvedValue(undefined);
+			mocks.assertDomainAllowed.mockReturnValue(undefined);
+			mocks.createDomain.mockRejectedValueOnce(
+				new TRPCError({ code, message: `failed with ${code}` }),
+			);
+
+			await expect(
+				callerAs("owner").create({
+					host: "x.example.com",
+					applicationId: "app-1",
+					domainType: "application",
+					customCertResolver: "",
+				} as never),
+			).rejects.toMatchObject({ code });
+		},
+	);
 });

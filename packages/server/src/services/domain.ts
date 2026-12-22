@@ -6,45 +6,132 @@ import { db } from "@dokploy/server/db";
 import { getWebServerSettings } from "@dokploy/server/services/web-server-settings";
 import { generateRandomDomain } from "@dokploy/server/templates";
 import { execAsyncRemote } from "@dokploy/server/utils/process/execAsync";
-import { manageDomain } from "@dokploy/server/utils/traefik/domain";
+import { toServerActionError } from "@dokploy/server/utils/servers/action-error";
+import { withTraefikConfigLock } from "@dokploy/server/utils/traefik/application";
+import { manageDomainUnlocked } from "@dokploy/server/utils/traefik/domain";
 import { getPublicIpWithFallback } from "@dokploy/server/wss/utils";
 import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
 import type { z } from "zod";
-import { type apiCreateDomain, domains } from "../db/schema";
+import {
+	type apiCreateDomain,
+	domains,
+	previewDeployments,
+} from "../db/schema";
+import type { ApplicationNested } from "../utils/builders";
 import { findApplicationById } from "./application";
 import { detectCDNProvider } from "./cdn";
 import { findServerById } from "./server";
 
 export type Domain = typeof domains.$inferSelect;
 
-export const createDomain = async (input: z.infer<typeof apiCreateDomain>) => {
-	const result = await db.transaction(async (tx) => {
-		const domain = await tx
-			.insert(domains)
-			.values({
-				...input,
-				host: input.host?.trim(),
-			} as typeof domains.$inferInsert)
-			.returning()
-			.then((response) => response[0]);
+const MUTABLE_DOMAIN_FIELDS = [
+	"host",
+	"https",
+	"port",
+	"customEntrypoint",
+	"path",
+	"serviceName",
+	"domainType",
+	"customCertResolver",
+	"certificateType",
+	"internalPath",
+	"stripPath",
+	"middlewares",
+	"forwardAuthEnabled",
+	"enabled",
+] as const;
 
-		if (!domain) {
+export type DomainPatch = Partial<
+	Pick<Domain, (typeof MUTABLE_DOMAIN_FIELDS)[number]>
+>;
+
+export const sanitizeDomainPatch = (patch: Partial<Domain>): DomainPatch => {
+	const source = patch as Record<string, unknown>;
+	const sanitized: Record<string, unknown> = {};
+	for (const key of MUTABLE_DOMAIN_FIELDS) {
+		const value = source[key];
+		if (value === undefined) continue;
+		sanitized[key] =
+			key === "host" && typeof value === "string" ? value.trim() : value;
+	}
+	return sanitized as DomainPatch;
+};
+
+export const applyDomainPatch = <T extends Domain>(
+	currentDomain: T,
+	patch: Partial<Domain>,
+): T => ({
+	...currentDomain,
+	...sanitizeDomainPatch(patch),
+});
+
+const insertDomainRow = async (input: z.infer<typeof apiCreateDomain>) => {
+	const domain = await db
+		.insert(domains)
+		.values({
+			...input,
+			host: input.host?.trim(),
+		} as typeof domains.$inferInsert)
+		.returning()
+		.then((response) => response[0]);
+
+	if (!domain) {
+		throw new TRPCError({
+			code: "BAD_REQUEST",
+			message: "Error creating domain",
+		});
+	}
+
+	return domain;
+};
+
+export const createDomain = async (
+	input: z.infer<typeof apiCreateDomain>,
+	options?: { syncPreviewTraefik?: boolean },
+) => {
+	let target: ApplicationNested | null = null;
+
+	if (input.applicationId) {
+		target = await findApplicationById(input.applicationId);
+	} else if (input.previewDeploymentId && options?.syncPreviewTraefik) {
+		const preview = await db.query.previewDeployments.findFirst({
+			where: eq(
+				previewDeployments.previewDeploymentId,
+				input.previewDeploymentId,
+			),
+		});
+		if (!preview) {
 			throw new TRPCError({
-				code: "BAD_REQUEST",
-				message: "Error creating domain",
+				code: "NOT_FOUND",
+				message: "Preview Deployment not found",
 			});
 		}
+		const application = await findApplicationById(preview.applicationId);
+		target = { ...application, appName: preview.appName };
+	}
 
-		if (domain.applicationId) {
-			const application = await findApplicationById(domain.applicationId);
-			await manageDomain(application, domain);
+	if (!target) {
+		return insertDomainRow(input);
+	}
+
+	// Keep the DB free of an open transaction while SSH runs: insert to obtain
+	// uniqueConfigKey under the Traefik lock, then delete the row on failure.
+	return withTraefikConfigLock(target.appName, target.serverId, async () => {
+		const domain = await insertDomainRow(input);
+		try {
+			await manageDomainUnlocked(target, domain);
+		} catch (error) {
+			await db
+				.delete(domains)
+				.where(eq(domains.domainId, domain.domainId))
+				.catch((deleteError) => {
+					console.error("Failed to roll back domain row:", deleteError);
+				});
+			throw toServerActionError(error, "Create domain");
 		}
-
 		return domain;
 	});
-
-	return result;
 };
 
 export const generateTraefikMeDomain = async (
@@ -128,12 +215,13 @@ export const updateDomainById = async (
 	domainId: string,
 	domainData: Partial<Domain>,
 ) => {
+	const sanitized = sanitizeDomainPatch(domainData);
+	if (Object.keys(sanitized).length === 0) {
+		return findDomainById(domainId);
+	}
 	const domain = await db
 		.update(domains)
-		.set({
-			...domainData,
-			...(domainData.host && { host: domainData.host.trim() }),
-		})
+		.set(sanitized)
 		.where(eq(domains.domainId, domainId))
 		.returning();
 

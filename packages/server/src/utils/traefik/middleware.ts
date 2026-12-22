@@ -4,9 +4,11 @@ import { paths } from "@dokploy/server/constants";
 import type { Domain } from "@dokploy/server/services/domain";
 import { parse, stringify } from "yaml";
 import type { ApplicationNested } from "../builders";
+import { quoteShellArg } from "../filesystem/safe-path";
 import { writeSecretFileSync } from "../filesystem/secret-file";
 import { execAsyncRemote } from "../process/execAsync";
-import { writeTraefikConfigRemote } from "./application";
+import { SERVER_ACTION_TIMEOUT_MS } from "../servers/action-error";
+import { withTraefikConfigLock, writeTraefikConfigRemote } from "./application";
 import type { FileConfig } from "./file-types";
 
 export const addMiddleware = (config: FileConfig, middlewareName: string) => {
@@ -46,39 +48,97 @@ export const deleteMiddleware = (
 	}
 };
 
+const localMiddlewaresPath = () => {
+	const { DYNAMIC_TRAEFIK_PATH } = paths();
+	return join(DYNAMIC_TRAEFIK_PATH, "middlewares.yml");
+};
+
+export const loadExistingMiddlewares = async (
+	serverId?: string | null,
+): Promise<FileConfig | null> => {
+	if (serverId) {
+		return loadRemoteMiddlewares(serverId);
+	}
+	// Check existence before reading so a missing local file is ignored while
+	// malformed YAML still surfaces to the caller.
+	if (!existsSync(localMiddlewaresPath())) {
+		return null;
+	}
+	return loadMiddlewares<FileConfig>();
+};
+
+export const loadOrCreateMiddlewares = async (
+	serverId?: string | null,
+): Promise<FileConfig> => {
+	const existing = await loadExistingMiddlewares(serverId);
+	return existing ?? { http: { middlewares: {} } };
+};
+
+export const removeMiddlewareKeys = async (
+	serverId: string | null | undefined,
+	keys: string[],
+	options?: { pruneEmpty?: boolean },
+) => {
+	if (keys.length === 0) return;
+
+	await withTraefikConfigLock("middlewares", serverId, async () => {
+		const config = await loadExistingMiddlewares(serverId);
+		if (!config?.http?.middlewares) {
+			return;
+		}
+
+		let changed = false;
+		for (const key of keys) {
+			if (Object.hasOwn(config.http.middlewares, key)) {
+				delete config.http.middlewares[key];
+				changed = true;
+			}
+		}
+
+		if (!changed) {
+			return;
+		}
+
+		let nextConfig: FileConfig = config;
+		if (options?.pruneEmpty) {
+			if (
+				nextConfig.http?.middlewares &&
+				Object.keys(nextConfig.http.middlewares).length === 0
+			) {
+				delete nextConfig.http.middlewares;
+			}
+			if (nextConfig.http && Object.keys(nextConfig.http).length === 0) {
+				delete nextConfig.http;
+			}
+			if (Object.keys(nextConfig).length === 0) {
+				nextConfig = {};
+			}
+		}
+
+		if (serverId) {
+			await writeTraefikConfigRemote(nextConfig, "middlewares", serverId);
+		} else {
+			writeMiddleware(nextConfig);
+		}
+	});
+};
+
 export const deleteAllMiddlewares = async (application: ApplicationNested) => {
 	const { security, appName, redirects, serverId } = application;
-	let config: FileConfig;
+	const keys: string[] = [];
 
-	if (serverId) {
-		config = await loadRemoteMiddlewares(serverId);
-	} else {
-		config = loadMiddlewares<FileConfig>();
+	if (security.length > 0) {
+		keys.push(`auth-${appName}`);
+	}
+	for (const redirect of redirects) {
+		keys.push(`redirect-${appName}-${redirect.uniqueConfigKey}`);
 	}
 
-	if (config.http?.middlewares) {
-		if (security.length > 0) {
-			const middlewareName = `auth-${appName}`;
-
-			delete config.http.middlewares[middlewareName];
-		}
-
-		for (const redirect of redirects) {
-			const middlewareName = `redirect-${appName}-${redirect.uniqueConfigKey}`;
-			delete config.http.middlewares[middlewareName];
-		}
-	}
-
-	if (serverId) {
-		await writeTraefikConfigRemote(config, "middlewares", serverId);
-	} else {
-		writeMiddleware(config);
-	}
+	await removeMiddlewareKeys(serverId, keys);
 };
 
 export const loadMiddlewares = <T>() => {
-	const { DYNAMIC_TRAEFIK_PATH } = paths();
-	const configPath = join(DYNAMIC_TRAEFIK_PATH, "middlewares.yml");
+	const configPath = localMiddlewaresPath();
 	if (!existsSync(configPath)) {
 		throw new Error(`File not found: ${configPath}`);
 	}
@@ -92,13 +152,14 @@ export const loadRemoteMiddlewares = async (serverId: string) => {
 	const configPath = join(DYNAMIC_TRAEFIK_PATH, "middlewares.yml");
 	const { stdout } = await execAsyncRemote(
 		serverId,
-		`if [ -e ${configPath} ]; then cat ${configPath}; fi`,
+		`if [ -e ${quoteShellArg(configPath)} ]; then cat ${quoteShellArg(configPath)}; fi`,
+		undefined,
+		{ timeoutMs: SERVER_ACTION_TIMEOUT_MS },
 	);
 	return (parse(stdout) as FileConfig) || { http: { middlewares: {} } };
 };
 export const writeMiddleware = (config: FileConfig) => {
-	const { DYNAMIC_TRAEFIK_PATH } = paths();
-	const configPath = join(DYNAMIC_TRAEFIK_PATH, "middlewares.yml");
+	const configPath = localMiddlewaresPath();
 	const newYamlContent = stringify(config);
 	writeSecretFileSync(configPath, newYamlContent);
 };
@@ -119,108 +180,73 @@ export const createPathMiddlewares = async (
 		return;
 	}
 
-	let config: FileConfig;
+	await withTraefikConfigLock("middlewares", app.serverId, async () => {
+		const config = await loadOrCreateMiddlewares(app.serverId);
 
-	if (app.serverId) {
-		config = await loadRemoteMiddlewares(app.serverId);
-	} else {
-		try {
-			config = loadMiddlewares<FileConfig>();
-		} catch {
-			config = { http: { middlewares: {} } };
+		if (!config.http) {
+			config.http = { middlewares: {} };
 		}
-	}
+		if (!config.http.middlewares) {
+			config.http.middlewares = {};
+		}
 
-	if (!config) {
-		config = { http: { middlewares: {} } };
-	} else if (!config.http) {
-		config.http = { middlewares: {} };
-	}
-	if (!config.http?.middlewares) {
-		config.http!.middlewares = {};
-	}
+		let changed = false;
 
-	// Add internal path prefix middleware
-	if (internalPath && internalPath !== "/" && internalPath !== path) {
-		const middlewareName = `addprefix-${appName}-${uniqueConfigKey}`;
-		config.http!.middlewares[middlewareName] = {
-			addPrefix: {
-				prefix: internalPath,
-			},
-		};
-	}
+		if (needsInternalPathMiddleware) {
+			const middlewareName = `addprefix-${appName}-${uniqueConfigKey}`;
+			const nextValue = {
+				addPrefix: {
+					prefix: internalPath,
+				},
+			};
+			if (
+				JSON.stringify(config.http.middlewares[middlewareName]) !==
+				JSON.stringify(nextValue)
+			) {
+				config.http.middlewares[middlewareName] = nextValue;
+				changed = true;
+			}
+		}
 
-	// Strip external path middleware if needed
-	if (stripPath && path && path !== "/") {
-		const middlewareName = `stripprefix-${appName}-${uniqueConfigKey}`;
-		config.http!.middlewares[middlewareName] = {
-			stripPrefix: {
-				prefixes: [path],
-			},
-		};
-	}
+		if (needsStripPathMiddleware) {
+			const middlewareName = `stripprefix-${appName}-${uniqueConfigKey}`;
+			const nextValue = {
+				stripPrefix: {
+					prefixes: [path],
+				},
+			};
+			if (
+				JSON.stringify(config.http.middlewares[middlewareName]) !==
+				JSON.stringify(nextValue)
+			) {
+				config.http.middlewares[middlewareName] = nextValue;
+				changed = true;
+			}
+		}
 
-	if (app.serverId) {
-		await writeTraefikConfigRemote(config, "middlewares", app.serverId);
-	} else {
-		writeMiddleware(config);
-	}
+		if (!changed) {
+			return;
+		}
+
+		if (app.serverId) {
+			await writeTraefikConfigRemote(config, "middlewares", app.serverId);
+		} else {
+			writeMiddleware(config);
+		}
+	});
 };
 
 export const removePathMiddlewares = async (
 	app: ApplicationNested,
 	uniqueConfigKey: number,
 ) => {
-	let config: FileConfig;
-
-	if (app.serverId) {
-		try {
-			config = await loadRemoteMiddlewares(app.serverId);
-		} catch {
-			return;
-		}
-	} else {
-		try {
-			config = loadMiddlewares<FileConfig>();
-		} catch {
-			return;
-		}
-	}
-
-	if (!config) {
-		return;
-	}
-
-	const { appName } = app;
-
-	if (config.http?.middlewares) {
-		const addPrefixMiddleware = `addprefix-${appName}-${uniqueConfigKey}`;
-		const stripPrefixMiddleware = `stripprefix-${appName}-${uniqueConfigKey}`;
-
-		delete config.http.middlewares[addPrefixMiddleware];
-		delete config.http.middlewares[stripPrefixMiddleware];
-	}
-
-	if (
-		config?.http?.middlewares &&
-		Object.keys(config.http.middlewares).length === 0
-	) {
-		// if there aren't any middlewares, remove the whole section
-		delete config.http.middlewares;
-	}
-
-	// // If http section is empty, remove it completely
-	if (config?.http && Object.keys(config?.http).length === 0) {
-		delete config.http;
-	}
-
-	if (config && Object.keys(config || {}).length === 0) {
-		config = {};
-	}
-
-	if (app.serverId) {
-		await writeTraefikConfigRemote(config, "middlewares", app.serverId);
-	} else {
-		writeMiddleware(config);
-	}
+	const { appName, serverId } = app;
+	await removeMiddlewareKeys(
+		serverId,
+		[
+			`addprefix-${appName}-${uniqueConfigKey}`,
+			`stripprefix-${appName}-${uniqueConfigKey}`,
+		],
+		{ pruneEmpty: true },
+	);
 };

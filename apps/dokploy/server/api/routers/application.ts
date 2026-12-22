@@ -40,6 +40,7 @@ import {
 	updateApplicationStatus,
 	updateDeploymentStatus,
 	upsertApplicationEnvironment,
+	withTraefikConfigLock,
 	writeConfig,
 	writeConfigRemote,
 } from "@dokploy/server";
@@ -1720,15 +1721,21 @@ export const applicationRouter = createTRPCRouter({
 				traefikFiles: ["write"],
 			});
 			const application = await findApplicationById(input.applicationId);
-			if (application.serverId) {
-				await writeConfigRemote(
-					application.serverId,
-					application.appName,
-					input.traefikConfig,
-				);
-			} else {
-				writeConfig(application.appName, input.traefikConfig);
-			}
+			await withTraefikConfigLock(
+				application.appName,
+				application.serverId,
+				async () => {
+					if (application.serverId) {
+						await writeConfigRemote(
+							application.serverId,
+							application.appName,
+							input.traefikConfig,
+						);
+					} else {
+						writeConfig(application.appName, input.traefikConfig);
+					}
+				},
+			);
 			await audit(ctx, {
 				action: "update",
 				resourceType: "application",

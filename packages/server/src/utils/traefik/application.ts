@@ -65,7 +65,9 @@ export const removeTraefikConfig = async (
 		const command = `rm -f ${quote([configPath])}`;
 
 		if (serverId) {
-			await execAsyncRemote(serverId, command);
+			await execAsyncRemote(serverId, command, undefined, {
+				timeoutMs: SERVER_ACTION_TIMEOUT_MS,
+			});
 		} else {
 			await execAsync(command);
 		}
@@ -97,16 +99,14 @@ export const removeTraefikConfigRemote = async (
 	appName: string,
 	serverId: string,
 ) => {
-	try {
-		const { DYNAMIC_TRAEFIK_PATH } = paths(true);
-		const configPath = path.join(DYNAMIC_TRAEFIK_PATH, `${appName}.yml`);
-		await execAsyncRemote(serverId, `rm -f ${quoteShellArg(configPath)}`);
-	} catch (error) {
-		console.error(
-			`Error removing remote traefik config for ${appName}:`,
-			error,
-		);
-	}
+	const { DYNAMIC_TRAEFIK_PATH } = paths(true);
+	const configPath = path.join(DYNAMIC_TRAEFIK_PATH, `${appName}.yml`);
+	await execAsyncRemote(
+		serverId,
+		`rm -f ${quoteShellArg(configPath)}`,
+		undefined,
+		{ timeoutMs: SERVER_ACTION_TIMEOUT_MS },
+	);
 };
 
 // On globalThis: the deployment worker (server.mjs) and the API routes (Next.js
@@ -160,6 +160,8 @@ export const loadOrCreateConfigRemote = async (
 	const { stdout } = await execAsyncRemote(
 		serverId,
 		`if [ -e ${configPath} ]; then cat ${configPath}; fi`,
+		undefined,
+		{ timeoutMs: SERVER_ACTION_TIMEOUT_MS },
 	);
 
 	if (!stdout) return fileConfig;
@@ -187,6 +189,8 @@ export const readRemoteConfig = async (serverId: string, appName: string) => {
 		const { stdout } = await execAsyncRemote(
 			serverId,
 			`cat ${quote([configPath])}`,
+			undefined,
+			{ timeoutMs: SERVER_ACTION_TIMEOUT_MS },
 		);
 		if (!stdout) return null;
 		return stdout;
@@ -420,7 +424,9 @@ export const writeConfigRemote = async (
 	try {
 		const { DYNAMIC_TRAEFIK_PATH } = paths(true);
 		const configPath = path.join(DYNAMIC_TRAEFIK_PATH, `${appName}.yml`);
-		await writeFileRemote(serverId, configPath, traefikConfig);
+		await writeFileRemote(serverId, configPath, traefikConfig, {
+			timeoutMs: SERVER_ACTION_TIMEOUT_MS,
+		});
 	} catch (e) {
 		console.error("Error saving the YAML config file:", e);
 		throw e;
@@ -487,23 +493,61 @@ export const writeTraefikConfigRemote = async (
 		const { DYNAMIC_TRAEFIK_PATH } = paths(true);
 		const configPath = path.join(DYNAMIC_TRAEFIK_PATH, `${appName}.yml`);
 		const yamlStr = stringify(traefikConfig);
-		await writeFileRemote(serverId, configPath, yamlStr);
+		await writeFileRemote(serverId, configPath, yamlStr, {
+			timeoutMs: SERVER_ACTION_TIMEOUT_MS,
+		});
 	} catch (e) {
 		console.error("Error saving the YAML config file:", e);
 		throw e;
 	}
 };
 
-const isEmptyHttpRoutersAndServices = (traefikConfig: FileConfig) =>
-	Object.keys(traefikConfig.http?.routers || {}).length === 0 &&
-	Object.keys(traefikConfig.http?.services || {}).length === 0;
+const hasNonEmptySection = (value: unknown): boolean => {
+	if (!value || typeof value !== "object") return false;
+	if (Array.isArray(value)) return value.length > 0;
+	return Object.values(value).some((entry) =>
+		entry && typeof entry === "object"
+			? hasNonEmptySection(entry)
+			: entry !== undefined,
+	);
+};
+
+export const pruneEmptyTraefikSections = (config: FileConfig): boolean => {
+	if (config.http) {
+		if (config.http.routers && Object.keys(config.http.routers).length === 0) {
+			delete config.http.routers;
+		}
+		if (
+			config.http.services &&
+			Object.keys(config.http.services).length === 0
+		) {
+			delete config.http.services;
+		}
+		if (
+			config.http.middlewares &&
+			Object.keys(config.http.middlewares).length === 0
+		) {
+			delete config.http.middlewares;
+		}
+		if (!hasNonEmptySection(config.http)) {
+			delete config.http;
+		}
+	}
+
+	return (
+		hasNonEmptySection(config.http) ||
+		hasNonEmptySection(config.tcp) ||
+		hasNonEmptySection(config.udp) ||
+		hasNonEmptySection(config.tls)
+	);
+};
 
 export const writeAppTraefikConfig = async (
 	traefikConfig: FileConfig,
 	appName: string,
 	serverId?: string | null,
 ) => {
-	if (isEmptyHttpRoutersAndServices(traefikConfig)) {
+	if (!pruneEmptyTraefikSections(traefikConfig)) {
 		await removeTraefikConfig(appName, serverId);
 		return;
 	}

@@ -21,6 +21,7 @@ import {
 	readConfig,
 	readRemoteConfig,
 	removeTraefikConfig,
+	withTraefikConfigLock,
 	writeConfig,
 	writeConfigRemote,
 } from "@dokploy/server/utils/traefik/application";
@@ -324,13 +325,37 @@ const moveTraefikConfig = async (
 	log(`  Traefik configuration recreated (${moved.domains.length} domains)`);
 };
 
-const removeSourceTraefikConfig = async (source: ApplicationService) => {
-	for (const domain of source.domains) {
-		await removePathMiddlewares(source, domain.uniqueConfigKey);
-		await removeForwardAuthMiddleware(source, domain.uniqueConfigKey);
+export const removeSourceTraefikConfig = async (
+	source: ApplicationService,
+	log?: Logger,
+) => {
+	// Remove the app route file before cleaning shared middlewares so a
+	// middlewares.yml failure cannot leave a stale route on the source server.
+	await withTraefikConfigLock(source.appName, source.serverId, () =>
+		removeTraefikConfig(source.appName, source.serverId),
+	);
+	const cleanupSteps: Array<() => Promise<unknown>> = [
+		...source.domains.flatMap((domain) => [
+			() => removePathMiddlewares(source, domain.uniqueConfigKey),
+			() => removeForwardAuthMiddleware(source, domain.uniqueConfigKey),
+		]),
+		() => deleteAllMiddlewares(source),
+	];
+	let firstError: unknown;
+	for (const step of cleanupSteps) {
+		try {
+			await step();
+		} catch (error) {
+			if (log) {
+				log(`  Warning: ${errorMessage(error)}`);
+			} else {
+				firstError ??= error;
+			}
+		}
 	}
-	await deleteAllMiddlewares(source);
-	await removeTraefikConfig(source.appName, source.serverId);
+	if (firstError !== undefined) {
+		throw firstError;
+	}
 };
 
 const moveDeploymentLogs = async (
@@ -374,7 +399,7 @@ const cleanupSource = async (
 
 	if (isApplication(service)) {
 		steps.push(
-			() => removeSourceTraefikConfig(service),
+			() => removeSourceTraefikConfig(service, log),
 			() => removeService(service.appName, serverId),
 			() => removeDirectoryCode(service.appName, serverId),
 			() => removeMonitoringDirectory(service.appName, serverId),
