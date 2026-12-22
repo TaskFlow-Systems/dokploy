@@ -35,6 +35,7 @@ const failedCommandError = (command: string) =>
 
 let workDir: string;
 let argsFile: string;
+let callsFile: string;
 
 // `docker exec` stub: applies the -e pairs and runs the remaining command, so
 // the test sees what the database client inside the container would receive.
@@ -43,6 +44,7 @@ beforeAll(() => {
 	const binDir = path.join(workDir, "bin");
 	mkdirSync(binDir);
 	argsFile = path.join(workDir, "args");
+	callsFile = path.join(workDir, "calls");
 	writeFileSync(
 		path.join(binDir, "docker"),
 		`#!/bin/bash
@@ -62,7 +64,21 @@ env "\${envs[@]}" "$@"
 	for (const client of ["mysql", "mariadb"]) {
 		writeFileSync(
 			path.join(binDir, client),
-			`#!/bin/sh\nprintf '%s\\n' "$@" > "$ARGS_FILE"\n`,
+			`#!/bin/sh
+printf '%s\\n' "$@" > "$ARGS_FILE"
+if [ -n "$CALLS_FILE" ]; then
+	printf '%s\\0' "$@" >> "$CALLS_FILE"
+	printf '\\036' >> "$CALLS_FILE"
+fi
+if [ "$FAIL_SOCKET" = "1" ] && [ "$1" != "-h" ]; then
+	echo "ERROR 1045 (28000): Access denied for user 'root'@'localhost'" >&2
+	exit 1
+fi
+if [ "$FAIL_TCP" = "1" ] && [ "$1" = "-h" ]; then
+	echo "ERROR 1045 (28000): Access denied for user 'root'@'127.0.0.1'" >&2
+	exit 1
+fi
+`,
 		);
 		chmodSync(path.join(binDir, client), 0o755);
 	}
@@ -128,6 +144,31 @@ describe("mysql/mariadb restore commands", () => {
 	});
 });
 
+const runCallsWithStub = (
+	command: string,
+	extraEnv: Record<string, string> = {},
+) => {
+	rmSync(argsFile, { force: true });
+	rmSync(callsFile, { force: true });
+	execSync(command, {
+		shell: "/bin/bash",
+		stdio: "pipe",
+		input: "",
+		env: {
+			NODE_ENV: "test",
+			PATH: `${path.join(workDir, "bin")}:/usr/bin:/bin`,
+			CONTAINER_ID: "container",
+			ARGS_FILE: argsFile,
+			CALLS_FILE: callsFile,
+			...extraEnv,
+		},
+	});
+	return readFileSync(callsFile, "utf8")
+		.split("\x1e")
+		.filter(Boolean)
+		.map((entry) => entry.slice(0, -1).split("\0"));
+};
+
 describe("mysql/mariadb password change command", () => {
 	for (const client of ["mysql", "mariadb"] as const) {
 		it(`passes ${client} passwords to the client but not into error text`, () => {
@@ -141,13 +182,80 @@ describe("mysql/mariadb password change command", () => {
 
 			expect(error.message).not.toContain("Secret");
 			expect(error.command).not.toContain("Secret");
-			expect(runWithStub(command)).toEqual([
-				"-u",
-				"root",
-				`-p${ROOT_PASSWORD}`,
-				"-e",
-				`ALTER USER 'app'@'%' IDENTIFIED BY '${NEW_PASSWORD}'; FLUSH PRIVILEGES;`,
+			expect(runCallsWithStub(command)).toEqual([
+				["-u", "root", `-p${ROOT_PASSWORD}`, "-e", "SELECT 1"],
+				[
+					"-u",
+					"root",
+					`-p${ROOT_PASSWORD}`,
+					"-e",
+					`ALTER USER 'app'@'%' IDENTIFIED BY '${NEW_PASSWORD}'; FLUSH PRIVILEGES;`,
+				],
 			]);
+		});
+
+		it(`updates both ${client} root accounts and keeps passwords out of error text`, () => {
+			const command = buildMysqlPasswordChangeCommand({
+				client,
+				databaseRootPassword: ROOT_PASSWORD,
+				targetUser: "root",
+				password: NEW_PASSWORD,
+			});
+			const error = failedCommandError(command);
+
+			expect(error.message).not.toContain("Secret");
+			expect(error.command).not.toContain("Secret");
+			expect(runCallsWithStub(command)).toEqual([
+				["-u", "root", `-p${ROOT_PASSWORD}`, "-e", "SELECT 1"],
+				[
+					"-u",
+					"root",
+					`-p${ROOT_PASSWORD}`,
+					"-e",
+					`ALTER USER IF EXISTS 'root'@'%' IDENTIFIED BY '${NEW_PASSWORD}', 'root'@'localhost' IDENTIFIED BY '${NEW_PASSWORD}'; FLUSH PRIVILEGES;`,
+				],
+			]);
+		});
+
+		it(`falls back to TCP 127.0.0.1 for ${client} when socket login fails`, () => {
+			const command = buildMysqlPasswordChangeCommand({
+				client,
+				databaseRootPassword: ROOT_PASSWORD,
+				targetUser: "root",
+				password: NEW_PASSWORD,
+			});
+
+			expect(runCallsWithStub(command, { FAIL_SOCKET: "1" })).toEqual([
+				["-u", "root", `-p${ROOT_PASSWORD}`, "-e", "SELECT 1"],
+				[
+					"-h",
+					"127.0.0.1",
+					"-u",
+					"root",
+					`-p${ROOT_PASSWORD}`,
+					"-e",
+					`ALTER USER IF EXISTS 'root'@'%' IDENTIFIED BY '${NEW_PASSWORD}', 'root'@'localhost' IDENTIFIED BY '${NEW_PASSWORD}'; FLUSH PRIVILEGES;`,
+				],
+			]);
+		});
+
+		it(`reports the final attempt error for ${client} when both socket and TCP fail`, () => {
+			const command = buildMysqlPasswordChangeCommand({
+				client,
+				databaseRootPassword: ROOT_PASSWORD,
+				targetUser: "root",
+				password: NEW_PASSWORD,
+			});
+
+			let stderr = "";
+			try {
+				runCallsWithStub(command, { FAIL_SOCKET: "1", FAIL_TCP: "1" });
+			} catch (error) {
+				stderr = String((error as { stderr?: Buffer | string }).stderr ?? "");
+			}
+
+			expect(stderr).toContain("Access denied for user 'root'@'127.0.0.1'");
+			expect(stderr).not.toContain("Access denied for user 'root'@'localhost'");
 		});
 	}
 });

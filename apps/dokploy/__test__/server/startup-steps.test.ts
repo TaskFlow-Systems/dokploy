@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -29,6 +31,13 @@ vi.mock("@dokploy/server/db", () => ({
 			volumeBackups: { findMany: mocks.findVolumeBackups },
 		},
 		select: mocks.dbSelect,
+		transaction: vi.fn(async (callback) =>
+			callback({
+				execute: vi.fn(),
+				select: mocks.dbSelect,
+				update: vi.fn(),
+			}),
+		),
 	},
 }));
 
@@ -656,5 +665,27 @@ describe("settings.getStartupStatus", () => {
 		).rejects.toMatchObject({
 			code: "UNAUTHORIZED",
 		});
+	});
+});
+
+describe("server startup initCancelDeployments ordering", () => {
+	it("runs initCancelDeployments once through runStartupStep before server.listen in production self-hosted mode", () => {
+		const serverSource = readFileSync(
+			join(__dirname, "../../server/server.ts"),
+			"utf8",
+		);
+		const callMatches = serverSource.match(/initCancelDeployments\s*\(/g) ?? [];
+		expect(callMatches).toHaveLength(1);
+
+		const listenIndex = serverSource.indexOf("server.listen(");
+		expect(listenIndex).toBeGreaterThan(-1);
+
+		const beforeListen = serverSource.slice(0, listenIndex);
+		expect(beforeListen).toMatch(
+			/if\s*\(\s*process\.env\.NODE_ENV\s*===\s*"production"\s*&&\s*!IS_CLOUD\s*\)\s*\{[^}]*await\s+runStartupStep\(\s*"initCancelDeployments"\s*,\s*\(\)\s*=>\s*initCancelDeployments\(\)\s*,?\s*\)/,
+		);
+		expect(serverSource.slice(listenIndex)).not.toContain(
+			"initCancelDeployments",
+		);
 	});
 });

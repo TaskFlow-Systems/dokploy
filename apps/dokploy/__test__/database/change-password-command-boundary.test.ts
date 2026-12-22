@@ -287,7 +287,7 @@ describe("database change-password command boundary", () => {
 			"ALTER USER 'dokploy_user'@'%' IDENTIFIED BY 'safePassword123'; FLUSH PRIVILEGES;";
 		expect(command).toContain(
 			`docker exec -e DOKPLOY_DB_PASSWORD=${quoteShellArg(databaseRootPassword)} "$CONTAINER_ID" sh -c ${quoteShellArg(
-				`mysql -u root -p"$DOKPLOY_DB_PASSWORD" -e ${quoteShellArg(mysqlSql)}`,
+				`if mysql -u root -p"$DOKPLOY_DB_PASSWORD" -e "SELECT 1" >/dev/null 2>&1; then set --; else set -- -h 127.0.0.1; fi; mysql "$@" -u root -p"$DOKPLOY_DB_PASSWORD" -e ${quoteShellArg(mysqlSql)}`,
 			)}`,
 		);
 		expect(command).not.toContain(`-p${databaseRootPassword}`);
@@ -318,7 +318,7 @@ describe("database change-password command boundary", () => {
 			"ALTER USER 'dokploy_user'@'%' IDENTIFIED BY 'safePassword123'; FLUSH PRIVILEGES;";
 		expect(command).toContain(
 			`docker exec -e DOKPLOY_DB_PASSWORD=${quoteShellArg(databaseRootPassword)} "$CONTAINER_ID" sh -c ${quoteShellArg(
-				`mariadb -u root -p"$DOKPLOY_DB_PASSWORD" -e ${quoteShellArg(mariadbSql)}`,
+				`if mariadb -u root -p"$DOKPLOY_DB_PASSWORD" -e "SELECT 1" >/dev/null 2>&1; then set --; else set -- -h 127.0.0.1; fi; mariadb "$@" -u root -p"$DOKPLOY_DB_PASSWORD" -e ${quoteShellArg(mariadbSql)}`,
 			)}`,
 		);
 		expect(command).not.toContain(`-p${databaseRootPassword}`);

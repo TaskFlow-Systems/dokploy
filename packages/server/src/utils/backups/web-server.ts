@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -88,21 +89,29 @@ export const runWebServerBackup = async (backup: BackupSchedule) => {
 			writeStream.write(`Dokploy postgres container ID: ${containerId}\n`);
 
 			const postgresContainerId = containerId.trim();
+			const containerDumpPath = `/tmp/dokploy-database-${randomUUID()}.sql`;
 
-			// First dump the database inside the container
-			const dumpCommand = `docker exec ${postgresContainerId} pg_dump -v -Fc -U dokploy -d dokploy -f /tmp/database.sql`;
-			writeStream.write(`Running dump command: ${dumpCommand}\n`);
-			await execAsync(dumpCommand);
+			try {
+				const dumpCommand = `docker exec ${postgresContainerId} pg_dump -v -Fc -U dokploy -d dokploy -f ${containerDumpPath}`;
+				writeStream.write(`Running dump command: ${dumpCommand}\n`);
+				await execAsync(dumpCommand);
 
-			// Then copy the file from the container to host
-			const copyCommand = `docker cp ${postgresContainerId}:/tmp/database.sql ${tempDir}/database.sql`;
-			writeStream.write(`Copying database dump: ${copyCommand}\n`);
-			await execAsync(copyCommand);
-
-			// Clean up the temp file in the container
-			const cleanupCommand = `docker exec ${postgresContainerId} rm -f /tmp/database.sql`;
-			writeStream.write(`Cleaning up temp file: ${cleanupCommand}\n`);
-			await execAsync(cleanupCommand);
+				const copyCommand = `docker cp ${postgresContainerId}:${containerDumpPath} ${tempDir}/database.sql`;
+				writeStream.write(`Copying database dump: ${copyCommand}\n`);
+				await execAsync(copyCommand);
+			} finally {
+				// Best-effort cleanup so a rm failure never masks dump/copy errors or fails a completed backup.
+				const cleanupCommand = `docker exec ${postgresContainerId} rm -f ${containerDumpPath}`;
+				writeStream.write(`Cleaning up temp file: ${cleanupCommand}\n`);
+				try {
+					await execAsync(cleanupCommand);
+				} catch (cleanupError) {
+					console.error(
+						"Container dump cleanup error:",
+						redactRcloneCredentials(String(cleanupError)),
+					);
+				}
+			}
 
 			// Only .git: code/ can hold compose ./ bind mounts and drop uploads.
 			await execAsync(

@@ -146,6 +146,13 @@ const started = app.prepare().then(async () => {
 		}
 		closeUnknownUpgradePaths(server, { dev });
 
+		if (process.env.NODE_ENV === "production" && !IS_CLOUD) {
+			// Run before listening so newly accepted deployments are never cancelled as stale.
+			await runStartupStep("initCancelDeployments", () =>
+				initCancelDeployments(),
+			);
+		}
+
 		server.on("error", (error) => {
 			console.error("Dokploy server error", error);
 			process.exit(1);
@@ -183,9 +190,6 @@ const started = app.prepare().then(async () => {
 			);
 			await runStartupStep("initLogCleanupCron", () => initLogCleanupCron());
 			await runStartupStep("initSchedules", () => initSchedules());
-			await runStartupStep("initCancelDeployments", () =>
-				initCancelDeployments(),
-			);
 			await runStartupStep("initVolumeBackupsCronJobs", () =>
 				initVolumeBackupsCronJobs(),
 			);
