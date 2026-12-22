@@ -29,7 +29,7 @@ Installer сам определяет систему:
 
 | Система | Что делает installer |
 | --- | --- |
-| Linux: Ubuntu, Debian, Raspbian, Fedora, CentOS, RHEL | Ставит Docker через get.docker.com (версия `DOCKER_VERSION`, по умолчанию 29.8.2; если для релиза ее нет — последнюю) |
+| Linux: Ubuntu, Debian, Raspbian, Fedora, CentOS, RHEL | Ставит Docker через get.docker.com (версия `DOCKER_VERSION`, по умолчанию 29.10.2; если для релиза ее нет — последнюю) |
 | Linux: Rocky, Alma, Oracle, Arch, Manjaro, openSUSE, Alpine, производные Debian/RHEL | Ставит Docker пакетным менеджером дистрибутива. На Alpine сначала `apk add bash curl` |
 | Linux на ARM (`aarch64`) | Дополнительно включает эмуляцию `amd64` (qemu): образ собирается только под `amd64` |
 | macOS (Apple Silicon и Intel) | Ставит OrbStack (через Homebrew, если его нет) и панель в отдельную Linux-машину OrbStack |
@@ -49,9 +49,9 @@ Installer сам определяет систему:
 
 ```text
 Dokploy: ghcr.io/agenthits/dokploy:agenthits-dev
-Traefik: traefik:v3.7.19
+Traefik: traefik:v3.7.23
 Postgres: postgres:18.7
-Redis: redis:8.10.3-alpine
+Redis: redis:8.10.5-alpine
 ```
 
 Для `postgres:18+` installer автоматически монтирует volume в
@@ -380,7 +380,8 @@ bash install-agenthits.sh update
    ```
 
    Файл `encryption-secret` нужен, только если на старой панели был задан отдельный
-   `ENCRYPTION_KEY`. Если пуст `auth-secret`, секрета в бэкапе нет: запустите старую
+   `ENCRYPTION_KEY`. Без него `unzip` пишет `caution: filename not matched`, это
+   нормально. Если пуст `auth-secret`, секрета в бэкапе нет: запустите старую
    панель (`docker service scale dokploy=1`) и вернитесь к шагу 1.
 
 4. **Установите панель на новом сервере с этим секретом** (Linux, под `root`).
@@ -392,7 +393,14 @@ bash install-agenthits.sh update
 
    Если был и второй файл, добавьте
    `DOKPLOY_ENCRYPTION_KEY_FILE=/root/encryption-secret`. После установки удалите
-   файлы с сервера и со своего компьютера: секрет уже лежит в Docker.
+   файлы: секрет уже лежит в Docker.
+
+   ```bash
+   # на новом сервере
+   rm -f /root/auth-secret /root/encryption-secret
+   # на своём компьютере, в папке из шага 3
+   rm -f auth-secret encryption-secret
+   ```
 
 5. **Создайте первого пользователя и добавьте то же S3 хранилище.** Этот
    пользователь временный: восстановление заменит всю базу.
