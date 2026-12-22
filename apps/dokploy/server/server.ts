@@ -21,6 +21,7 @@ import {
 	keepTraefikServiceConnected,
 	reloadTraefikDynamicConfig,
 	restoreInterruptedTraefikOnStartup,
+	runEncryptionCheck,
 	runStartupStep,
 	sendDokployRestartNotifications,
 	setupDirectories,
@@ -196,6 +197,7 @@ const started = app.prepare().then(async () => {
 			await runStartupStep("encryptStoredNotificationSecrets", () =>
 				encryptStoredNotificationSecrets(),
 			);
+			await runStartupStep("encryptionCheck", () => runEncryptionCheck());
 			void runStartupStep("cleanupOldDokployImages", () =>
 				cleanupOldDokployImages(),
 			);

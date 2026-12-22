@@ -6,6 +6,7 @@ export * from "./db/validations/domain";
 export * from "./db/validations/index";
 export * from "./lib/audit-stream";
 export * from "./lib/auth";
+export * from "./lib/encryption-check";
 export * from "./lib/logger";
 export * from "./lib/sandbox-flag";
 export * from "./monitoring/disk-history";

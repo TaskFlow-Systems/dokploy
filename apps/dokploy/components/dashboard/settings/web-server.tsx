@@ -26,6 +26,9 @@ export const WebServer = () => {
 	const { data: startupStatus } = api.settings.getStartupStatus.useQuery();
 	const failedStartupSteps =
 		startupStatus?.steps.filter((step) => step.status === "failed") ?? [];
+	const unreadableColumns = startupStatus?.encryption?.unreadable ?? [];
+	const hasStartupWarning =
+		failedStartupSteps.length > 0 || unreadableColumns.length > 0;
 
 	return (
 		<div className="w-full">
@@ -48,23 +51,56 @@ export const WebServer = () => {
 						</CardDescription>
 					</CardHeader> */}
 					<CardContent className="px-3 sm:px-6 space-y-6 py-6 border-t">
-						{failedStartupSteps.length > 0 && (
+						{hasStartupWarning && (
 							<AlertBlock type="warning">
-								<span className="block font-medium">
-									{failedStartupSteps.length}{" "}
-									{failedStartupSteps.length === 1
-										? "startup step failed"
-										: "startup steps failed"}
-								</span>
-								{failedStartupSteps.map((step) => (
-									<span key={step.name} className="block mt-1">
-										<code className="font-mono">{step.name}</code>
-										{step.error ? `: ${step.error}` : ""}
+								{failedStartupSteps.length > 0 && (
+									<span className="block">
+										<span className="block font-medium">
+											{failedStartupSteps.length}{" "}
+											{failedStartupSteps.length === 1
+												? "startup step failed"
+												: "startup steps failed"}
+										</span>
+										{failedStartupSteps.map((step) => (
+											<span key={step.name} className="block mt-1">
+												<code className="font-mono">{step.name}</code>
+												{step.error ? `: ${step.error}` : ""}
+											</span>
+										))}
+										<span className="block mt-1 text-xs opacity-90">
+											Fix the underlying issue and reload the web server.
+										</span>
 									</span>
-								))}
-								<span className="block mt-1 text-xs opacity-90">
-									Fix the underlying issue and reload the web server.
-								</span>
+								)}
+								{unreadableColumns.length > 0 && (
+									<span
+										className={
+											failedStartupSteps.length > 0 ? "block mt-3" : "block"
+										}
+									>
+										<span className="block font-medium">
+											Encrypted secrets could not be decrypted in{" "}
+											{unreadableColumns.length}{" "}
+											{unreadableColumns.length === 1 ? "column" : "columns"}
+										</span>
+										{unreadableColumns.map((entry) => (
+											<span
+												key={`${entry.table}.${entry.column}`}
+												className="block mt-1"
+											>
+												<code className="font-mono">
+													{entry.table}.{entry.column}
+												</code>
+												{`: ${entry.count} ${entry.count === 1 ? "row" : "rows"}`}
+											</span>
+										))}
+										<span className="block mt-1 text-xs opacity-90">
+											BETTER_AUTH_SECRET or ENCRYPTION_KEY changed after these
+											values were saved. Restore the previous secret or re-enter
+											the affected values.
+										</span>
+									</span>
+								)}
 							</AlertBlock>
 						)}
 						<div className="grid md:grid-cols-2 gap-4">

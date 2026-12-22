@@ -1,3 +1,4 @@
+import type { EncryptionCheckSummary } from "../../lib/encryption-check";
 import { redactSensitiveText } from "../security/redaction";
 
 export type StartupStepStatus = "ok" | "failed";
@@ -11,6 +12,7 @@ export interface StartupStepResult {
 
 export interface StartupStatus {
 	steps: StartupStepResult[];
+	encryption?: EncryptionCheckSummary | null;
 }
 
 // Keep the registry on globalThis so bundled and dev module copies read the same results.

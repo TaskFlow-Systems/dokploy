@@ -83,6 +83,11 @@ vi.mock("@/server/utils/backup", () => ({
 	schedule: vi.fn(),
 }));
 
+import {
+	getEncryptionCheckSummary,
+	resetEncryptionCheckSummary,
+	runEncryptionCheck,
+} from "@dokploy/server/lib/encryption-check";
 import { sendDokployRestartNotifications } from "@dokploy/server/utils/notifications/dokploy-restart";
 import { initSchedules } from "@dokploy/server/utils/schedules";
 import { initCancelDeployments } from "@dokploy/server/utils/startup/cancel-deployments";
@@ -536,6 +541,7 @@ describe("restart notification with failed startup steps", () => {
 			"initCancelDeployments",
 			"initVolumeBackupsCronJobs",
 			"encryptStoredNotificationSecrets",
+			"encryptionCheck",
 			"cleanupOldDokployImages",
 			"startDiskHistorySampler",
 			"warnAboutInterruptedTraefikDeletion",
@@ -631,11 +637,14 @@ describe("restart notification with failed startup steps", () => {
 describe("settings.getStartupStatus", () => {
 	beforeEach(() => {
 		resetStartupSteps();
+		resetEncryptionCheckSummary();
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		vi.spyOn(console, "error").mockImplementation(() => {});
+		vi.spyOn(console, "warn").mockImplementation(() => {});
 	});
 
 	afterEach(() => {
+		resetEncryptionCheckSummary();
 		vi.restoreAllMocks();
 	});
 
@@ -666,9 +675,52 @@ describe("settings.getStartupStatus", () => {
 			code: "UNAUTHORIZED",
 		});
 	});
+
+	it("returns encryption check summary separately while keeping encryptionCheck step ok when unreadable values exist", async () => {
+		const fakeDb = {
+			transaction: vi.fn(
+				async (callback: (tx: unknown) => Promise<unknown>) =>
+					await callback({
+						execute: vi.fn(async () => undefined),
+						select: vi.fn(() => ({
+							from: () => ({
+								where: () => ({
+									limit: async () => [{ value: "enc:v1:dW5yZWFkYWJsZQ==" }],
+								}),
+							}),
+						})),
+					}),
+			),
+		} as unknown as Parameters<typeof runEncryptionCheck>[0];
+
+		const stepResult = await runStartupStep("encryptionCheck", () =>
+			runEncryptionCheck(fakeDb),
+		);
+
+		expect(stepResult.status).toBe("ok");
+		expect(getFailedStartupSteps()).toEqual([]);
+
+		const summary = getEncryptionCheckSummary();
+		expect(summary?.unreadable.length).toBeGreaterThan(0);
+
+		const ownerResult = await createCaller("owner").getStartupStatus();
+		const adminResult = await createCaller("admin").getStartupStatus();
+
+		expect(ownerResult).toEqual({
+			steps: [
+				{
+					name: "encryptionCheck",
+					status: "ok",
+					durationMs: expect.any(Number),
+				},
+			],
+			encryption: summary,
+		});
+		expect(adminResult).toEqual(ownerResult);
+	});
 });
 
-describe("server startup initCancelDeployments ordering", () => {
+describe("server startup ordering", () => {
 	it("runs initCancelDeployments once through runStartupStep before server.listen in production self-hosted mode", () => {
 		const serverSource = readFileSync(
 			join(__dirname, "../../server/server.ts"),
@@ -686,6 +738,26 @@ describe("server startup initCancelDeployments ordering", () => {
 		);
 		expect(serverSource.slice(listenIndex)).not.toContain(
 			"initCancelDeployments",
+		);
+	});
+
+	it("runs encryptionCheck once through runStartupStep after server.listen in production self-hosted mode", () => {
+		const serverSource = readFileSync(
+			join(__dirname, "../../server/server.ts"),
+			"utf8",
+		);
+		const callMatches = serverSource.match(/runEncryptionCheck\s*\(/g) ?? [];
+		expect(callMatches).toHaveLength(1);
+
+		const listenIndex = serverSource.indexOf("server.listen(");
+		expect(listenIndex).toBeGreaterThan(-1);
+
+		expect(serverSource.slice(0, listenIndex)).not.toMatch(
+			/runEncryptionCheck\s*\(/,
+		);
+		const afterListen = serverSource.slice(listenIndex);
+		expect(afterListen).toMatch(
+			/await\s+runStartupStep\(\s*"encryptionCheck"\s*,\s*\(\)\s*=>\s*runEncryptionCheck\(\)\s*,?\s*\)/,
 		);
 	});
 });
