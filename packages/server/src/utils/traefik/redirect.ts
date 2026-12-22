@@ -3,15 +3,16 @@ import type { ApplicationNested } from "../builders";
 import {
 	loadOrCreateConfig,
 	loadOrCreateConfigRemote,
+	withTraefikConfigLock,
 	writeAppTraefikConfig,
 	writeTraefikConfigRemote,
 } from "./application";
-import type { FileConfig } from "./file-types";
 import {
 	addMiddleware,
 	deleteMiddleware,
-	loadMiddlewares,
-	loadRemoteMiddlewares,
+	loadExistingMiddlewares,
+	loadOrCreateMiddlewares,
+	removeMiddlewareKeys,
 	writeMiddleware,
 } from "./middleware";
 
@@ -20,79 +21,75 @@ export const updateRedirectMiddleware = async (
 	data: Redirect,
 ) => {
 	const { appName, serverId } = application;
-	let config: FileConfig;
-
-	if (serverId) {
-		config = await loadRemoteMiddlewares(serverId);
-	} else {
-		config = loadMiddlewares<FileConfig>();
-	}
 	const middlewareName = `redirect-${appName}-${data.uniqueConfigKey}`;
+	const nextValue = {
+		redirectRegex: {
+			regex: data.regex,
+			replacement: data.replacement,
+			permanent: data.permanent,
+		},
+	};
 
-	if (config?.http?.middlewares?.[middlewareName]) {
-		config.http.middlewares[middlewareName] = {
-			redirectRegex: {
-				regex: data.regex,
-				replacement: data.replacement,
-				permanent: data.permanent,
-			},
-		};
-	}
-
-	if (serverId) {
-		await writeTraefikConfigRemote(config, "middlewares", serverId);
-	} else {
-		writeMiddleware(config);
-	}
+	await withTraefikConfigLock("middlewares", serverId, async () => {
+		const config = await loadExistingMiddlewares(serverId);
+		if (!config?.http?.middlewares?.[middlewareName]) {
+			return;
+		}
+		if (
+			JSON.stringify(config.http.middlewares[middlewareName]) ===
+			JSON.stringify(nextValue)
+		) {
+			return;
+		}
+		config.http.middlewares[middlewareName] = nextValue;
+		if (serverId) {
+			await writeTraefikConfigRemote(config, "middlewares", serverId);
+		} else {
+			writeMiddleware(config);
+		}
+	});
 };
+
 export const createRedirectMiddleware = async (
 	application: ApplicationNested,
 	data: Redirect,
 ) => {
 	const { appName, serverId } = application;
-
-	let config: FileConfig;
-
-	if (serverId) {
-		config = await loadRemoteMiddlewares(serverId);
-	} else {
-		config = loadMiddlewares<FileConfig>();
-	}
-
 	const middlewareName = `redirect-${appName}-${data.uniqueConfigKey}`;
-	const newMiddleware = {
-		[middlewareName]: {
-			redirectRegex: {
-				regex: data.regex,
-				replacement: data.replacement,
-				permanent: data.permanent,
-			},
+	const nextValue = {
+		redirectRegex: {
+			regex: data.regex,
+			replacement: data.replacement,
+			permanent: data.permanent,
 		},
 	};
 
-	if (config?.http) {
-		config.http.middlewares = {
-			...config.http.middlewares,
-			...newMiddleware,
-		};
-	}
+	await withTraefikConfigLock(appName, serverId, async () => {
+		// Always acquire app lock before middlewares lock to prevent deadlocks.
+		await withTraefikConfigLock("middlewares", serverId, async () => {
+			const config = await loadOrCreateMiddlewares(serverId);
+			config.http = config.http || {};
+			config.http.middlewares = config.http.middlewares || {};
+			if (
+				JSON.stringify(config.http.middlewares[middlewareName]) !==
+				JSON.stringify(nextValue)
+			) {
+				config.http.middlewares[middlewareName] = nextValue;
+				if (serverId) {
+					await writeTraefikConfigRemote(config, "middlewares", serverId);
+				} else {
+					writeMiddleware(config);
+				}
+			}
+		});
 
-	let appConfig: FileConfig;
+		const appConfig = serverId
+			? await loadOrCreateConfigRemote(serverId, appName)
+			: loadOrCreateConfig(appName);
 
-	if (serverId) {
-		appConfig = await loadOrCreateConfigRemote(serverId, appName);
-	} else {
-		appConfig = loadOrCreateConfig(appName);
-	}
-
-	addMiddleware(appConfig, middlewareName);
-
-	if (serverId) {
-		await writeTraefikConfigRemote(config, "middlewares", serverId);
-	} else {
-		writeMiddleware(config);
-	}
-	await writeAppTraefikConfig(appConfig, appName, serverId);
+		addMiddleware(appConfig, middlewareName);
+		await writeAppTraefikConfig(appConfig, appName, serverId);
+	});
 };
 
 export const removeRedirectMiddleware = async (
@@ -100,31 +97,16 @@ export const removeRedirectMiddleware = async (
 	data: Redirect,
 ) => {
 	const { appName, serverId } = application;
-	let config: FileConfig;
-
-	if (serverId) {
-		config = await loadRemoteMiddlewares(serverId);
-	} else {
-		config = loadMiddlewares<FileConfig>();
-	}
 	const middlewareName = `redirect-${appName}-${data.uniqueConfigKey}`;
 
-	if (config?.http?.middlewares?.[middlewareName]) {
-		delete config.http.middlewares[middlewareName];
-	}
-	let appConfig: FileConfig;
-	if (serverId) {
-		appConfig = await loadOrCreateConfigRemote(serverId, appName);
-	} else {
-		appConfig = loadOrCreateConfig(appName);
-	}
+	await withTraefikConfigLock(appName, serverId, async () => {
+		const appConfig = serverId
+			? await loadOrCreateConfigRemote(serverId, appName)
+			: loadOrCreateConfig(appName);
 
-	deleteMiddleware(appConfig, middlewareName);
+		deleteMiddleware(appConfig, middlewareName);
+		await writeAppTraefikConfig(appConfig, appName, serverId);
 
-	if (serverId) {
-		await writeTraefikConfigRemote(config, "middlewares", serverId);
-	} else {
-		writeMiddleware(config);
-	}
-	await writeAppTraefikConfig(appConfig, appName, serverId);
+		await removeMiddlewareKeys(serverId, [middlewareName]);
+	});
 };

@@ -3,6 +3,7 @@ import {
 	createLibsql,
 	createMount,
 	deployLibsql,
+	findBackupsByDbId,
 	findEnvironmentById,
 	findLibsqlById,
 	findProjectById,
@@ -12,7 +13,6 @@ import {
 	IS_CLOUD,
 	rebuildDatabase,
 	removeLibsqlById,
-	removeService,
 	startService,
 	startServiceRemote,
 	stopService,
@@ -43,6 +43,7 @@ import {
 } from "@/server/api/trpc";
 import { audit } from "@/server/api/utils/audit";
 import { assertTargetEnvironmentAccess } from "@/server/api/utils/placement-access";
+import { removeDatabaseService } from "@/server/api/utils/remove-database-service";
 import {
 	assertServiceEnvironmentReadAccess,
 	getSharedEnvReadAccess,
@@ -54,12 +55,14 @@ import {
 	apiDeployLibsql,
 	apiFindOneLibsql,
 	apiRebuildLibsql,
+	apiRemoveLibsql,
 	apiResetLibsql,
 	apiSaveEnvironmentVariablesLibsql,
 	apiSaveExternalPortsLibsql,
 	apiUpdateLibsql,
 	libsql as libsqlTable,
 } from "@/server/db/schema";
+import { cancelJobs } from "@/server/utils/backup";
 export const libsqlRouter = createTRPCRouter({
 	create: protectedProcedure
 		.input(apiCreateLibsql)
@@ -362,39 +365,22 @@ export const libsqlRouter = createTRPCRouter({
 		}),
 	remove: protectedProcedure
 		.use(requireSensitiveVerification)
-		.input(apiFindOneLibsql)
+		.input(apiRemoveLibsql)
 		.mutation(async ({ input, ctx }) => {
 			await checkServiceAccess(ctx, input.libsqlId, "delete");
-
 			const libsql = await findLibsqlById(input.libsqlId);
-
-			if (
-				libsql.environment.project.organizationId !==
-				ctx.session.activeOrganizationId
-			) {
-				throw new TRPCError({
-					code: "UNAUTHORIZED",
-					message: "You are not authorized to delete this Libsql",
-				});
-			}
-			await audit(ctx, {
-				action: "delete",
-				resourceType: "service",
-				resourceId: libsql.libsqlId,
-				resourceName: libsql.appName,
+			return removeDatabaseService({
+				ctx,
+				service: libsql,
+				serviceId: libsql.libsqlId,
+				label: "Libsql",
+				panelOnly: input.panelOnly,
+				cancelBackups: async () => {
+					const backups = await findBackupsByDbId(input.libsqlId, "libsql");
+					await cancelJobs(backups);
+				},
+				removeRecord: () => removeLibsqlById(input.libsqlId),
 			});
-			const cleanupOperations = [
-				async () => await removeService(libsql?.appName, libsql.serverId),
-				async () => await removeLibsqlById(input.libsqlId),
-			];
-
-			for (const operation of cleanupOperations) {
-				try {
-					await operation();
-				} catch (_) {}
-			}
-
-			return redactDatabaseServiceSecrets(libsql);
 		}),
 	saveEnvironment: protectedProcedure
 		.input(apiSaveEnvironmentVariablesLibsql)

@@ -8,6 +8,7 @@ import {
 	type SignedScheduledQueueJob,
 	signScheduledQueueJob,
 } from "@dokploy/server/utils/schedules/signed-job";
+import { runBestEffort } from "@dokploy/server/utils/servers/best-effort";
 
 type QueueJob =
 	| {
@@ -99,15 +100,17 @@ export const updateJob = async (job: QueueJob) =>
 export const cancelJobs = async (backups: BackupScheduleList) => {
 	for (const backup of backups) {
 		if (backup.enabled) {
-			if (IS_CLOUD) {
-				await removeJob({
-					cronSchedule: backup.schedule,
-					backupId: backup.backupId,
-					type: "backup",
-				});
-			} else {
-				removeScheduleBackup(backup.backupId);
-			}
+			await runBestEffort(`cancel backup job ${backup.backupId}`, async () => {
+				if (IS_CLOUD) {
+					await removeJob({
+						cronSchedule: backup.schedule,
+						backupId: backup.backupId,
+						type: "backup",
+					});
+				} else {
+					removeScheduleBackup(backup.backupId);
+				}
+			});
 		}
 	}
 };

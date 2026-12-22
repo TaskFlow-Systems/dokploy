@@ -55,6 +55,10 @@ import { AlertBlock } from "@/components/shared/alert-block";
 import { DateTooltip } from "@/components/shared/date-tooltip";
 import { DialogAction } from "@/components/shared/dialog-action";
 import { FocusShortcutInput } from "@/components/shared/focus-shortcut-input";
+import {
+	PanelOnlyDeleteSection,
+	usePanelOnlyDelete,
+} from "@/components/shared/panel-only-delete";
 import { SERVICE_TYPE_OPTIONS } from "@/components/shared/service-type-icon";
 import { StatusTooltip } from "@/components/shared/status-tooltip";
 import {
@@ -127,6 +131,7 @@ import { appRouter } from "@/server/api/root";
 import { api } from "@/utils/api";
 import { useServiceActions } from "@/utils/hooks/use-service-actions";
 import { useWhitelabeling } from "@/utils/hooks/use-whitelabeling";
+import { runBulkServiceDelete } from "@/utils/panel-only-delete";
 
 export type Services = {
 	serverId?: string | null;
@@ -458,6 +463,9 @@ const EnvironmentPage = (
 	const [deleteVolumes, setDeleteVolumes] = useState(false);
 	const [selectedServerId, setSelectedServerId] = useState<string>("all");
 	const [serviceToDelete, setServiceToDelete] = useState<Services | null>(null);
+	const [isSingleDeletePending, setIsSingleDeletePending] = useState(false);
+	const singleDeletePanelOnly = usePanelOnlyDelete(false);
+	const bulkDeletePanelOnly = usePanelOnlyDelete(false);
 	const [serviceToForceDeploy, setServiceToForceDeploy] =
 		useState<Services | null>(null);
 
@@ -589,32 +597,60 @@ const EnvironmentPage = (
 		setSelectedTargetEnvironment("");
 	};
 
-	const handleBulkDelete = async (deleteVolumes = false) => {
-		let success = 0;
-		setIsBulkActionLoading(true);
-		for (const serviceId of selectedServices) {
-			try {
-				const service = filteredServices.find((s) => s.id === serviceId);
-				if (!service) continue;
+	const closeBulkDeleteDialog = () => {
+		if (isBulkActionLoading) return;
+		setIsBulkDeleteDialogOpen(false);
+		setDeleteVolumes(false);
+		bulkDeletePanelOnly.reset();
+	};
 
-				await runServiceAction("delete", service, { deleteVolumes });
-				await utils.environment.one.invalidate({
-					environmentId,
-				});
-				success++;
-			} catch (error) {
-				toast.error(
-					`Error deleting service ${serviceId}: ${error instanceof Error ? error.message : "Unknown error"}`,
+	const handleBulkDelete = async (shouldDeleteVolumes = false) => {
+		const targets = selectedServices
+			.map((serviceId) => filteredServices.find((s) => s.id === serviceId))
+			.filter((service): service is Services => Boolean(service));
+		if (targets.length === 0) return;
+
+		const usePanelOnly = bulkDeletePanelOnly.enabled;
+		setIsBulkActionLoading(true);
+		try {
+			const { deletedCount, preconditionFailed, otherFailed } =
+				await runBulkServiceDelete(targets, (service) =>
+					runServiceAction("delete", service, {
+						deleteVolumes: usePanelOnly ? false : shouldDeleteVolumes,
+						panelOnly: usePanelOnly || undefined,
+					}),
 				);
+
+			for (const failure of [...preconditionFailed, ...otherFailed]) {
+				toast.error(`Error deleting ${failure.item.name}: ${failure.message}`);
 			}
+
+			if (deletedCount > 0) {
+				toast.success(
+					`${deletedCount} service${deletedCount !== 1 ? "s" : ""} deleted successfully`,
+				);
+				await utils.environment.one.invalidate({ environmentId });
+				refetch();
+			}
+
+			if (preconditionFailed.length > 0 && !usePanelOnly) {
+				setSelectedServices(preconditionFailed.map((f) => f.item.id));
+				bulkDeletePanelOnly.offerWithError(
+					preconditionFailed
+						.map((f) => `${f.item.name}: ${f.message}`)
+						.join("\n"),
+				);
+				return;
+			}
+
+			setSelectedServices([]);
+			setIsDropdownOpen(false);
+			setIsBulkDeleteDialogOpen(false);
+			setDeleteVolumes(false);
+			bulkDeletePanelOnly.reset();
+		} finally {
+			setIsBulkActionLoading(false);
 		}
-		if (success > 0) {
-			toast.success(`${success} services deleted successfully`);
-			refetch();
-		}
-		setSelectedServices([]);
-		setIsDropdownOpen(false);
-		setIsBulkActionLoading(false);
 	};
 
 	const closeBulkDeployDialog = () => {
@@ -720,29 +756,38 @@ const EnvironmentPage = (
 	};
 
 	const closeServiceDeleteDialog = () => {
+		if (isSingleDeletePending) return;
 		setServiceToDelete(null);
 		setDeleteVolumes(false);
+		singleDeletePanelOnly.reset();
 	};
 
 	const handleServiceDelete = async (
 		service: Services,
-		deleteVolumes = false,
+		shouldDeleteVolumes = false,
 	) => {
-		toast.promise(
-			(async () => {
-				await runServiceAction("delete", service, { deleteVolumes });
-			})(),
-			{
-				loading: `Deleting ${service.name}...`,
-				success: () => {
-					utils.environment.one.invalidate({ environmentId });
-					return `${service.name} deleted successfully`;
-				},
-				error: (error) =>
-					`Error deleting ${service.name}: ${error instanceof Error ? error.message : "Unknown error"}`,
-			},
-		);
-		closeServiceDeleteDialog();
+		setIsSingleDeletePending(true);
+		try {
+			await runServiceAction("delete", service, {
+				deleteVolumes: singleDeletePanelOnly.enabled
+					? false
+					: shouldDeleteVolumes,
+				panelOnly: singleDeletePanelOnly.enabled || undefined,
+			});
+			await utils.environment.one.invalidate({ environmentId });
+			toast.success(`${service.name} deleted successfully`);
+			setServiceToDelete(null);
+			setDeleteVolumes(false);
+			singleDeletePanelOnly.reset();
+		} catch (error) {
+			const { message } = singleDeletePanelOnly.recordError(
+				error,
+				`Error deleting ${service.name}`,
+			);
+			toast.error(`Error deleting ${service.name}: ${message}`);
+		} finally {
+			setIsSingleDeletePending(false);
+		}
 	};
 
 	// Get unique servers from services
@@ -1050,7 +1095,10 @@ const EnvironmentPage = (
 															disabled={
 																selectedServicesWithRunningStatus.length > 0
 															}
-															onClick={() => setIsBulkDeleteDialogOpen(true)}
+															onClick={() => {
+																bulkDeletePanelOnly.reset();
+																setIsBulkDeleteDialogOpen(true);
+															}}
 														>
 															<Button
 																variant="ghost"
@@ -1201,8 +1249,11 @@ const EnvironmentPage = (
 												<Dialog
 													open={isBulkDeleteDialogOpen}
 													onOpenChange={(open) => {
-														setIsBulkDeleteDialogOpen(open);
-														if (!open) setDeleteVolumes(false);
+														if (open) {
+															setIsBulkDeleteDialogOpen(true);
+														} else {
+															closeBulkDeleteDialog();
+														}
 													}}
 												>
 													<DialogContent>
@@ -1256,7 +1307,15 @@ const EnvironmentPage = (
 																		<div className="flex items-center space-x-2">
 																			<Checkbox
 																				id="deleteVolumes"
-																				checked={deleteVolumes}
+																				checked={
+																					bulkDeletePanelOnly.enabled
+																						? false
+																						: deleteVolumes
+																				}
+																				disabled={
+																					bulkDeletePanelOnly.enabled ||
+																					isBulkActionLoading
+																				}
 																				onCheckedChange={(checked) =>
 																					setDeleteVolumes(checked === true)
 																				}
@@ -1279,26 +1338,36 @@ const EnvironmentPage = (
 																	</div>
 																);
 															})()}
+
+															<PanelOnlyDeleteSection
+																id="bulkDeletePanelOnly"
+																offered={bulkDeletePanelOnly.offered}
+																checked={bulkDeletePanelOnly.enabled}
+																onCheckedChange={bulkDeletePanelOnly.setEnabled}
+																errorMessage={bulkDeletePanelOnly.errorMessage}
+																count={selectedServices.length}
+																disabled={isBulkActionLoading}
+															/>
 														</div>
 
 														<DialogFooter>
 															<Button
 																variant="outline"
-																onClick={() => {
-																	setIsBulkDeleteDialogOpen(false);
-																	setDeleteVolumes(false); // Reset checkbox
-																}}
+																disabled={isBulkActionLoading}
+																onClick={closeBulkDeleteDialog}
 															>
 																Cancel
 															</Button>
 															<Button
 																variant="destructive"
+																isLoading={isBulkActionLoading}
 																onClick={() => {
 																	handleBulkDelete(deleteVolumes);
-																	setIsBulkDeleteDialogOpen(false);
-																	setDeleteVolumes(false); // Reset checkbox
 																}}
-																disabled={isBulkActionLoading}
+																disabled={
+																	isBulkActionLoading ||
+																	selectedServices.length === 0
+																}
 															>
 																Delete Services
 															</Button>
@@ -1629,7 +1698,11 @@ const EnvironmentPage = (
 																<ContextMenuSeparator />
 																<ContextMenuItem
 																	className="flex items-center gap-2 text-red-500 focus:text-red-500"
-																	onClick={() => setServiceToDelete(service)}
+																	onClick={() => {
+																		singleDeletePanelOnly.reset();
+																		setDeleteVolumes(false);
+																		setServiceToDelete(service);
+																	}}
 																>
 																	<Trash2 className="size-4" />
 																	Delete
@@ -1666,7 +1739,10 @@ const EnvironmentPage = (
 						<div className="flex items-center space-x-2">
 							<Checkbox
 								id="deleteServiceVolumes"
-								checked={deleteVolumes}
+								checked={singleDeletePanelOnly.enabled ? false : deleteVolumes}
+								disabled={
+									singleDeletePanelOnly.enabled || isSingleDeletePending
+								}
 								onCheckedChange={(checked) =>
 									setDeleteVolumes(checked === true)
 								}
@@ -1679,12 +1755,26 @@ const EnvironmentPage = (
 							</label>
 						</div>
 					)}
+					<PanelOnlyDeleteSection
+						id="singleDeletePanelOnly"
+						offered={singleDeletePanelOnly.offered}
+						checked={singleDeletePanelOnly.enabled}
+						onCheckedChange={singleDeletePanelOnly.setEnabled}
+						errorMessage={singleDeletePanelOnly.errorMessage}
+						disabled={isSingleDeletePending}
+					/>
 					<DialogFooter>
-						<Button variant="outline" onClick={closeServiceDeleteDialog}>
+						<Button
+							variant="outline"
+							disabled={isSingleDeletePending}
+							onClick={closeServiceDeleteDialog}
+						>
 							Cancel
 						</Button>
 						<Button
 							variant="destructive"
+							isLoading={isSingleDeletePending}
+							disabled={isSingleDeletePending}
 							onClick={() => {
 								if (serviceToDelete) {
 									handleServiceDelete(serviceToDelete, deleteVolumes);

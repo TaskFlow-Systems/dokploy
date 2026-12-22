@@ -14,7 +14,6 @@ import {
 	IS_CLOUD,
 	rebuildDatabase,
 	removePostgresById,
-	removeService,
 	startService,
 	startServiceRemote,
 	stopService,
@@ -51,6 +50,7 @@ import {
 import { audit } from "@/server/api/utils/audit";
 import { buildPostgresPasswordChangeCommand } from "@/server/api/utils/database-password";
 import { assertTargetEnvironmentAccess } from "@/server/api/utils/placement-access";
+import { removeDatabaseService } from "@/server/api/utils/remove-database-service";
 import {
 	assertServiceEnvironmentReadAccess,
 	getSharedEnvReadAccess,
@@ -61,6 +61,7 @@ import {
 	apiDeployPostgres,
 	apiFindOnePostgres,
 	apiRebuildPostgres,
+	apiRemovePostgres,
 	apiResetPostgres,
 	apiSaveEnvironmentVariablesPostgres,
 	apiSaveExternalPortPostgres,
@@ -363,42 +364,22 @@ export const postgresRouter = createTRPCRouter({
 		}),
 	remove: protectedProcedure
 		.use(requireSensitiveVerification)
-		.input(apiFindOnePostgres)
+		.input(apiRemovePostgres)
 		.mutation(async ({ input, ctx }) => {
 			await checkServiceAccess(ctx, input.postgresId, "delete");
 			const postgres = await findPostgresById(input.postgresId);
-
-			if (
-				postgres.environment.project.organizationId !==
-				ctx.session.activeOrganizationId
-			) {
-				throw new TRPCError({
-					code: "UNAUTHORIZED",
-					message: "You are not authorized to delete this Postgres",
-				});
-			}
-
-			await audit(ctx, {
-				action: "delete",
-				resourceType: "service",
-				resourceId: postgres.postgresId,
-				resourceName: postgres.appName,
+			return removeDatabaseService({
+				ctx,
+				service: postgres,
+				serviceId: postgres.postgresId,
+				label: "Postgres",
+				panelOnly: input.panelOnly,
+				cancelBackups: async () => {
+					const backups = await findBackupsByDbId(input.postgresId, "postgres");
+					await cancelJobs(backups);
+				},
+				removeRecord: () => removePostgresById(input.postgresId),
 			});
-			const backups = await findBackupsByDbId(input.postgresId, "postgres");
-
-			const cleanupOperations = [
-				async () => await removeService(postgres?.appName, postgres.serverId),
-				async () => await cancelJobs(backups),
-				async () => await removePostgresById(input.postgresId),
-			];
-
-			for (const operation of cleanupOperations) {
-				try {
-					await operation();
-				} catch (_) {}
-			}
-
-			return redactDatabaseServiceSecrets(postgres);
 		}),
 	saveEnvironment: protectedProcedure
 		.input(apiSaveEnvironmentVariablesPostgres)

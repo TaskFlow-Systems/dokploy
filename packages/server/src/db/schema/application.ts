@@ -485,6 +485,11 @@ export const apiFindOneApplication = z.object({
 	applicationId: z.string().min(1),
 });
 
+export const apiDeleteApplication = z.object({
+	applicationId: z.string().min(1),
+	panelOnly: z.boolean().optional(),
+});
+
 export const apiDeployApplication = createSchema
 	.pick({
 		applicationId: true,

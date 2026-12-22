@@ -3,6 +3,10 @@ import { toast } from "sonner";
 import { pluralize } from "@/lib/utils";
 import { api } from "@/utils/api";
 import { useServiceActions } from "@/utils/hooks/use-service-actions";
+import {
+	getDeleteErrorMessage,
+	isServerPreconditionError,
+} from "@/utils/panel-only-delete";
 
 interface ServiceRef {
 	id: string;
@@ -26,6 +30,7 @@ export const useResourceActions = () => {
 		verb: string,
 		items: T[],
 		step: (item: T) => Promise<unknown>,
+		formatError?: (error: unknown) => string,
 	) => {
 		let done = 0;
 		const failed: T[] = [];
@@ -36,9 +41,10 @@ export const useResourceActions = () => {
 				done++;
 			} catch (error) {
 				failed.push(item);
-				messages.push(
-					`${item.name}: ${error instanceof Error ? error.message : "failed"}`,
-				);
+				const detail = formatError
+					? formatError(error)
+					: getDeleteErrorMessage(error, "failed");
+				messages.push(`${item.name}: ${detail}`);
 			}
 		}
 		if (done > 0) toast.success(`${verb} ${pluralize(done, "item")}`);
@@ -77,8 +83,16 @@ export const useResourceActions = () => {
 		environments: (NamedRef & { projectId: string })[];
 		projects: NamedRef[];
 	}) => {
-		const failedServices = await runEach("Deleted", resources.services, (s) =>
-			runServiceAction("delete", s),
+		const failedServices = await runEach(
+			"Deleted",
+			resources.services,
+			(s) => runServiceAction("delete", s),
+			(error) => {
+				const detail = getDeleteErrorMessage(error, "failed");
+				return isServerPreconditionError(error)
+					? `${detail} To remove it from the panel only, delete the service from its page or environment.`
+					: detail;
+			},
 		);
 		const blocked = new Set(
 			failedServices.flatMap((s) => [s.environmentId, s.projectId]),

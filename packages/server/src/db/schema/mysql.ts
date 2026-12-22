@@ -190,6 +190,11 @@ export const apiFindOneMySql = z.object({
 	mysqlId: z.string().min(1),
 });
 
+export const apiRemoveMySql = z.object({
+	mysqlId: z.string().min(1),
+	panelOnly: z.boolean().optional(),
+});
+
 export const apiChangeMySqlStatus = createSchema
 	.pick({
 		mysqlId: true,

@@ -8,6 +8,10 @@ import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { AlertBlock } from "@/components/shared/alert-block";
+import {
+	PanelOnlyDeleteSection,
+	usePanelOnlyDelete,
+} from "@/components/shared/panel-only-delete";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -30,6 +34,7 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { api } from "@/utils/api";
+import { canConfirmDelete } from "@/utils/panel-only-delete";
 
 const deleteComposeSchema = z.object({
 	projectName: z.string().min(1, {
@@ -90,7 +95,36 @@ export const DeleteService = ({ id, type }: Props) => {
 		resolver: zodResolver(deleteComposeSchema),
 	});
 
+	const isRunning = Boolean(
+		(data &&
+			"applicationStatus" in data &&
+			data?.applicationStatus === "running") ||
+			(data && "composeStatus" in data && data?.composeStatus === "running"),
+	);
+	// A lost server leaves its service in "running" forever.
+	const panelOnly = usePanelOnlyDelete(isRunning && Boolean(data?.serverId));
+	const isConfirmDisabled = !canConfirmDelete({
+		isRunning,
+		panelOnlyEnabled: panelOnly.enabled,
+	});
+
+	const resetAndClose = () => {
+		setIsOpen(false);
+		panelOnly.reset();
+		form.reset();
+	};
+
+	const handleOpenChange = (open: boolean) => {
+		if (!open && isPending) return;
+		if (open) {
+			setIsOpen(true);
+		} else {
+			resetAndClose();
+		}
+	};
+
 	const onSubmit = async (formData: DeleteCompose) => {
+		if (isConfirmDisabled) return;
 		const expectedName = `${data?.name}/${data?.appName}`;
 		if (formData.projectName === expectedName) {
 			const { deleteVolumes } = formData;
@@ -103,17 +137,22 @@ export const DeleteService = ({ id, type }: Props) => {
 				libsqlId: id || "",
 				applicationId: id || "",
 				composeId: id || "",
-				deleteVolumes,
+				deleteVolumes: panelOnly.enabled ? false : deleteVolumes,
+				panelOnly: panelOnly.enabled || undefined,
 			})
 				.then((result) => {
 					push(
 						`/dashboard/project/${result?.environment?.projectId}/environment/${result?.environment?.environmentId}`,
 					);
 					toast.success("Service deleted successfully");
-					setIsOpen(false);
+					resetAndClose();
 				})
-				.catch(() => {
-					toast.error("Error deleting the service");
+				.catch((error) => {
+					const { message } = panelOnly.recordError(
+						error,
+						"Error deleting the service",
+					);
+					toast.error(message);
 				});
 		} else {
 			form.setError("projectName", {
@@ -122,16 +161,10 @@ export const DeleteService = ({ id, type }: Props) => {
 		}
 	};
 
-	const isDisabled =
-		(data &&
-			"applicationStatus" in data &&
-			data?.applicationStatus === "running") ||
-		(data && "composeStatus" in data && data?.composeStatus === "running");
-
 	if (!canDelete) return null;
 
 	return (
-		<Dialog open={isOpen} onOpenChange={setIsOpen}>
+		<Dialog open={isOpen} onOpenChange={handleOpenChange}>
 			<DialogTrigger asChild>
 				<Button
 					variant="ghost"
@@ -201,7 +234,8 @@ export const DeleteService = ({ id, type }: Props) => {
 											<div className="flex items-center">
 												<FormControl>
 													<Checkbox
-														checked={field.value}
+														checked={panelOnly.enabled ? false : field.value}
+														disabled={panelOnly.enabled || isPending}
 														onCheckedChange={field.onChange}
 													/>
 												</FormControl>
@@ -218,17 +252,26 @@ export const DeleteService = ({ id, type }: Props) => {
 						</form>
 					</Form>
 				</div>
-				{isDisabled && (
-					<AlertBlock type="warning" className="w-full mt-5">
+				{isRunning && (
+					<AlertBlock type="warning" className="w-full mt-2">
 						Cannot delete the service while it is running. Please wait for the
 						build to finish and then try again.
 					</AlertBlock>
 				)}
+				<PanelOnlyDeleteSection
+					id="delete-service-panel-only"
+					offered={panelOnly.offered}
+					checked={panelOnly.enabled}
+					onCheckedChange={panelOnly.setEnabled}
+					errorMessage={panelOnly.errorMessage}
+					disabled={isPending}
+				/>
 				<DialogFooter>
 					<Button
 						variant="secondary"
+						disabled={isPending}
 						onClick={() => {
-							setIsOpen(false);
+							handleOpenChange(false);
 						}}
 					>
 						Cancel
@@ -236,7 +279,7 @@ export const DeleteService = ({ id, type }: Props) => {
 
 					<Button
 						isLoading={isPending}
-						disabled={isDisabled}
+						disabled={isConfirmDisabled || isPending}
 						form="hook-form-delete-compose"
 						type="submit"
 						variant="destructive"

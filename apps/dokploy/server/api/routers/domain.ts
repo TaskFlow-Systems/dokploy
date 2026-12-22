@@ -1,4 +1,5 @@
 import {
+	applyDomainPatch,
 	createDomain,
 	findApplicationById,
 	findDomainById,
@@ -10,11 +11,14 @@ import {
 	generateTraefikMeDomain,
 	getServerIpCandidates,
 	getWebServerSettings,
-	manageDomain,
-	removeDomain,
+	manageDomainUnlocked,
 	removeDomainById,
+	removeDomainUnlocked,
+	sanitizeDomainPatch,
+	toServerActionError,
 	updateDomainById,
 	validateDomain,
+	withTraefikConfigLock,
 } from "@dokploy/server";
 import {
 	assertDomainAllowed,
@@ -37,6 +41,27 @@ import {
 	apiFindOneApplication,
 	apiUpdateDomain,
 } from "@/server/db/schema";
+
+const resolveTraefikTarget = async (domain: {
+	applicationId: string | null;
+	previewDeploymentId: string | null;
+}) => {
+	if (domain.applicationId) {
+		return findApplicationById(domain.applicationId);
+	}
+	if (domain.previewDeploymentId) {
+		const preview = await findPreviewDeploymentById(domain.previewDeploymentId);
+		const application = await findApplicationById(preview.applicationId);
+		return { ...application, appName: preview.appName };
+	}
+	return null;
+};
+
+const runForDomain = <T>(
+	target: Awaited<ReturnType<typeof resolveTraefikTarget>>,
+	fn: () => Promise<T>,
+) =>
+	target ? withTraefikConfigLock(target.appName, target.serverId, fn) : fn();
 
 export const domainRouter = createTRPCRouter({
 	create: protectedProcedure
@@ -72,7 +97,10 @@ export const domainRouter = createTRPCRouter({
 					});
 				}
 				assertDomainAllowed(await getDomainRestriction(ctx), input);
-				const domain = await createDomain(input);
+				const domain =
+					input.previewDeploymentId && !input.applicationId
+						? await createDomain(input, { syncPreviewTraefik: true })
+						: await createDomain(input);
 				await audit(ctx, {
 					action: "create",
 					resourceType: "domain",
@@ -84,7 +112,13 @@ export const domainRouter = createTRPCRouter({
 					certificateConflicts: await findDomainCertificateConflicts(domain),
 				};
 			} catch (error) {
-				if (error instanceof TRPCError && error.code === "FORBIDDEN") {
+				if (
+					error instanceof TRPCError &&
+					(error.code === "FORBIDDEN" ||
+						error.code === "PRECONDITION_FAILED" ||
+						error.code === "NOT_FOUND" ||
+						error.code === "UNAUTHORIZED")
+				) {
 					throw error;
 				}
 				throw new TRPCError({
@@ -139,15 +173,15 @@ export const domainRouter = createTRPCRouter({
 	update: protectedProcedure
 		.input(apiUpdateDomain)
 		.mutation(async ({ input, ctx }) => {
-			const currentDomain = await findDomainById(input.domainId);
-			const serviceId = currentDomain.applicationId || currentDomain.composeId;
+			const initialDomain = await findDomainById(input.domainId);
+			const serviceId = initialDomain.applicationId || initialDomain.composeId;
 			if (serviceId) {
 				await checkServicePermissionAndAccess(ctx, serviceId, {
 					domain: ["create"],
 				});
-			} else if (currentDomain.previewDeploymentId) {
+			} else if (initialDomain.previewDeploymentId) {
 				const preview = await findPreviewDeploymentById(
-					currentDomain.previewDeploymentId,
+					initialDomain.previewDeploymentId,
 				);
 				await checkServicePermissionAndAccess(ctx, preview.applicationId, {
 					domain: ["create"],
@@ -155,47 +189,49 @@ export const domainRouter = createTRPCRouter({
 			}
 
 			const restriction = await getDomainRestriction(ctx);
-			if (restriction) {
+			const checkRestriction = (current: typeof initialDomain) => {
+				if (!restriction) return;
 				const next = {
-					host: input.host ?? currentDomain.host,
-					https: input.https ?? currentDomain.https,
+					host: input.host ?? current.host,
+					https: input.https ?? current.https,
 				};
-				const enabling = input.enabled === true && !currentDomain.enabled;
-				if (next.host !== currentDomain.host || enabling) {
+				const enabling = input.enabled === true && !current.enabled;
+				if (next.host !== current.host || enabling) {
 					assertDomainAllowed(restriction, next);
-				} else if (
-					restriction.requireHttps &&
-					currentDomain.https &&
-					!next.https
-				) {
+				} else if (restriction.requireHttps && current.https && !next.https) {
 					throw new TRPCError({
 						code: "FORBIDDEN",
 						message: "Your role requires HTTPS on domains",
 					});
 				}
-			}
+			};
+			checkRestriction(initialDomain);
 
-			const result = await updateDomainById(input.domainId, input);
-			const domain = await findDomainById(input.domainId);
+			const patch = sanitizeDomainPatch(input);
+			const target = await resolveTraefikTarget(initialDomain);
+
+			const { result, domain } = await runForDomain(target, async () => {
+				const currentDomain = await findDomainById(input.domainId);
+				checkRestriction(currentDomain);
+				if (target) {
+					const nextDomain = applyDomainPatch(currentDomain, patch);
+					try {
+						await manageDomainUnlocked(target, nextDomain);
+					} catch (error) {
+						throw toServerActionError(error, "Update domain");
+					}
+				}
+				const updated = await updateDomainById(input.domainId, patch);
+				const fresh = await findDomainById(input.domainId);
+				return { result: updated, domain: fresh };
+			});
+
 			await audit(ctx, {
 				action: "update",
 				resourceType: "domain",
 				resourceId: domain.domainId,
 				resourceName: domain.host,
 			});
-			if (domain.applicationId) {
-				const application = await findApplicationById(domain.applicationId);
-				await manageDomain(application, domain);
-			} else if (domain.previewDeploymentId) {
-				const previewDeployment = await findPreviewDeploymentById(
-					domain.previewDeploymentId,
-				);
-				const application = await findApplicationById(
-					previewDeployment.applicationId,
-				);
-				application.appName = previewDeployment.appName;
-				await manageDomain(application, domain);
-			}
 			return {
 				...result,
 				certificateConflicts: await findDomainCertificateConflicts(domain),
@@ -204,53 +240,61 @@ export const domainRouter = createTRPCRouter({
 	toggleEnable: protectedProcedure
 		.input(apiFindDomain)
 		.mutation(async ({ input, ctx }) => {
-			const currentDomain = await findDomainById(input.domainId);
-			const serviceId = currentDomain.applicationId || currentDomain.composeId;
+			const initialDomain = await findDomainById(input.domainId);
+			const serviceId = initialDomain.applicationId || initialDomain.composeId;
 			if (serviceId) {
 				await checkServicePermissionAndAccess(ctx, serviceId, {
 					domain: ["create"],
 				});
-			} else if (currentDomain.previewDeploymentId) {
+			} else if (initialDomain.previewDeploymentId) {
 				const preview = await findPreviewDeploymentById(
-					currentDomain.previewDeploymentId,
+					initialDomain.previewDeploymentId,
 				);
 				await checkServicePermissionAndAccess(ctx, preview.applicationId, {
 					domain: ["create"],
 				});
 			}
 
-			if (!currentDomain.enabled) {
-				assertDomainAllowed(await getDomainRestriction(ctx), currentDomain);
+			const restriction = await getDomainRestriction(ctx);
+			if (!initialDomain.enabled) {
+				assertDomainAllowed(restriction, initialDomain);
 			}
 
-			const result = await updateDomainById(input.domainId, {
-				enabled: !currentDomain.enabled,
+			// Applications apply instantly through the traefik file provider:
+			// manageDomainUnlocked creates the router when enabled and removes it
+			// when disabled. Compose domains are docker labels and only change on
+			// the next deployment, so we skip locks and SSH for them.
+			const target = await resolveTraefikTarget(initialDomain);
+
+			const { result, domain } = await runForDomain(target, async () => {
+				const currentDomain = await findDomainById(input.domainId);
+				const nextEnabled = !currentDomain.enabled;
+				if (nextEnabled) {
+					assertDomainAllowed(restriction, currentDomain);
+				}
+				if (target) {
+					const nextDomain = applyDomainPatch(currentDomain, {
+						enabled: nextEnabled,
+					});
+					try {
+						await manageDomainUnlocked(target, nextDomain);
+					} catch (error) {
+						throw toServerActionError(error, "Toggle domain");
+					}
+				}
+				const updated = await updateDomainById(input.domainId, {
+					enabled: nextEnabled,
+				});
+				const fresh = await findDomainById(input.domainId);
+				return { result: updated, domain: fresh };
 			});
-			const domain = await findDomainById(input.domainId);
+
 			await audit(ctx, {
 				action: "update",
 				resourceType: "domain",
 				resourceId: domain.domainId,
 				resourceName: domain.host,
 			});
-
-			// Applications apply instantly through the traefik file provider:
-			// manageDomain creates the router when enabled and removes it when
-			// disabled. Compose domains are docker labels and only change on the
-			// next deployment, so we just persist the flag here.
-			if (domain.applicationId) {
-				const application = await findApplicationById(domain.applicationId);
-				await manageDomain(application, domain);
-			} else if (domain.previewDeploymentId) {
-				const previewDeployment = await findPreviewDeploymentById(
-					domain.previewDeploymentId,
-				);
-				const application = await findApplicationById(
-					previewDeployment.applicationId,
-				);
-				application.appName = previewDeployment.appName;
-				await manageDomain(application, domain);
-			}
 
 			return {
 				...result,
@@ -277,33 +321,42 @@ export const domainRouter = createTRPCRouter({
 	delete: protectedProcedure
 		.input(apiFindDomain)
 		.mutation(async ({ input, ctx }) => {
-			const domain = await findDomainById(input.domainId);
-			const serviceId = domain.applicationId || domain.composeId;
+			const initialDomain = await findDomainById(input.domainId);
+			const serviceId = initialDomain.applicationId || initialDomain.composeId;
 			if (serviceId) {
 				await checkServicePermissionAndAccess(ctx, serviceId, {
 					domain: ["delete"],
 				});
-			} else if (domain.previewDeploymentId) {
+			} else if (initialDomain.previewDeploymentId) {
 				const preview = await findPreviewDeploymentById(
-					domain.previewDeploymentId,
+					initialDomain.previewDeploymentId,
 				);
 				await checkServicePermissionAndAccess(ctx, preview.applicationId, {
 					domain: ["delete"],
 				});
 			}
 
-			const result = await removeDomainById(input.domainId);
+			const target = await resolveTraefikTarget(initialDomain);
+
+			const { result, domain } = await runForDomain(target, async () => {
+				const currentDomain = await findDomainById(input.domainId);
+				if (target) {
+					try {
+						await removeDomainUnlocked(target, currentDomain.uniqueConfigKey);
+					} catch (error) {
+						throw toServerActionError(error, "Delete domain");
+					}
+				}
+				const removed = await removeDomainById(input.domainId);
+				return { result: removed, domain: currentDomain };
+			});
+
 			await audit(ctx, {
 				action: "delete",
 				resourceType: "domain",
 				resourceId: domain.domainId,
 				resourceName: domain.host,
 			});
-
-			if (domain.applicationId) {
-				const application = await findApplicationById(domain.applicationId);
-				await removeDomain(application, domain.uniqueConfigKey);
-			}
 
 			return result;
 		}),

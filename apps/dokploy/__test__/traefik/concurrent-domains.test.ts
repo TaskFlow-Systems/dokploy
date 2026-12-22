@@ -1,8 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ApplicationNested, Domain } from "@dokploy/server";
-import { manageDomain, removeDomain } from "@dokploy/server";
+import type { ApplicationNested, Domain, Redirect } from "@dokploy/server";
+import {
+	createPathMiddlewares,
+	createRedirectMiddleware,
+	manageDomain,
+	removeDomain,
+} from "@dokploy/server";
 import type { FileConfig } from "@dokploy/server/utils/traefik/file-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
@@ -120,5 +125,117 @@ describe.each([
 		expect(Object.keys(readConfig().http?.routers ?? {})).toEqual([
 			`${appName}-router-5`,
 		]);
+	});
+
+	it("keeps every app's middlewares when different apps write middlewares.yml concurrently", async () => {
+		const apps = ["app-a", "app-b", "app-c", "app-d"].map(
+			(name) =>
+				({
+					appName: name,
+					serverId,
+					redirects: [],
+					security: [],
+				}) as unknown as ApplicationNested,
+		);
+
+		await Promise.all(
+			apps.map((entry, idx) =>
+				createPathMiddlewares(entry, {
+					...domainFor(idx + 1),
+					path: "/api",
+					stripPath: true,
+					internalPath: "/v2",
+				}),
+			),
+		);
+
+		const raw = serverId
+			? remoteFiles.get("/etc/dokploy/traefik/dynamic/middlewares.yml")
+			: fs.readFileSync(
+					path.join(cwd, ".docker/traefik/dynamic", "middlewares.yml"),
+					"utf8",
+				);
+		const parsed = parse(raw ?? "") as FileConfig;
+		const names = Object.keys(parsed.http?.middlewares ?? {}).sort();
+
+		expect(names).toEqual(
+			apps
+				.flatMap((entry, idx) => [
+					`addprefix-${entry.appName}-${idx + 1}`,
+					`stripprefix-${entry.appName}-${idx + 1}`,
+				])
+				.sort(),
+		);
+	});
+
+	it("serializes redirect middleware creation alongside domain updates without deadlocking", async () => {
+		const redirect: Redirect = {
+			redirectId: "r-1",
+			regex: "^http://(.*)",
+			replacement: "https://$1",
+			permanent: true,
+			uniqueConfigKey: 1,
+			createdAt: "",
+			applicationId: "app-1",
+		};
+
+		await Promise.all([
+			manageDomain(app, {
+				...domainFor(1),
+				path: "/api",
+				stripPath: true,
+			}),
+			createRedirectMiddleware(app, redirect),
+		]);
+
+		const rawMw = serverId
+			? remoteFiles.get("/etc/dokploy/traefik/dynamic/middlewares.yml")
+			: fs.readFileSync(
+					path.join(cwd, ".docker/traefik/dynamic", "middlewares.yml"),
+					"utf8",
+				);
+		const mw = parse(rawMw ?? "") as FileConfig;
+		expect(mw.http?.middlewares?.[`stripprefix-${appName}-1`]).toBeDefined();
+		expect(mw.http?.middlewares?.[`redirect-${appName}-1`]).toBeDefined();
+	});
+});
+
+describe("cross-module Traefik config lock sharing", () => {
+	it("serializes across separate module instances via globalThis", async () => {
+		const modA = await import("@dokploy/server/utils/traefik/application");
+		vi.resetModules();
+		const modB = await import("@dokploy/server/utils/traefik/application");
+		expect(modA.withTraefikConfigLock).not.toBe(modB.withTraefikConfigLock);
+
+		const events: string[] = [];
+		let releaseFirst!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			releaseFirst = resolve;
+		});
+
+		const first = modA.withTraefikConfigLock(
+			"shared-app",
+			"srv-1",
+			async () => {
+				events.push("a:start");
+				await gate;
+				events.push("a:end");
+			},
+		);
+		const second = modB.withTraefikConfigLock(
+			"shared-app",
+			"srv-1",
+			async () => {
+				events.push("b:start");
+				events.push("b:end");
+			},
+		);
+
+		await new Promise((r) => setTimeout(r, 15));
+		expect(events).toEqual(["a:start"]);
+
+		releaseFirst();
+		await Promise.all([first, second]);
+		expect(events).toEqual(["a:start", "a:end", "b:start", "b:end"]);
 	});
 });

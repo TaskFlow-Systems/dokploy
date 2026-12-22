@@ -1,6 +1,11 @@
+import { SERVER_ACTION_TIMEOUT_MS } from "@dokploy/server/utils/servers/action-error";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls: string[] = [];
+const mocks = vi.hoisted(() => ({
+	getRemoteDocker: vi.fn(),
+	removeService: vi.fn(),
+}));
 
 vi.mock("@dokploy/server/db", () => {
 	const tx = {
@@ -48,13 +53,7 @@ vi.mock("@dokploy/server/services/deployment", () => ({
 }));
 
 vi.mock("@dokploy/server/utils/servers/remote-docker", () => ({
-	getRemoteDocker: async () => ({
-		getService: (appName: string) => ({
-			remove: async () => {
-				calls.push(`removeService:${appName}`);
-			},
-		}),
-	}),
+	getRemoteDocker: mocks.getRemoteDocker,
 }));
 
 vi.mock("@dokploy/server/utils/filesystem/directory", () => ({
@@ -90,11 +89,24 @@ import { removePreviewDeployment } from "@dokploy/server/services/preview-deploy
 describe("removePreviewDeployment", () => {
 	beforeEach(() => {
 		calls.length = 0;
+		vi.clearAllMocks();
+		mocks.removeService.mockImplementation(async () => undefined);
+		mocks.getRemoteDocker.mockImplementation(async () => ({
+			getService: (appName: string) => ({
+				remove: async () => {
+					calls.push(`removeService:${appName}`);
+					return mocks.removeService();
+				},
+			}),
+		}));
 	});
 
-	it("removes the Swarm service before deleting the preview row", async () => {
+	it("removes the Swarm service with a timeout before deleting the preview row", async () => {
 		await removePreviewDeployment("pd-1");
 
+		expect(mocks.getRemoteDocker).toHaveBeenCalledWith("server-1", {
+			timeoutMs: SERVER_ACTION_TIMEOUT_MS,
+		});
 		expect(calls).toEqual([
 			"removeService:preview-app-abc123",
 			"deleteRow",
@@ -102,5 +114,23 @@ describe("removePreviewDeployment", () => {
 			"removeDirectoryCode",
 			"removeTraefikConfig",
 		]);
+	});
+
+	it("treats HTTP 404 from Docker as success", async () => {
+		mocks.removeService.mockRejectedValueOnce({ statusCode: 404 });
+
+		await removePreviewDeployment("pd-1");
+
+		expect(calls).toContain("deleteRow");
+	});
+
+	it("throws PRECONDITION_FAILED and keeps the row when the server fails", async () => {
+		mocks.removeService.mockRejectedValueOnce(new Error("SSH timeout"));
+
+		await expect(removePreviewDeployment("pd-1")).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+			message: expect.stringContaining("SSH timeout"),
+		});
+		expect(calls).toEqual(["removeService:preview-app-abc123"]);
 	});
 });

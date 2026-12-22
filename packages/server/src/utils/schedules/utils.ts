@@ -20,6 +20,7 @@ import { getComposeContainer, getServiceContainer } from "../docker/utils";
 import { quoteShellArg } from "../filesystem/safe-path";
 import { execAsyncRemote } from "../process/execAsync";
 import { spawnAsync } from "../process/spawnAsync";
+import { runBestEffort } from "../servers/best-effort";
 import { quoteShellArgs } from "../shell";
 import { buildServerScheduleCommand } from "./run-process";
 
@@ -62,7 +63,10 @@ export const removeScheduleJobsByOwner = async (owner: {
 }) => {
 	const ownedSchedules = await findSchedulesByOwner(owner);
 	for (const ownedSchedule of ownedSchedules) {
-		removeScheduleJob(ownedSchedule.scheduleId);
+		await runBestEffort(
+			`cancel schedule job ${ownedSchedule.scheduleId}`,
+			async () => removeScheduleJob(ownedSchedule.scheduleId),
+		);
 	}
 	return ownedSchedules;
 };

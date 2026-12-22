@@ -183,6 +183,11 @@ export const apiFindOneMongo = z.object({
 	mongoId: z.string().min(1),
 });
 
+export const apiRemoveMongo = z.object({
+	mongoId: z.string().min(1),
+	panelOnly: z.boolean().optional(),
+});
+
 export const apiChangeMongoStatus = createSchema
 	.pick({
 		mongoId: true,

@@ -4,8 +4,9 @@ import {
 	createServiceConfig,
 	loadOrCreateConfig,
 	loadOrCreateConfigRemote,
-	removeTraefikConfig,
+	pruneEmptyTraefikSections,
 	removeTraefikConfigRemote,
+	removeTraefikConfigStrict,
 	withTraefikConfigLock,
 	writeTraefikConfig,
 	writeTraefikConfigRemote,
@@ -14,13 +15,12 @@ import type { FileConfig, HttpRouter } from "./file-types";
 import {
 	createForwardAuthMiddleware,
 	forwardAuthMiddlewareName,
-	removeForwardAuthMiddleware,
 } from "./forward-auth";
-import { createPathMiddlewares, removePathMiddlewares } from "./middleware";
+import { createPathMiddlewares, removeMiddlewareKeys } from "./middleware";
 
 export const manageDomain = (app: ApplicationNested, domain: Domain) =>
 	withTraefikConfigLock(app.appName, app.serverId, () =>
-		applyDomain(app, domain),
+		manageDomainUnlocked(app, domain),
 	);
 
 export const removeDomain = (
@@ -28,17 +28,44 @@ export const removeDomain = (
 	uniqueKey: number,
 ) =>
 	withTraefikConfigLock(application.appName, application.serverId, () =>
-		deleteDomain(application, uniqueKey),
+		removeDomainUnlocked(application, uniqueKey),
 	);
 
-const applyDomain = async (app: ApplicationNested, domain: Domain) => {
+const removeUnusedDomainMiddlewares = async (
+	app: ApplicationNested,
+	domain: Domain,
+) => {
+	const { appName, serverId } = app;
+	const { uniqueConfigKey, internalPath, stripPath, path, forwardAuthEnabled } =
+		domain;
+	const unusedKeys: string[] = [];
+
+	if (!(internalPath && internalPath !== "/" && internalPath !== path)) {
+		unusedKeys.push(`addprefix-${appName}-${uniqueConfigKey}`);
+	}
+	if (!(stripPath && path && path !== "/")) {
+		unusedKeys.push(`stripprefix-${appName}-${uniqueConfigKey}`);
+	}
+	if (!forwardAuthEnabled) {
+		const name = forwardAuthMiddlewareName(appName, uniqueConfigKey);
+		unusedKeys.push(name, `${name}-errors`);
+	}
+
+	await removeMiddlewareKeys(serverId, unusedKeys, { pruneEmpty: true });
+};
+
+/** Caller must hold withTraefikConfigLock(app.appName, app.serverId). */
+export const manageDomainUnlocked = async (
+	app: ApplicationNested,
+	domain: Domain,
+) => {
 	const { appName } = app;
 
 	// A disabled domain keeps its configuration in the database but must never
 	// expose a traefik router. Guarding here covers every caller (create, update,
 	// forward-auth, toggle) so a disabled domain can't be revived from any path.
 	if (!domain.enabled) {
-		await deleteDomain(app, domain.uniqueConfigKey);
+		await removeDomainUnlocked(app, domain.uniqueConfigKey);
 		return;
 	}
 
@@ -75,6 +102,8 @@ const applyDomain = async (app: ApplicationNested, domain: Domain) => {
 
 	config.http.services[serviceName] = createServiceConfig(appName, domain);
 
+	// Create needed middlewares before writing the router, and remove stale ones
+	// only after the router no longer references them.
 	await createPathMiddlewares(app, domain);
 	await createForwardAuthMiddleware(app, domain);
 
@@ -83,9 +112,21 @@ const applyDomain = async (app: ApplicationNested, domain: Domain) => {
 	} else {
 		writeTraefikConfig(config, appName);
 	}
+
+	try {
+		await removeUnusedDomainMiddlewares(app, domain);
+	} catch (error) {
+		// Unused middlewares are harmless; failing here would roll back or reject
+		// an operation whose updated route file is already active on the server.
+		console.error(
+			`Error cleaning up unused middlewares for ${appName}:`,
+			error,
+		);
+	}
 };
 
-const deleteDomain = async (
+/** Caller must hold withTraefikConfigLock(application.appName, application.serverId). */
+export const removeDomainUnlocked = async (
 	application: ApplicationNested,
 	uniqueKey: number,
 ) => {
@@ -112,25 +153,36 @@ const deleteDomain = async (
 		delete config.http.services[serviceKey];
 	}
 
-	await removePathMiddlewares(application, uniqueKey);
-	await removeForwardAuthMiddleware(application, uniqueKey);
-
-	// verify if is the last router if so we delete the router
-	if (
-		config?.http?.routers &&
-		Object.keys(config?.http?.routers).length === 0
-	) {
+	// Update or remove the route file before removing middlewares so a mid-flight
+	// SSH error never leaves an active router referencing a deleted middleware.
+	if (!pruneEmptyTraefikSections(config)) {
 		if (serverId) {
 			await removeTraefikConfigRemote(appName, serverId);
 		} else {
-			await removeTraefikConfig(appName);
+			await removeTraefikConfigStrict(appName);
 		}
+	} else if (serverId) {
+		await writeTraefikConfigRemote(config, appName, serverId);
 	} else {
-		if (serverId) {
-			await writeTraefikConfigRemote(config, appName, serverId);
-		} else {
-			writeTraefikConfig(config, appName);
-		}
+		writeTraefikConfig(config, appName);
+	}
+
+	const forwardAuthName = forwardAuthMiddlewareName(appName, uniqueKey);
+	try {
+		await removeMiddlewareKeys(
+			serverId,
+			[
+				`addprefix-${appName}-${uniqueKey}`,
+				`stripprefix-${appName}-${uniqueKey}`,
+				forwardAuthName,
+				`${forwardAuthName}-errors`,
+			],
+			{ pruneEmpty: true },
+		);
+	} catch (error) {
+		// Unused middlewares are harmless; failing here would block deleting or
+		// disabling a domain whose route is already gone from the server.
+		console.error(`Error cleaning up middlewares for ${appName}:`, error);
 	}
 };
 

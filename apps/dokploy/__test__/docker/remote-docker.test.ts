@@ -20,6 +20,9 @@ vi.mock("@dokploy/server/utils/servers/destination", () => ({
 const { getRemoteDocker } = await import(
 	"@dokploy/server/utils/servers/remote-docker"
 );
+const { removeServiceStrict } = await import(
+	"@dokploy/server/utils/docker/utils"
+);
 
 // The suite runs on Node, where docker-modem's own ssh address ("ssh:<host>:
 // <port><host>") is rejected with "Invalid port in url"; `REMOTE_DOCKER_SSH_*`
@@ -267,6 +270,41 @@ describe("getRemoteDocker", () => {
 		} finally {
 			process.off("uncaughtException", onUncaught);
 			process.off("unhandledRejection", onUnhandled);
+		}
+	}, 10_000);
+
+	it("removeServiceStrict succeeds on 200 and 404, throws on 503, and enforces timeoutMs", async () => {
+		if (real) return;
+
+		await expect(
+			removeServiceStrict("existing-service", "remote-1"),
+		).resolves.toBeUndefined();
+		await expect(
+			removeServiceStrict("missing-service", "remote-1"),
+		).resolves.toBeUndefined();
+		await expect(removeServiceStrict("not-swarm", "remote-1")).rejects.toThrow(
+			/503/,
+		);
+
+		const silent = await startDockerOverSsh({ hangResponse: true });
+		try {
+			mocks.host = "127.0.0.1";
+			mocks.server = {
+				serverId: "remote-silent-rm",
+				sshKeyId: "key",
+				port: silent.sshPort,
+				username: "root",
+				sshKey: { privateKey: clientKey },
+			};
+			const startedAt = Date.now();
+			await expect(
+				removeServiceStrict("existing-service", "remote-silent-rm", {
+					timeoutMs: 300,
+				}),
+			).rejects.toThrow();
+			expect(Date.now() - startedAt).toBeLessThan(2_000);
+		} finally {
+			await silent.close();
 		}
 	}, 10_000);
 });

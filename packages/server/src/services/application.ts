@@ -38,6 +38,7 @@ import { cloneGithubRepository } from "@dokploy/server/utils/providers/github";
 import { cloneGitlabRepository } from "@dokploy/server/utils/providers/gitlab";
 import { getRemoteDocker } from "@dokploy/server/utils/servers/remote-docker";
 import { createTraefikConfig } from "@dokploy/server/utils/traefik/application";
+import { syncApplicationRoutes } from "@dokploy/server/utils/traefik/sync-routes";
 import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
 import type { z } from "zod";
@@ -348,6 +349,31 @@ export const reloadApplication = async (applicationId: string) => {
 	return application;
 };
 
+const syncRoutesAfterRollout = async (
+	application: {
+		applicationId: string;
+		appName: string;
+		serverId: string | null;
+	},
+	logServerId: string | null,
+	logPath: string,
+) => {
+	try {
+		await syncApplicationRoutes({
+			applicationId: application.applicationId,
+			appName: application.appName,
+			traefikServerId: application.serverId,
+			logServerId,
+			logPath,
+		});
+	} catch (error) {
+		console.error(
+			`Failed to sync Traefik routes for ${application.appName}:`,
+			error,
+		);
+	}
+};
+
 export const deployApplication = async ({
 	applicationId,
 	titleLog = "Manual deployment",
@@ -417,6 +443,7 @@ export const deployApplication = async ({
 		});
 
 		await rollOutApplication(application, deployment.logPath, serverId);
+		await syncRoutesAfterRollout(application, serverId, deployment.logPath);
 		await updateDeploymentStatus(deployment.deploymentId, "done");
 		await updateApplicationStatus(applicationId, "done");
 
@@ -514,6 +541,7 @@ export const rebuildApplication = async ({
 			runBuildCommand,
 		});
 		await rollOutApplication(application, deployment.logPath, serverId);
+		await syncRoutesAfterRollout(application, serverId, deployment.logPath);
 		await updateDeploymentStatus(deployment.deploymentId, "done");
 		await updateApplicationStatus(applicationId, "done");
 

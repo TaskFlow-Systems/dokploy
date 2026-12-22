@@ -84,6 +84,7 @@ import {
 	startServerUpdate,
 	stopLogCleanup,
 	togglePanelPort,
+	toServerActionError,
 	updateHostStackComponents,
 	updateLetsEncryptEmail,
 	updateServerById,
@@ -975,7 +976,12 @@ export const settingsRouter = createTRPCRouter({
 				return true;
 			}
 
-			const resourceType = await getDockerResourceType("dokploy");
+			let resourceType: Awaited<ReturnType<typeof getDockerResourceType>>;
+			try {
+				resourceType = await getDockerResourceType("dokploy");
+			} catch (error) {
+				throw toServerActionError(error, "Checking Dokploy service");
+			}
 			if (resourceType !== "service") {
 				throw new TRPCError({
 					code: "BAD_REQUEST",
@@ -1264,11 +1270,18 @@ export const settingsRouter = createTRPCRouter({
 		.query(async ({ input, ctx }) => {
 			assertNotCloudPanelHost(input?.serverId);
 			await assertSettingsServerAccess(ctx, input?.serverId);
-			const envVars = await readEnvironmentVariables(
-				"dokploy-traefik",
-				input?.serverId,
-			);
-			return envVars;
+			try {
+				const envVars = await readEnvironmentVariables(
+					"dokploy-traefik",
+					input?.serverId,
+				);
+				return envVars;
+			} catch (error) {
+				if (error instanceof TRPCError && error.code === "NOT_FOUND") {
+					throw error;
+				}
+				throw toServerActionError(error, "Reading Traefik environment");
+			}
 		}),
 
 	writeTraefikEnv: adminProcedure
@@ -1358,8 +1371,15 @@ export const settingsRouter = createTRPCRouter({
 		.query(async ({ input, ctx }) => {
 			assertNotCloudPanelHost(input?.serverId);
 			await assertSettingsServerAccess(ctx, input?.serverId);
-			const ports = await readPorts("dokploy-traefik", input?.serverId);
-			return ports.some((port) => port.targetPort === 8080);
+			try {
+				const ports = await readPorts("dokploy-traefik", input?.serverId);
+				return ports.some((port) => port.targetPort === 8080);
+			} catch (error) {
+				if (error instanceof TRPCError && error.code === "NOT_FOUND") {
+					return false;
+				}
+				throw toServerActionError(error, "Checking Traefik dashboard port");
+			}
 		}),
 
 	readStatsLogs: adminProcedure
@@ -1676,8 +1696,15 @@ export const settingsRouter = createTRPCRouter({
 		.query(async ({ input, ctx }) => {
 			assertNotCloudPanelHost(input?.serverId);
 			await assertSettingsServerAccess(ctx, input?.serverId);
-			const ports = await readPorts("dokploy-traefik", input?.serverId);
-			return ports;
+			try {
+				const ports = await readPorts("dokploy-traefik", input?.serverId);
+				return ports;
+			} catch (error) {
+				if (error instanceof TRPCError && error.code === "NOT_FOUND") {
+					throw error;
+				}
+				throw toServerActionError(error, "Reading Traefik ports");
+			}
 		}),
 	getTraefikOverview: adminProcedure
 		.input(apiServerSchema)

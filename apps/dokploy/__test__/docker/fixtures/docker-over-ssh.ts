@@ -31,6 +31,16 @@ export const startDockerOverSsh = async (
 			res.end(JSON.stringify({ Version: "29.9.3", ApiVersion: "1.54" }));
 			return;
 		}
+		if (req.method === "DELETE" && req.url === "/services/existing-service") {
+			res.statusCode = 200;
+			res.end(JSON.stringify({}));
+			return;
+		}
+		if (req.method === "DELETE" && req.url === "/services/not-swarm") {
+			res.statusCode = 503;
+			res.end(JSON.stringify({ message: "This node is not a swarm manager" }));
+			return;
+		}
 		res.statusCode = 404;
 		res.end(JSON.stringify({ message: "page not found" }));
 	});

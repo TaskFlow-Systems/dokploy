@@ -1,5 +1,5 @@
 import { standardSchemaResolver as zodResolver } from "@hookform/resolvers/standard-schema";
-import { ArrowRightLeft, Plus, Trash2 } from "lucide-react";
+import { ArrowRightLeft, Loader2, Plus, Trash2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
 import { useFieldArray, useForm } from "react-hook-form";
@@ -69,10 +69,23 @@ export const ManageTraefikPorts = ({ children, serverId }: Props) => {
 		name: "ports",
 	});
 
-	const { data: currentPorts, refetch: refetchPorts } =
-		api.settings.getTraefikPorts.useQuery({
+	const {
+		data: currentPorts,
+		isLoading: isLoadingPorts,
+		isError: isPortsError,
+		error: portsError,
+		refetch: refetchPorts,
+	} = api.settings.getTraefikPorts.useQuery(
+		{
 			serverId,
-		});
+		},
+		{
+			enabled: open,
+			retry: false,
+		},
+	);
+
+	const isPortsUnavailable = isLoadingPorts || isPortsError;
 
 	const { mutateAsync: updatePorts, isPending } =
 		api.settings.updateTraefikPorts.useMutation();
@@ -105,6 +118,7 @@ export const ManageTraefikPorts = ({ children, serverId }: Props) => {
 	};
 
 	const onSubmit = async (data: TraefikPortsForm) => {
+		if (isPortsUnavailable) return;
 		try {
 			await executeWithHealthCheck(() =>
 				updatePorts({
@@ -139,7 +153,9 @@ export const ManageTraefikPorts = ({ children, serverId }: Props) => {
 									</span>
 								</div>
 								<Button
+									type="button"
 									onClick={handleAddPort}
+									disabled={isPortsUnavailable}
 									variant="default"
 									className="gap-2"
 								>
@@ -153,7 +169,15 @@ export const ManageTraefikPorts = ({ children, serverId }: Props) => {
 					<Form {...form}>
 						<form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
 							<div className="grid gap-6 py-4">
-								{fields.length === 0 ? (
+								{isLoadingPorts ? (
+									<div className="flex w-full items-center justify-center py-10">
+										<Loader2 className="size-6 animate-spin text-muted-foreground" />
+									</div>
+								) : isPortsError ? (
+									<AlertBlock type="error">
+										{portsError?.message || "Failed to load Traefik ports."}
+									</AlertBlock>
+								) : fields.length === 0 ? (
 									<div className="flex w-full flex-col items-center justify-center gap-3 pt-10">
 										<ArrowRightLeft className="size-8 text-muted-foreground" />
 										<span className="text-base text-muted-foreground text-center">
@@ -319,6 +343,9 @@ export const ManageTraefikPorts = ({ children, serverId }: Props) => {
 									type="submit"
 									variant="default"
 									className="text-sm"
+									disabled={
+										isPortsUnavailable || isPending || isHealthCheckExecuting
+									}
 									isLoading={isPending || isHealthCheckExecuting}
 								>
 									Save

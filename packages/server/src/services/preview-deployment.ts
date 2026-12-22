@@ -10,9 +10,14 @@ import { TRPCError } from "@trpc/server";
 import { and, desc, eq } from "drizzle-orm";
 import type { z } from "zod";
 import { generatePassword } from "../templates";
+import { removeServiceStrict } from "../utils/docker/utils";
 import { removeDirectoryCode } from "../utils/filesystem/directory";
 import { authGithub } from "../utils/providers/github";
-import { getRemoteDocker } from "../utils/servers/remote-docker";
+import {
+	SERVER_ACTION_TIMEOUT_MS,
+	toServerActionError,
+} from "../utils/servers/action-error";
+import { runBestEffort } from "../utils/servers/best-effort";
 import { removeTraefikConfig } from "../utils/traefik/application";
 import { manageDomain, removeDomain } from "../utils/traefik/domain";
 import { removeForwardAuthMiddleware } from "../utils/traefik/forward-auth";
@@ -75,23 +80,17 @@ export const removePreviewDeployment = async (previewDeploymentId: string) => {
 		if (!preview) return;
 
 		const application = await findApplicationById(preview.applicationId);
-		application.appName = preview.appName;
-		const docker = await getRemoteDocker(application.serverId);
+		const previewApplication = { ...application, appName: preview.appName };
 
 		const removed = await withPreviewDeploymentLock(
 			previewDeploymentId,
 			async (tx) => {
 				try {
-					await docker.getService(preview.appName).remove();
+					await removeServiceStrict(preview.appName, application.serverId, {
+						timeoutMs: SERVER_ACTION_TIMEOUT_MS,
+					});
 				} catch (error) {
-					if (
-						typeof error !== "object" ||
-						error === null ||
-						!("statusCode" in error) ||
-						error.statusCode !== 404
-					) {
-						throw error;
-					}
+					throw toServerActionError(error, "Removing preview deployment");
 				}
 
 				await tx
@@ -104,42 +103,48 @@ export const removePreviewDeployment = async (previewDeploymentId: string) => {
 		);
 		if (!removed) return;
 
-		const cleanupOperations = [
-			() =>
+		await Promise.all([
+			runBestEffort(`remove preview logs for ${preview.appName}`, () =>
 				removeDeploymentsByPreviewDeploymentId(preview, application.serverId),
-			() => removeDirectoryCode(application.appName, application.serverId),
-			async () => {
-				if (preview.domain) {
-					await removeDomain(application, preview.domain.uniqueConfigKey);
-				}
-			},
-			() => removeTraefikConfig(application.appName, application.serverId),
-			async () => {
-				if (application.buildServerId) {
-					await removeDeploymentsByPreviewDeploymentId(
-						preview,
-						application.buildServerId,
-					);
-				}
-			},
-			async () => {
-				if (application.buildServerId) {
-					await removeDirectoryCode(
-						application.appName,
-						application.buildServerId,
-					);
-				}
-			},
-		];
-		for (const operation of cleanupOperations) {
-			try {
-				await operation();
-			} catch (error) {
-				console.error(error);
-			}
-		}
+			),
+			runBestEffort(`remove preview code for ${preview.appName}`, () =>
+				removeDirectoryCode(preview.appName, application.serverId),
+			),
+			runBestEffort(
+				`remove preview Traefik config for ${preview.appName}`,
+				async () => {
+					if (preview.domain) {
+						await removeDomain(
+							previewApplication,
+							preview.domain.uniqueConfigKey,
+						);
+					}
+					await removeTraefikConfig(preview.appName, application.serverId);
+				},
+			),
+			...(application.buildServerId
+				? [
+						runBestEffort(
+							`remove preview build logs for ${preview.appName}`,
+							() =>
+								removeDeploymentsByPreviewDeploymentId(
+									preview,
+									application.buildServerId,
+								),
+						),
+						runBestEffort(
+							`remove preview build code for ${preview.appName}`,
+							() =>
+								removeDirectoryCode(preview.appName, application.buildServerId),
+						),
+					]
+				: []),
+		]);
 		return preview;
 	} catch (error) {
+		if (error instanceof TRPCError) {
+			throw error;
+		}
 		const message =
 			error instanceof Error
 				? error.message
