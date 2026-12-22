@@ -3,6 +3,7 @@ import {
 	createLibsql,
 	createMount,
 	deployLibsql,
+	findBackupsByDbId,
 	findEnvironmentById,
 	findLibsqlById,
 	findProjectById,
@@ -61,6 +62,7 @@ import {
 	apiUpdateLibsql,
 	libsql as libsqlTable,
 } from "@/server/db/schema";
+import { cancelJobs } from "@/server/utils/backup";
 export const libsqlRouter = createTRPCRouter({
 	create: protectedProcedure
 		.input(apiCreateLibsql)
@@ -373,6 +375,10 @@ export const libsqlRouter = createTRPCRouter({
 				serviceId: libsql.libsqlId,
 				label: "Libsql",
 				panelOnly: input.panelOnly,
+				cancelBackups: async () => {
+					const backups = await findBackupsByDbId(input.libsqlId, "libsql");
+					await cancelJobs(backups);
+				},
 				removeRecord: () => removeLibsqlById(input.libsqlId),
 			});
 		}),

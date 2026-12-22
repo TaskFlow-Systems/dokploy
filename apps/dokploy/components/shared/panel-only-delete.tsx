@@ -1,54 +1,59 @@
-import { useCallback, useState } from "react";
+import { useCallback, useReducer, useState } from "react";
 import { AlertBlock } from "@/components/shared/alert-block";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
 	createPanelOnlyDeleteState,
+	getDeleteErrorMessage,
 	getPanelOnlyDeleteWarning,
-	reducePanelOnlyDeleteError,
+	isPanelOnlyDeleteOffered,
+	isServerPreconditionError,
+	reducePanelOnlyDeleteAction,
 } from "@/utils/panel-only-delete";
 
 export const usePanelOnlyDelete = (offerImmediately = false) => {
-	const [state, setState] = useState(() =>
-		createPanelOnlyDeleteState(offerImmediately),
+	// Never seed state.offered from offerImmediately: a stuck "running" offer
+	// lasts only while the service stays running.
+	const [state, dispatch] = useReducer(
+		reducePanelOnlyDeleteAction,
+		undefined,
+		() => createPanelOnlyDeleteState(false),
+	);
+	const offered = isPanelOnlyDeleteOffered(state, offerImmediately);
+	const [prevOffered, setPrevOffered] = useState(offered);
+
+	if (prevOffered !== offered) {
+		setPrevOffered(offered);
+		dispatch({
+			type: "syncOffer",
+			offerImmediately,
+			wasOffered: prevOffered,
+		});
+	}
+
+	const setEnabled = useCallback(
+		(enabled: boolean) => {
+			dispatch({ type: "setEnabled", enabled, offerImmediately });
+		},
+		[offerImmediately],
 	);
 
-	const setEnabled = useCallback((enabled: boolean) => {
-		setState((prev) => ({ ...prev, enabled }));
-	}, []);
-
 	const recordError = useCallback((error: unknown, fallback?: string) => {
-		let result = reducePanelOnlyDeleteError(
-			createPanelOnlyDeleteState(false),
-			error,
-			fallback,
-		);
-		setState((prev) => {
-			result = reducePanelOnlyDeleteError(prev, error, fallback);
-			return result.state;
-		});
-		return {
-			isPreconditionFailed: result.isPreconditionFailed,
-			message: result.message,
-		};
+		const isPreconditionFailed = isServerPreconditionError(error);
+		const message = getDeleteErrorMessage(error, fallback);
+		dispatch({ type: "recordError", error, fallback });
+		return { isPreconditionFailed, message };
 	}, []);
 
 	const offerWithError = useCallback((errorMessage: string) => {
-		setState({
-			offered: true,
-			enabled: false,
-			errorMessage,
-		});
+		dispatch({ type: "offerWithError", errorMessage });
 	}, []);
 
 	const reset = useCallback(() => {
-		setState(createPanelOnlyDeleteState(false));
+		dispatch({ type: "reset" });
 	}, []);
-
-	const offered = state.offered || offerImmediately;
 
 	return {
 		offered,
-		// A build that ends while the box is ticked hides the box; it must not stay on.
 		enabled: offered && state.enabled,
 		errorMessage: state.errorMessage,
 		setEnabled,

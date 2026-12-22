@@ -39,6 +39,19 @@ export const cleanupDeletedApplication = async (
 					timeoutMs: SERVER_ACTION_TIMEOUT_MS,
 				}),
 		);
+		await runBestEffort(
+			`remove preview Traefik config for ${previewDeployment.appName}`,
+			() =>
+				withTraefikConfigLock(
+					previewDeployment.appName,
+					application.serverId,
+					() =>
+						removeTraefikConfigStrict(
+							previewDeployment.appName,
+							application.serverId,
+						),
+				),
+		);
 	}
 
 	// A build that finished between the strict phase and the row delete can

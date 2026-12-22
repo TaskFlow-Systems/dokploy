@@ -316,6 +316,47 @@ describe("planRouteSync (pure decision table)", () => {
 	});
 
 	it.each([
+		["empty file", ""],
+		["comment-only file", "# Managed manually\n"],
+	])("plans and applies an enabled domain on %s", async (_label, rawYaml) => {
+		const app = makeApp();
+		const expected = await buildExpectedDomainRoutes(
+			app as unknown as ApplicationNested,
+			[makeDomain({ host: "fresh.example.com", uniqueConfigKey: 3 })],
+		);
+
+		const plan = planRouteSync(APP_NAME, rawYaml, expected);
+		expect(plan.status).toBe("sync");
+		expect(plan.warnings).toEqual([]);
+		expect(plan.missingDomains).toHaveLength(1);
+		expect(plan.doc).not.toBeNull();
+
+		const applied = applyRouteSyncPlan(
+			plan.doc!,
+			plan.missingDomains,
+			plan.missingServices,
+			plan.existingServices,
+		);
+		expect(applied).not.toBeNull();
+		expect(applied!.addedRouters).toEqual([`${APP_NAME}-router-3`]);
+		expect(applied!.addedServices).toEqual([`${APP_NAME}-service-3`]);
+		const parsed = parse(applied!.yaml) as {
+			http?: {
+				routers?: Record<string, { rule: string; service: string }>;
+				services?: Record<string, unknown>;
+			};
+		};
+		expect(parsed.http?.routers?.[`${APP_NAME}-router-3`]).toMatchObject({
+			rule: "Host(`fresh.example.com`)",
+			service: `${APP_NAME}-service-3`,
+		});
+		expect(parsed.http?.services?.[`${APP_NAME}-service-3`]).toBeDefined();
+		if (rawYaml.includes("# Managed manually")) {
+			expect(applied!.yaml).toContain("# Managed manually");
+		}
+	});
+
+	it.each([
 		[
 			"Go template syntax",
 			"http:\n  routers:\n    r:\n      rule: {{ .Host }}\n",

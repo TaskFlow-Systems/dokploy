@@ -108,11 +108,18 @@ export const DeleteService = ({ id, type }: Props) => {
 		panelOnlyEnabled: panelOnly.enabled,
 	});
 
+	const resetAndClose = () => {
+		setIsOpen(false);
+		panelOnly.reset();
+		form.reset();
+	};
+
 	const handleOpenChange = (open: boolean) => {
-		setIsOpen(open);
-		if (!open) {
-			panelOnly.reset();
-			form.reset();
+		if (!open && isPending) return;
+		if (open) {
+			setIsOpen(true);
+		} else {
+			resetAndClose();
 		}
 	};
 
@@ -138,7 +145,7 @@ export const DeleteService = ({ id, type }: Props) => {
 						`/dashboard/project/${result?.environment?.projectId}/environment/${result?.environment?.environmentId}`,
 					);
 					toast.success("Service deleted successfully");
-					handleOpenChange(false);
+					resetAndClose();
 				})
 				.catch((error) => {
 					const { message } = panelOnly.recordError(

@@ -166,12 +166,13 @@ describe("PanelOnlyDeleteSection rendering", () => {
 });
 
 describe("delete dialogs and hooks wiring", () => {
-	it("DeleteService uses the shared helper, unlocks running with panelOnly, and sends panelOnly", () => {
+	it("DeleteService uses the shared helper, unlocks running with panelOnly, blocks closing while pending, and sends panelOnly", () => {
 		const source = readAppFile(
 			"components/dashboard/compose/delete-service.tsx",
 		);
 		expect(source).toContain("usePanelOnlyDelete(isRunning &&");
 		expect(source).toContain("canConfirmDelete(");
+		expect(source).toContain("if (!open && isPending) return;");
 		expect(source).toContain("panelOnly: panelOnly.enabled || undefined");
 		expect(source).toContain("PanelOnlyDeleteSection");
 		expect(source).not.toContain(".catch(() => {");

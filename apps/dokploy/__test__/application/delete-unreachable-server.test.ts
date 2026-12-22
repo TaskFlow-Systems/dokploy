@@ -17,6 +17,7 @@ import {
 } from "@dokploy/server/db/schema";
 import { DIRECTORY_CLEANUP_TIMEOUT_MS } from "@dokploy/server/utils/filesystem/directory";
 import { SERVER_ACTION_TIMEOUT_MS } from "@dokploy/server/utils/servers/action-error";
+import { TRPCError } from "@trpc/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const order: string[] = [];
@@ -25,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 	audit: vi.fn(),
 	cancelJobs: vi.fn(),
 	cancelScheduleJobsByOwner: vi.fn(),
+	checkServiceAccess: vi.fn(),
 	cleanQueuesByApplication: vi.fn(),
 	cleanQueuesByCompose: vi.fn(),
 	dbDeleteReturning: vi.fn(),
@@ -209,7 +211,7 @@ vi.mock("@dokploy/server/services/permission", () => ({
 	assertNoTraefikLabels: vi.fn(),
 	checkEnvironmentAccess: vi.fn(),
 	checkPermission: vi.fn(),
-	checkServiceAccess: vi.fn(),
+	checkServiceAccess: mocks.checkServiceAccess,
 	checkServicePermissionAndAccess: vi.fn(),
 	findMemberByUserId: vi.fn(),
 	getDomainRestriction: vi.fn(),
@@ -420,6 +422,7 @@ beforeEach(() => {
 	mocks.findApplicationById.mockResolvedValue(baseApplication());
 	mocks.findPreviewDeploymentsByApplicationId.mockResolvedValue([]);
 	mocks.findComposeById.mockResolvedValue(baseCompose());
+	mocks.checkServiceAccess.mockResolvedValue(undefined);
 });
 
 describe("deletion schemas", () => {
@@ -621,6 +624,16 @@ describe("application.delete", () => {
 				([appName]) => appName === "web-abc123",
 			),
 		).toHaveLength(2);
+		expect(
+			mocks.removeTraefikConfigStrict.mock.calls.filter(
+				([appName]) => appName === "preview-web-1",
+			),
+		).toHaveLength(2);
+		expect(
+			mocks.withTraefikConfigLock.mock.calls.filter(
+				([appName]) => appName === "preview-web-1",
+			),
+		).toHaveLength(2);
 		expect(mocks.audit).toHaveBeenCalledWith(
 			expect.anything(),
 			expect.objectContaining({
@@ -676,6 +689,13 @@ describe("application.delete", () => {
 				([appName]) => appName === "web-abc123",
 			),
 		).toHaveLength(2);
+		for (const preview of fivePreviews) {
+			expect(
+				mocks.removeTraefikConfigStrict.mock.calls.filter(
+					([appName]) => appName === preview.appName,
+				),
+			).toHaveLength(2);
+		}
 	});
 
 	it.each([
@@ -880,7 +900,7 @@ describe("database routers remove", () => {
 			idKey: "libsqlId",
 			idValue: "libsql-1",
 			appName: "libsql-abc",
-			hasBackups: false,
+			hasBackups: true,
 			findMock: () => mocks.findLibsqlById,
 			removeMock: () => mocks.removeLibsqlById,
 			call: (input: Record<string, unknown>) =>
@@ -980,6 +1000,10 @@ describe("database routers remove", () => {
 
 			expect(mocks.removeServiceStrict).not.toHaveBeenCalled();
 			if (entry.hasBackups) {
+				expect(mocks.findBackupsByDbId).toHaveBeenCalledWith(
+					entry.idValue,
+					entry.name,
+				);
 				expect(mocks.cancelJobs).toHaveBeenCalledTimes(1);
 			}
 			expect(entry.removeMock()).toHaveBeenCalledWith(entry.idValue);
@@ -994,4 +1018,116 @@ describe("database routers remove", () => {
 			);
 		},
 	);
+});
+
+describe("panelOnly: true authorization and organization boundary", () => {
+	const makePostgresService = (organizationId: string) => ({
+		postgresId: "pg-1",
+		appName: "pg-abc",
+		serverId: "server-1",
+		environment: {
+			environmentId: "env-1",
+			env: "",
+			project: { projectId: "proj-1", organizationId, env: "" },
+		},
+	});
+
+	const assertZeroWrites = () => {
+		expect(mocks.removeServiceStrict).not.toHaveBeenCalled();
+		expect(mocks.stopComposeStrict).not.toHaveBeenCalled();
+		expect(mocks.removeTraefikConfigStrict).not.toHaveBeenCalled();
+		expect(mocks.cancelScheduleJobsByOwner).not.toHaveBeenCalled();
+		expect(mocks.findBackupsByDbId).not.toHaveBeenCalled();
+		expect(mocks.cancelJobs).not.toHaveBeenCalled();
+		expect(mocks.deleteDeploymentFreezesForScope).not.toHaveBeenCalled();
+		expect(mocks.dbDeleteReturning).not.toHaveBeenCalled();
+		expect(mocks.removePostgresById).not.toHaveBeenCalled();
+		expect(mocks.cleanQueuesByApplication).not.toHaveBeenCalled();
+		expect(mocks.cleanQueuesByCompose).not.toHaveBeenCalled();
+		expect(mocks.audit).not.toHaveBeenCalled();
+	};
+
+	it("rejects application, compose, and postgres panelOnly deletes without delete permission and performs no writes", async () => {
+		mocks.checkServiceAccess.mockRejectedValue(
+			new TRPCError({
+				code: "FORBIDDEN",
+				message: "Missing service delete permission",
+			}),
+		);
+		mocks.findPostgresById.mockResolvedValue(makePostgresService("org-1"));
+
+		await expect(
+			applicationRouter
+				.createCaller(createContext())
+				.delete({ applicationId: "app-1", panelOnly: true }),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+		await expect(
+			composeRouter.createCaller(createContext()).delete({
+				composeId: "compose-1",
+				deleteVolumes: false,
+				panelOnly: true,
+			}),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+		await expect(
+			postgresRouter
+				.createCaller(createContext())
+				.remove({ postgresId: "pg-1", panelOnly: true }),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+		assertZeroWrites();
+	});
+
+	it("rejects application, compose, and postgres panelOnly deletes for a foreign organization and performs no writes", async () => {
+		mocks.findApplicationById.mockResolvedValue(
+			baseApplication({
+				environment: {
+					environmentId: "env-2",
+					env: "",
+					project: {
+						projectId: "proj-2",
+						organizationId: "org-other",
+						env: "",
+					},
+				},
+			}),
+		);
+		mocks.findComposeById.mockResolvedValue(
+			baseCompose({
+				environment: {
+					environmentId: "env-2",
+					env: "",
+					project: {
+						projectId: "proj-2",
+						organizationId: "org-other",
+						env: "",
+					},
+				},
+			}),
+		);
+		mocks.findPostgresById.mockResolvedValue(makePostgresService("org-other"));
+
+		await expect(
+			applicationRouter
+				.createCaller(createContext())
+				.delete({ applicationId: "app-1", panelOnly: true }),
+		).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+		await expect(
+			composeRouter.createCaller(createContext()).delete({
+				composeId: "compose-1",
+				deleteVolumes: false,
+				panelOnly: true,
+			}),
+		).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+		await expect(
+			postgresRouter
+				.createCaller(createContext())
+				.remove({ postgresId: "pg-1", panelOnly: true }),
+		).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+		assertZeroWrites();
+	});
 });

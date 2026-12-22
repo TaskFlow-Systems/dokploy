@@ -137,14 +137,26 @@ export const deleteAllMiddlewares = async (application: ApplicationNested) => {
 	await removeMiddlewareKeys(serverId, keys);
 };
 
+const countTemplates = (text: string) => text.split("{{").length - 1;
+
+const parseMiddlewaresYaml = <T>(yamlStr: string): T => {
+	const config = parse(yamlStr) as T;
+	// Traefik evaluates Go templates in dynamic files. A quoted one survives
+	// parse and stringify, a bare one turns into a map and would be lost.
+	const templates = countTemplates(yamlStr);
+	if (templates > 0 && countTemplates(stringify(config)) < templates) {
+		throw new Error("middlewares.yml contains Go template syntax ({{)");
+	}
+	return config;
+};
+
 export const loadMiddlewares = <T>() => {
 	const configPath = localMiddlewaresPath();
 	if (!existsSync(configPath)) {
 		throw new Error(`File not found: ${configPath}`);
 	}
 	const yamlStr = readFileSync(configPath, "utf8");
-	const config = parse(yamlStr) as T;
-	return config;
+	return parseMiddlewaresYaml<T>(yamlStr);
 };
 
 export const loadRemoteMiddlewares = async (serverId: string) => {
@@ -156,7 +168,9 @@ export const loadRemoteMiddlewares = async (serverId: string) => {
 		undefined,
 		{ timeoutMs: SERVER_ACTION_TIMEOUT_MS },
 	);
-	return (parse(stdout) as FileConfig) || { http: { middlewares: {} } };
+	return (
+		parseMiddlewaresYaml<FileConfig>(stdout) || { http: { middlewares: {} } }
+	);
 };
 export const writeMiddleware = (config: FileConfig) => {
 	const configPath = localMiddlewaresPath();

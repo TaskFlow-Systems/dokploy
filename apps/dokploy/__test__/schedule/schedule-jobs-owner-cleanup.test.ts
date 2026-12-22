@@ -60,4 +60,36 @@ describe("cancelScheduleJobsByOwner", () => {
 		).resolves.toBeUndefined();
 		error.mockRestore();
 	});
+
+	it("continues cancelling remaining cloud schedule jobs when one removal fails", async () => {
+		mocks.isCloud = true;
+		mocks.findSchedulesByOwner.mockResolvedValue([
+			{ scheduleId: "s1", cronExpression: "* * * * *", timezone: "UTC" },
+			{ scheduleId: "s2", cronExpression: "0 * * * *", timezone: "UTC" },
+		]);
+		mocks.removeJob
+			.mockRejectedValueOnce(new Error("jobs service timeout"))
+			.mockResolvedValueOnce(undefined);
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		await expect(
+			cancelScheduleJobsByOwner({ applicationId: "app-1" }),
+		).resolves.toBeUndefined();
+
+		expect(mocks.removeJob).toHaveBeenCalledTimes(2);
+		expect(mocks.removeJob).toHaveBeenNthCalledWith(1, {
+			cronSchedule: "* * * * *",
+			scheduleId: "s1",
+			type: "schedule",
+			timezone: "UTC",
+		});
+		expect(mocks.removeJob).toHaveBeenNthCalledWith(2, {
+			cronSchedule: "0 * * * *",
+			scheduleId: "s2",
+			type: "schedule",
+			timezone: "UTC",
+		});
+		expect(error).toHaveBeenCalledTimes(1);
+		error.mockRestore();
+	});
 });

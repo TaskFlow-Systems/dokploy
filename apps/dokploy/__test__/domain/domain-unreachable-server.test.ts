@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import type { ApplicationNested, Domain } from "@dokploy/server";
 import { ExecError } from "@dokploy/server/utils/process/ExecError";
+import { createPathMiddlewares } from "@dokploy/server/utils/traefik/middleware";
+import { TRPCError } from "@trpc/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse, stringify } from "yaml";
 
@@ -360,6 +362,147 @@ describe("domain mutations with unreachable servers and lock ordering", () => {
 		expect(mocks.audit).not.toHaveBeenCalled();
 	});
 
+	it("domain.create with previewDeploymentId writes the route to the preview file and rolls back the row on failure", async () => {
+		const created = await caller.create({
+			host: "pr-42.example.com",
+			previewDeploymentId: "prev-1",
+			domainType: "preview",
+			customCertResolver: "",
+		} as never);
+
+		expect(created.host).toBe("pr-42.example.com");
+		expect(
+			remoteFiles.get("/etc/dokploy/traefik/dynamic/preview-my-app-abc123.yml"),
+		).toContain("Host(`pr-42.example.com`)");
+		expect(remoteFiles.has("/etc/dokploy/traefik/dynamic/my-app.yml")).toBe(
+			false,
+		);
+		expect(deletedIds).toHaveLength(0);
+		expect(mocks.audit).toHaveBeenCalledTimes(1);
+
+		// On route write failure, the inserted preview domain row is removed.
+		insertedRows.length = 0;
+		deletedIds.length = 0;
+		mocks.audit.mockClear();
+		mocks.writeFileRemote.mockRejectedValueOnce(sshDown());
+
+		await expect(
+			caller.create({
+				host: "pr-43.example.com",
+				previewDeploymentId: "prev-1",
+				domainType: "preview",
+				customCertResolver: "",
+			} as never),
+		).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+		expect(mocks.dbTransaction).not.toHaveBeenCalled();
+		expect(insertedRows).toHaveLength(1);
+		expect(deletedIds).toHaveLength(1);
+		expect(mocks.audit).not.toHaveBeenCalled();
+	});
+
+	it("domain.update and toggleEnable re-check role domain restriction on the fresh row inside the lock", async () => {
+		const restriction = {
+			allowedDomains: ["*.allowed.example.com"],
+			requireHttps: true,
+		};
+		mocks.getDomainRestriction.mockResolvedValue(restriction);
+		mocks.assertDomainAllowed.mockImplementation(
+			(_restriction: unknown, domain: { host: string; https?: boolean }) => {
+				if (!domain.host.endsWith(".allowed.example.com")) {
+					throw new TRPCError({
+						code: "FORBIDDEN",
+						message: "Host is not allowed for your role",
+					});
+				}
+			},
+		);
+
+		// 1. domain.update: outside the lock the domain is already enabled, so
+		// keeping host unchanged and enabled: true passes the pre-lock check.
+		// While waiting for the lock, the row is disabled, making this update
+		// re-enable a disallowed host.
+		currentRow = makeDomain({
+			host: "legacy.other.com",
+			https: true,
+			enabled: true,
+		});
+		let releaseUpdateLock!: () => void;
+		const updateLockHeld = new Promise<void>((resolve) => {
+			releaseUpdateLock = resolve;
+		});
+		const updateHolder = withTraefikConfigLock(
+			"my-app",
+			"server-1",
+			() => updateLockHeld,
+		);
+
+		const updatePromise = caller.update({
+			domainId: "domain-1",
+			host: "legacy.other.com",
+			https: true,
+			enabled: true,
+		} as never);
+
+		await vi.waitFor(() =>
+			expect(mocks.domainFindFirst).toHaveBeenCalledTimes(1),
+		);
+		currentRow = makeDomain({
+			host: "legacy.other.com",
+			https: true,
+			enabled: false,
+		});
+		releaseUpdateLock();
+		await updateHolder;
+
+		await expect(updatePromise).rejects.toMatchObject({ code: "FORBIDDEN" });
+		expect(mocks.writeFileRemote).not.toHaveBeenCalled();
+		expect(mocks.dbUpdate).not.toHaveBeenCalled();
+		expect(mocks.audit).not.toHaveBeenCalled();
+
+		// 2. domain.toggleEnable: outside the lock the domain is enabled, so it
+		// looks like a disable (allowed). While waiting for the lock, another
+		// request disables it, turning this toggle into an enable of a forbidden host.
+		mocks.domainFindFirst.mockClear();
+		mocks.assertDomainAllowed.mockClear();
+		currentRow = makeDomain({
+			host: "legacy.other.com",
+			https: true,
+			enabled: true,
+		});
+		let releaseToggleLock!: () => void;
+		const toggleLockHeld = new Promise<void>((resolve) => {
+			releaseToggleLock = resolve;
+		});
+		const toggleHolder = withTraefikConfigLock(
+			"my-app",
+			"server-1",
+			() => toggleLockHeld,
+		);
+
+		const togglePromise = caller.toggleEnable({ domainId: "domain-1" });
+
+		await vi.waitFor(() =>
+			expect(mocks.domainFindFirst).toHaveBeenCalledTimes(1),
+		);
+		currentRow = makeDomain({
+			host: "legacy.other.com",
+			https: true,
+			enabled: false,
+		});
+		releaseToggleLock();
+		await toggleHolder;
+
+		await expect(togglePromise).rejects.toMatchObject({ code: "FORBIDDEN" });
+		expect(mocks.assertDomainAllowed).toHaveBeenCalledWith(
+			restriction,
+			expect.objectContaining({ host: "legacy.other.com", enabled: false }),
+		);
+		expect(mocks.writeFileRemote).not.toHaveBeenCalled();
+		expect(mocks.dbUpdate).not.toHaveBeenCalled();
+		expect(mocks.audit).not.toHaveBeenCalled();
+	});
+
 	it("createDomain for compose skips lock and SSH", async () => {
 		mocks.execAsyncRemote.mockRejectedValue(new Error("SSH must not run"));
 
@@ -643,10 +786,37 @@ describe("domain mutations with unreachable servers and lock ordering", () => {
 		consoleErrorSpy.mockRestore();
 	});
 
-	it("domain.delete keeps the DB row on post-route middleware failure and succeeds cleanly on retry", async () => {
-		remoteFiles.set(
-			"/etc/dokploy/traefik/dynamic/my-app.yml",
-			stringify({
+	it.each([
+		{
+			label: "SSH error",
+			setup: (mwPath: string) => {
+				remoteFiles.set(mwPath, "http: {}\n");
+				return true;
+			},
+		},
+		{
+			label: "broken YAML",
+			setup: (mwPath: string) => {
+				remoteFiles.set(mwPath, "http: [unclosed\n");
+				return false;
+			},
+		},
+		{
+			label: "Go template syntax ({{)",
+			setup: (mwPath: string) => {
+				remoteFiles.set(
+					mwPath,
+					"http:\n  middlewares:\n    custom:\n      rule: {{ .Host }}\n",
+				);
+				return false;
+			},
+		},
+	])(
+		"domain.delete and toggleEnable succeed once the route is removed even when middlewares.yml fails ($label), using one middleware read",
+		async ({ setup }) => {
+			const mwPath = "/etc/dokploy/traefik/dynamic/middlewares.yml";
+			const appPath = "/etc/dokploy/traefik/dynamic/my-app.yml";
+			const initialRoute = stringify({
 				http: {
 					routers: {
 						"my-app-router-7": {
@@ -660,55 +830,133 @@ describe("domain mutations with unreachable servers and lock ordering", () => {
 						},
 					},
 				},
-			}),
-		);
+			});
+			const failSshOnMw = setup(mwPath);
+			const consoleErrorSpy = vi
+				.spyOn(console, "error")
+				.mockImplementation(() => undefined);
+
+			let mwReads = 0;
+			mocks.execAsyncRemote.mockImplementation(
+				async (_serverId: string, command: string) => {
+					if (command.startsWith("rm -f ")) {
+						const target = command.replace(/^rm -f /, "").replace(/^'|'$/g, "");
+						remoteFiles.delete(target);
+						return { stdout: "", stderr: "" };
+					}
+					if (command.includes("middlewares.yml")) {
+						mwReads += 1;
+						if (failSshOnMw) {
+							throw sshDown();
+						}
+					}
+					const file = command.match(/cat '?([^';\s]+)/)?.[1];
+					return { stdout: (file && remoteFiles.get(file)) || "", stderr: "" };
+				},
+			);
+
+			// 1. Disabling via toggleEnable removes the route and succeeds despite middleware failure.
+			remoteFiles.set(appPath, initialRoute);
+			currentRow = makeDomain({ enabled: true });
+			await caller.toggleEnable({ domainId: "domain-1" });
+
+			expect(remoteFiles.has(appPath)).toBe(false);
+			expect(currentRow.enabled).toBe(false);
+			expect(mwReads).toBe(1);
+			expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
+			expect(mocks.audit).toHaveBeenCalledTimes(1);
+
+			// 2. Deleting removes the route and succeeds despite middleware failure, with one read.
+			mwReads = 0;
+			consoleErrorSpy.mockClear();
+			mocks.audit.mockClear();
+			remoteFiles.set(appPath, initialRoute);
+			currentRow = makeDomain({ enabled: true });
+
+			await caller.delete({ domainId: "domain-1" });
+
+			expect(remoteFiles.has(appPath)).toBe(false);
+			expect(mwReads).toBe(1);
+			expect(mocks.dbDelete).toHaveBeenCalledTimes(1);
+			expect(mocks.audit).toHaveBeenCalledTimes(1);
+			expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
+
+			consoleErrorSpy.mockRestore();
+		},
+	);
+
+	it("domain.delete still rejects when writing the updated route file fails", async () => {
+		const appPath = "/etc/dokploy/traefik/dynamic/my-app.yml";
 		remoteFiles.set(
-			"/etc/dokploy/traefik/dynamic/middlewares.yml",
+			appPath,
 			stringify({
 				http: {
-					middlewares: {
-						"stripprefix-my-app-7": { stripPrefix: { prefixes: ["/api"] } },
+					routers: {
+						"my-app-router-7": {
+							rule: "Host(`app.example.com`)",
+							service: "my-app-service-7",
+						},
+						"my-app-router-8": {
+							rule: "Host(`other.example.com`)",
+							service: "my-app-service-8",
+						},
+					},
+					services: {
+						"my-app-service-7": {
+							loadBalancer: { servers: [{ url: "http://my-app:3000" }] },
+						},
+						"my-app-service-8": {
+							loadBalancer: { servers: [{ url: "http://my-app:3000" }] },
+						},
 					},
 				},
 			}),
 		);
+		mocks.writeFileRemote.mockRejectedValueOnce(sshDown());
 
-		let failMiddlewares = true;
-		mocks.execAsyncRemote.mockImplementation(
-			async (_serverId: string, command: string) => {
-				if (command.startsWith("rm -f ")) {
-					const target = command.replace(/^rm -f /, "").replace(/^'|'$/g, "");
-					remoteFiles.delete(target);
-					return { stdout: "", stderr: "" };
-				}
-				if (failMiddlewares && command.includes("middlewares.yml")) {
-					throw sshDown();
-				}
-				const file = command.match(/cat '?([^';\s]+)/)?.[1];
-				return { stdout: (file && remoteFiles.get(file)) || "", stderr: "" };
-			},
-		);
-
-		// First attempt removes the route file, fails on middlewares, keeps DB row.
 		await expect(caller.delete({ domainId: "domain-1" })).rejects.toMatchObject(
 			{ code: "PRECONDITION_FAILED" },
 		);
-		expect(remoteFiles.has("/etc/dokploy/traefik/dynamic/my-app.yml")).toBe(
-			false,
-		);
 		expect(mocks.dbDelete).not.toHaveBeenCalled();
 		expect(mocks.audit).not.toHaveBeenCalled();
+	});
 
-		// Retry after SSH recovers cleans up middlewares and deletes DB row.
-		failMiddlewares = false;
-		await caller.delete({ domainId: "domain-1" });
+	it("createPathMiddlewares still rejects on broken middlewares.yml without corrupting the file", async () => {
+		const broken = "http: [unclosed\n";
+		const mwPath = "/etc/dokploy/traefik/dynamic/middlewares.yml";
+		remoteFiles.set(mwPath, broken);
 
-		const mw = parse(
-			remoteFiles.get("/etc/dokploy/traefik/dynamic/middlewares.yml") ?? "",
-		) as { http?: { middlewares?: Record<string, unknown> } };
-		expect(mw?.http?.middlewares?.["stripprefix-my-app-7"]).toBeUndefined();
-		expect(mocks.dbDelete).toHaveBeenCalledTimes(1);
-		expect(mocks.audit).toHaveBeenCalledTimes(1);
+		await expect(
+			createPathMiddlewares(
+				makeApp(),
+				makeDomain({ path: "/api", stripPath: true, internalPath: "/v2" }),
+			),
+		).rejects.toThrow();
+
+		expect(remoteFiles.get(mwPath)).toBe(broken);
+		expect(mocks.writeFileRemote).not.toHaveBeenCalled();
+	});
+
+	it("createPathMiddlewares keeps a quoted Go template and refuses a bare one", async () => {
+		const mwPath = "/etc/dokploy/traefik/dynamic/middlewares.yml";
+		const add = () =>
+			createPathMiddlewares(
+				makeApp(),
+				makeDomain({ path: "/api", stripPath: true }),
+			);
+		const file = (value: string) =>
+			`http:\n  middlewares:\n    custom:\n      headers:\n        customRequestHeaders:\n          X-Env: ${value}\n`;
+
+		remoteFiles.set(mwPath, file(`'{{ env "REGION" }}'`));
+		await add();
+		const written = remoteFiles.get(mwPath) ?? "";
+		expect(written).toContain('{{ env "REGION" }}');
+		expect(written).toContain("stripprefix-my-app-");
+
+		const bare = file("{{ .Region }}");
+		remoteFiles.set(mwPath, bare);
+		await expect(add()).rejects.toThrow("Go template");
+		expect(remoteFiles.get(mwPath)).toBe(bare);
 	});
 
 	it("compose domains skip Traefik lock and SSH on update, toggleEnable, and delete", async () => {

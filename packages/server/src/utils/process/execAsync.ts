@@ -675,7 +675,6 @@ export const writeFileRemote = async (
 			.once("ready", () => {
 				conn.sftp((err, sftp) => {
 					if (err) {
-						conn.end();
 						reject(
 							new WriteFileRemoteError(`SFTP session failed: ${err.message}`, {
 								remotePath,
@@ -683,10 +682,10 @@ export const writeFileRemote = async (
 								originalError: err,
 							}),
 						);
+						conn.end();
 						return;
 					}
 					const finish = (writeErr?: Error | null) => {
-						conn.end();
 						if (writeErr) {
 							reject(
 								new WriteFileRemoteError(
@@ -694,10 +693,29 @@ export const writeFileRemote = async (
 									{ remotePath, serverId, originalError: writeErr },
 								),
 							);
-							return;
+						} else {
+							resolve();
 						}
-						resolve();
+						conn.end();
 					};
+					if (typeof sftp.once === "function") {
+						sftp.once("close", () => {
+							const closeError = new Error(
+								"SFTP session closed before remote file write completed",
+							);
+							reject(
+								new WriteFileRemoteError(
+									`SFTP session closed while writing ${remotePath}`,
+									{
+										remotePath,
+										serverId,
+										originalError: closeError,
+									},
+								),
+							);
+							conn.end();
+						});
+					}
 
 					if (options?.inPlace) {
 						sftp.writeFile(
@@ -739,13 +757,28 @@ export const writeFileRemote = async (
 				});
 			})
 			.on("error", (err) => {
-				conn.end();
 				reject(
 					new WriteFileRemoteError(`SSH connection error: ${err.message}`, {
 						remotePath,
 						serverId,
 						originalError: err,
 					}),
+				);
+				conn.end();
+			})
+			.on("close", () => {
+				const closeError = new Error(
+					"SSH connection closed before remote file write completed",
+				);
+				reject(
+					new WriteFileRemoteError(
+						`SSH connection closed while writing ${remotePath}`,
+						{
+							remotePath,
+							serverId,
+							originalError: closeError,
+						},
+					),
 				);
 			})
 			.connect({

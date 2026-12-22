@@ -548,7 +548,7 @@ export const writeAppTraefikConfig = async (
 	serverId?: string | null,
 ) => {
 	if (!pruneEmptyTraefikSections(traefikConfig)) {
-		await removeTraefikConfig(appName, serverId);
+		await removeTraefikConfigStrict(appName, serverId);
 		return;
 	}
 	if (serverId) {

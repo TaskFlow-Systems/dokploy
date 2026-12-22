@@ -74,12 +74,59 @@ export const reducePanelOnlyDeleteError = (
 	return {
 		state: {
 			offered: true,
-			enabled: prev.enabled,
+			// Transitioning from hidden to offered must always start unchecked.
+			enabled: prev.offered ? prev.enabled : false,
 			errorMessage: message,
 		},
 		isPreconditionFailed: true,
 		message,
 	};
+};
+
+export type PanelOnlyDeleteAction =
+	| { type: "setEnabled"; enabled: boolean; offerImmediately: boolean }
+	| { type: "syncOffer"; offerImmediately: boolean; wasOffered: boolean }
+	| { type: "recordError"; error: unknown; fallback?: string }
+	| { type: "offerWithError"; errorMessage: string }
+	| { type: "reset" };
+
+export const isPanelOnlyDeleteOffered = (
+	state: PanelOnlyDeleteState,
+	offerImmediately = false,
+): boolean => state.offered || offerImmediately;
+
+export const reducePanelOnlyDeleteAction = (
+	prev: PanelOnlyDeleteState,
+	action: PanelOnlyDeleteAction,
+): PanelOnlyDeleteState => {
+	switch (action.type) {
+		case "setEnabled": {
+			const offered = isPanelOnlyDeleteOffered(prev, action.offerImmediately);
+			const nextEnabled = offered && action.enabled;
+			if (prev.enabled === nextEnabled) return prev;
+			return { ...prev, enabled: nextEnabled };
+		}
+		case "syncOffer": {
+			const offered = isPanelOnlyDeleteOffered(prev, action.offerImmediately);
+			// Clear enabled in state when the offer disappears or transitions from
+			// hidden to offered so a newly surfaced checkbox always starts unchecked.
+			if ((!offered || !action.wasOffered) && prev.enabled) {
+				return { ...prev, enabled: false };
+			}
+			return prev;
+		}
+		case "recordError":
+			return reducePanelOnlyDeleteError(prev, action.error, action.fallback)
+				.state;
+		case "offerWithError":
+			return {
+				offered: true,
+				enabled: false,
+				errorMessage: action.errorMessage,
+			};
+		case "reset":
+			return createPanelOnlyDeleteState(false);
+	}
 };
 
 export const canConfirmDelete = ({

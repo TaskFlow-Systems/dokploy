@@ -15,13 +15,8 @@ import type { FileConfig, HttpRouter } from "./file-types";
 import {
 	createForwardAuthMiddleware,
 	forwardAuthMiddlewareName,
-	removeForwardAuthMiddleware,
 } from "./forward-auth";
-import {
-	createPathMiddlewares,
-	removeMiddlewareKeys,
-	removePathMiddlewares,
-} from "./middleware";
+import { createPathMiddlewares, removeMiddlewareKeys } from "./middleware";
 
 export const manageDomain = (app: ApplicationNested, domain: Domain) =>
 	withTraefikConfigLock(app.appName, app.serverId, () =>
@@ -172,8 +167,23 @@ export const removeDomainUnlocked = async (
 		writeTraefikConfig(config, appName);
 	}
 
-	await removePathMiddlewares(application, uniqueKey);
-	await removeForwardAuthMiddleware(application, uniqueKey);
+	const forwardAuthName = forwardAuthMiddlewareName(appName, uniqueKey);
+	try {
+		await removeMiddlewareKeys(
+			serverId,
+			[
+				`addprefix-${appName}-${uniqueKey}`,
+				`stripprefix-${appName}-${uniqueKey}`,
+				forwardAuthName,
+				`${forwardAuthName}-errors`,
+			],
+			{ pruneEmpty: true },
+		);
+	} catch (error) {
+		// Unused middlewares are harmless; failing here would block deleting or
+		// disabling a domain whose route is already gone from the server.
+		console.error(`Error cleaning up middlewares for ${appName}:`, error);
+	}
 };
 
 /**

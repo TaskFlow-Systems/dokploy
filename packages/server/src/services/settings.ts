@@ -1385,8 +1385,7 @@ type TraefikVersionStatus =
 export const getTraefikOverview = async (serverId?: string) => {
 	const recommendedVersion = TRAEFIK_VERSION;
 
-	// Unlike getDockerResourceType, an unreachable server throws instead of
-	// being reported as a missing Traefik.
+	// Check `docker info` first so a stopped daemon is not reported as missing Traefik.
 	const command = `
 if ! docker info >/dev/null 2>&1; then
 	echo "docker-unavailable"

@@ -144,4 +144,18 @@ describe("writeAppTraefikConfig", () => {
 			options: { modern: { minVersion: "VersionTLS13" } },
 		});
 	});
+
+	it("propagates removal errors when pruning an empty remote config", async () => {
+		mocks.execAsyncRemote.mockRejectedValueOnce(
+			new Error("SSH connection error: ETIMEDOUT"),
+		);
+
+		await expect(
+			writeAppTraefikConfig(
+				{ http: { routers: {}, services: {} } },
+				"no-domain-app",
+				"server-id",
+			),
+		).rejects.toThrow("SSH connection error: ETIMEDOUT");
+	});
 });
