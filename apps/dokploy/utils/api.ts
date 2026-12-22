@@ -1,3 +1,4 @@
+import { DOKPLOY_PANEL_PORT } from "@dokploy/server/constants/panel-port";
 import {
 	createWSClient,
 	httpBatchLink,
@@ -21,7 +22,11 @@ import { noSessionLink, retryUnlessNoSession } from "@/utils/session-expiry";
 
 const getBaseUrl = () => {
 	if (typeof window !== "undefined") return "";
-	return `http://localhost:${process.env.PORT ?? 3000}`;
+	const port =
+		process.env.NODE_ENV === "production"
+			? DOKPLOY_PANEL_PORT
+			: process.env.PORT || DOKPLOY_PANEL_PORT;
+	return `http://localhost:${port}`;
 };
 
 const getWsUrl = () => {

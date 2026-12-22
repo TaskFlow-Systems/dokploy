@@ -27,6 +27,10 @@ pkg.exports = {
 		import: "./src/constants/index.ts",
 		require: "./dist/constants.cjs.js",
 	},
+	"./constants/panel-port": {
+		import: "./src/constants/panel-port.ts",
+		require: "./dist/constants/panel-port.js",
+	},
 	"./utils/schedules/signed-job": {
 		import: "./src/utils/schedules/signed-job.ts",
 		require: "./dist/utils/schedules/signed-job.js",

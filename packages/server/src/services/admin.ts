@@ -9,6 +9,7 @@ import {
 import { TRPCError } from "@trpc/server";
 import { asc, eq } from "drizzle-orm";
 import { IS_CLOUD } from "../constants";
+import { DOKPLOY_PANEL_PORT } from "../constants/panel-port";
 import { filterTenantTrustedOrigins } from "../utils/security/trusted-origin";
 import { getWebServerSettings } from "./web-server-settings";
 
@@ -183,7 +184,7 @@ export const getDokployUrl = async () => {
 		const protocol = settings?.https ? "https" : "http";
 		return `${protocol}://${settings?.host}`;
 	}
-	return `http://${settings?.serverIp}:${process.env.PORT}`;
+	return `http://${settings?.serverIp}:${DOKPLOY_PANEL_PORT}`;
 };
 
 const TRUSTED_ORIGINS_CACHE_TTL_MS = 30 * 60_000;

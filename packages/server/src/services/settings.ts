@@ -10,6 +10,7 @@ import { and, eq } from "drizzle-orm";
 
 import semver from "semver";
 import { docker } from "../constants";
+import { DOKPLOY_PANEL_PORT } from "../constants/panel-port";
 import { db } from "../db";
 import { compose } from "../db/schema";
 import {
@@ -1190,7 +1191,7 @@ export const readPorts = async (
 	);
 };
 
-export const DOKPLOY_PANEL_PORT = 3000;
+export { DOKPLOY_PANEL_PORT };
 
 export const PANEL_PORT_RECOVERY_COMMAND = `docker service update --publish-add published=${DOKPLOY_PANEL_PORT},target=${DOKPLOY_PANEL_PORT},mode=host dokploy`;
 

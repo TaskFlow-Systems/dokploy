@@ -19,6 +19,10 @@ pkg.exports = {
 		import: "./dist/db/index.js",
 		require: "./dist/db/index.cjs.js",
 	},
+	"./constants/panel-port": {
+		import: "./dist/constants/panel-port.js",
+		require: "./dist/constants/panel-port.js",
+	},
 	"./utils/schedules/signed-job": {
 		import: "./dist/utils/schedules/signed-job.js",
 		require: "./dist/utils/schedules/signed-job.js",
