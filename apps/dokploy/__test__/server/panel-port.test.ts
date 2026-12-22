@@ -44,10 +44,13 @@ describe("panel port", () => {
 		const pkg = JSON.parse(readRepoFile("packages/server/package.json")) as {
 			exports: Record<string, { import?: string; require?: string }>;
 		};
-		expect(pkg.exports["./constants/panel-port"]).toEqual({
-			import: "./src/constants/panel-port.ts",
-			require: "./dist/constants/panel-port.js",
-		});
+		const entry = pkg.exports["./constants/panel-port"];
+		// `server:build` leaves the package on dist, and CI builds before it tests.
+		expect([
+			"./src/constants/panel-port.ts",
+			"./dist/constants/panel-port.js",
+		]).toContain(entry?.import);
+		expect(entry?.require).toBe("./dist/constants/panel-port.js");
 		expect(readRepoFile("packages/server/scripts/switchToSrc.js")).toContain(
 			'"./constants/panel-port"',
 		);
