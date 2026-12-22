@@ -1,12 +1,13 @@
 import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { ApplicationNested } from "@dokploy/server";
+import type { ApplicationNested, Domain } from "@dokploy/server";
 import { paths } from "@dokploy/server/constants";
 import { execAsync } from "@dokploy/server/utils/process/execAsync";
 import { format } from "date-fns";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parse } from "yaml";
 
 const REAL_TEST_TIMEOUT = 180000; // 3 minutes
 
@@ -117,7 +118,7 @@ import { deployApplication } from "@dokploy/server/services/application";
 import * as deploymentService from "@dokploy/server/services/deployment";
 
 const createMockApplication = (
-	overrides: Partial<ApplicationNested> = {},
+	overrides: Partial<ApplicationNested> & { domains?: Domain[] } = {},
 ): ApplicationNested =>
 	({
 		applicationId: "test-app-id",
@@ -182,7 +183,7 @@ async function cleanupDocker(appName: string) {
 
 async function cleanupFiles(appName: string) {
 	try {
-		const { LOGS_PATH, APPLICATIONS_PATH } = paths(false);
+		const { LOGS_PATH, APPLICATIONS_PATH, DYNAMIC_TRAEFIK_PATH } = paths(false);
 
 		// Clean cloned code directories
 		const appPath = path.join(APPLICATIONS_PATH, appName);
@@ -191,6 +192,10 @@ async function cleanupFiles(appName: string) {
 		// Clean logs for appName - removes entire folder
 		const logPath = path.join(LOGS_PATH, appName);
 		await execAsync(`rm -rf ${logPath} 2>/dev/null || true`);
+
+		// Clean generated Traefik route config for appName
+		const traefikPath = path.join(DYNAMIC_TRAEFIK_PATH, `${appName}.yml`);
+		await execAsync(`rm -f ${traefikPath} 2>/dev/null || true`);
 
 		console.log(`✅ Cleaned up files and logs for ${appName}`);
 	} catch (error) {
@@ -568,6 +573,114 @@ describe.skipIf(!process.env.CI && !hasSwarm())(
 				console.log("dockerImages", dockerImages);
 				expect(dockerImages.trim()).toBe(currentAppName);
 				console.log(`✅ Docker image created: ${currentAppName}`);
+			},
+			REAL_TEST_TIMEOUT,
+		);
+
+		it(
+			"should restore a missing Traefik route on deploy while keeping manual edits",
+			async () => {
+				const routeAppName = uniqueAppName("routesync");
+				const domain: Domain = {
+					domainId: "real-dom-1",
+					host: "lost-route.example.com",
+					https: false,
+					port: 3000,
+					customEntrypoint: null,
+					path: "/",
+					serviceName: null,
+					domainType: "application",
+					uniqueConfigKey: 1,
+					createdAt: "2026-01-01T00:00:00.000Z",
+					composeId: null,
+					customCertResolver: null,
+					applicationId: "test-app-id",
+					previewDeploymentId: null,
+					certificateType: "none",
+					internalPath: "/",
+					stripPath: false,
+					middlewares: [],
+					forwardAuthEnabled: false,
+					enabled: true,
+				};
+				const routeApp = createMockApplication({
+					appName: routeAppName,
+					sourceType: "docker",
+					dockerImage: "alpine:3.21",
+					command: "sleep",
+					args: ["300"],
+					domains: [domain],
+				});
+				currentAppName = routeAppName;
+				allTestAppNames.push(routeAppName);
+
+				vi.mocked(db.query.applications.findFirst).mockResolvedValue(
+					routeApp as any,
+				);
+				vi.mocked(applicationService.findApplicationById).mockResolvedValue(
+					routeApp as any,
+				);
+
+				const { DYNAMIC_TRAEFIK_PATH } = paths(false);
+				mkdirSync(DYNAMIC_TRAEFIK_PATH, { recursive: true });
+				const routeFile = path.join(
+					DYNAMIC_TRAEFIK_PATH,
+					`${routeAppName}.yml`,
+				);
+				writeFileSync(
+					routeFile,
+					[
+						"# Keep manual route comment",
+						"http:",
+						"  routers:",
+						"    manual-extra:",
+						"      rule: Host(`manual.example.com`)",
+						"      service: manual-svc",
+						"  services:",
+						"    manual-svc:",
+						"      loadBalancer:",
+						"        servers:",
+						"          - url: http://manual:8080",
+						"",
+					].join("\n"),
+					"utf8",
+				);
+
+				const result = await deployApplication({
+					applicationId: "test-app-id",
+					titleLog: "Real Route Sync Test",
+					descriptionLog: "",
+				});
+
+				expect(result).toBe(true);
+				expect(deploymentService.updateDeploymentStatus).toHaveBeenCalledWith(
+					"deployment-id",
+					"done",
+				);
+
+				const updatedYaml = readFileSync(routeFile, "utf8");
+				expect(updatedYaml).toContain("# Keep manual route comment");
+				const parsed = parse(updatedYaml);
+				expect(parsed.http.routers["manual-extra"]).toBeDefined();
+				expect(parsed.http.routers[`${routeAppName}-router-1`]).toMatchObject({
+					rule: "Host(`lost-route.example.com`)",
+					service: `${routeAppName}-service-1`,
+					entryPoints: ["web"],
+				});
+				expect(parsed.http.services[`${routeAppName}-service-1`]).toMatchObject(
+					{
+						loadBalancer: {
+							servers: [{ url: `http://${routeAppName}:3000` }],
+							passHostHeader: true,
+						},
+					},
+				);
+
+				const { stdout: logContent } = await execAsync(
+					`cat ${currentDeployment.logPath}`,
+				);
+				expect(logContent).toContain("Traefik route sync: restored");
+				expect(logContent).toContain(`${routeAppName}-router-1`);
 			},
 			REAL_TEST_TIMEOUT,
 		);
