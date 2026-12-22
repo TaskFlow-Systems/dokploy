@@ -29,7 +29,6 @@ import {
 	markDeploymentOperationDispatched,
 	randomizeComposeFile,
 	randomizeIsolatedDeploymentComposeFile,
-	removeCompose,
 	removeComposeDirectory,
 	removeDeploymentsByComposeId,
 	removeDomainById,
@@ -42,6 +41,7 @@ import {
 import { paths } from "@dokploy/server/constants";
 import { db } from "@dokploy/server/db";
 import { assertDecrypted } from "@dokploy/server/lib/encryption";
+import { stopComposeStrict } from "@dokploy/server/services/compose";
 import {
 	assertDeploymentNotFrozen,
 	deleteDeploymentFreezesForScope,
@@ -85,6 +85,8 @@ import {
 	redactSecretValue,
 	type SharedEnvReadAccess,
 } from "@dokploy/server/utils/security/redaction";
+import { toServerActionError } from "@dokploy/server/utils/servers/action-error";
+import { runBestEffort } from "@dokploy/server/utils/servers/best-effort";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import _ from "lodash";
@@ -588,10 +590,18 @@ export const composeRouter = createTRPCRouter({
 				});
 			}
 
+			if (!input.panelOnly) {
+				try {
+					await stopComposeStrict(composeResult, input.deleteVolumes);
+				} catch (error) {
+					throw toServerActionError(error, "Removing compose");
+				}
+			}
+
 			await cancelScheduleJobsByOwner({ composeId: input.composeId });
 			await deleteDeploymentFreezesForScope("compose", input.composeId);
 
-			const result = await db
+			await db
 				.delete(composeTable)
 				.where(eq(composeTable.composeId, input.composeId))
 				.returning();
@@ -600,16 +610,26 @@ export const composeRouter = createTRPCRouter({
 				await cleanQueuesByCompose(input.composeId);
 			}
 
-			const cleanupOperations = [
-				async () => await removeCompose(composeResult, input.deleteVolumes),
-				async () => await removeDeploymentsByComposeId(composeResult),
-				async () => await removeComposeDirectory(composeResult.appName),
-			];
+			if (!input.panelOnly) {
+				await runBestEffort(
+					`stop compose ${composeResult.appName} after queue cleanup`,
+					() => stopComposeStrict(composeResult, input.deleteVolumes),
+				);
 
-			for (const operation of cleanupOperations) {
-				try {
-					await operation();
-				} catch (_) {}
+				await Promise.all([
+					runBestEffort(
+						`remove compose logs for ${composeResult.appName}`,
+						() => removeDeploymentsByComposeId(composeResult),
+					),
+					runBestEffort(
+						`remove compose directory for ${composeResult.appName}`,
+						() =>
+							removeComposeDirectory(
+								composeResult.appName,
+								composeResult.serverId,
+							),
+					),
+				]);
 			}
 
 			await audit(ctx, {
@@ -617,6 +637,7 @@ export const composeRouter = createTRPCRouter({
 				resourceType: "service",
 				resourceId: composeResult.composeId,
 				resourceName: composeResult.appName,
+				...(input.panelOnly ? { metadata: { panelOnly: true } } : {}),
 			});
 			return redactComposeSecrets(composeResult);
 		}),

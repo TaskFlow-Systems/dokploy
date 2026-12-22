@@ -184,6 +184,11 @@ export const apiFindOnePostgres = z.object({
 	postgresId: z.string().min(1),
 });
 
+export const apiRemovePostgres = z.object({
+	postgresId: z.string().min(1),
+	panelOnly: z.boolean().optional(),
+});
+
 export const apiChangePostgresStatus = createSchema
 	.pick({
 		postgresId: true,

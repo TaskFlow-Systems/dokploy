@@ -46,6 +46,7 @@ import { cloneGiteaRepository } from "@dokploy/server/utils/providers/gitea";
 import { cloneGithubRepository } from "@dokploy/server/utils/providers/github";
 import { cloneGitlabRepository } from "@dokploy/server/utils/providers/gitlab";
 import { getCreateComposeFileCommand } from "@dokploy/server/utils/providers/raw";
+import { SERVER_ACTION_TIMEOUT_MS } from "@dokploy/server/utils/servers/action-error";
 import { quoteShellArgs } from "@dokploy/server/utils/shell";
 import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
@@ -809,43 +810,79 @@ export const rebuildCompose = async ({
 	return true;
 };
 
+// Multi-container stacks and services with custom stop_grace_period can take
+// well over 20s to stop; probe Docker quickly first, then allow up to 10 min.
+export const COMPOSE_STOP_TIMEOUT_MS = 10 * 60_000;
+
+export interface StopComposeOptions {
+	probeTimeoutMs?: number;
+	timeoutMs?: number;
+}
+
+const assertDockerReachable = async (
+	serverId: string | null,
+	timeoutMs: number,
+) => {
+	const command = "docker info >/dev/null";
+	if (serverId) {
+		await execAsyncRemote(serverId, command, undefined, { timeoutMs });
+	} else {
+		await execAsync(command, { timeoutMs });
+	}
+};
+
+const getStopComposeCommand = (compose: Compose, deleteVolumes: boolean) => {
+	const quotedAppName = quoteShellArg(compose.appName);
+	// Detaching traefik fails with rc=1 when the network does not exist.
+	const disconnectCommand = `(docker network disconnect ${quotedAppName} dokploy-traefik || true)`;
+	if (compose.composeType === "stack") {
+		return `${disconnectCommand} && docker stack rm ${quotedAppName}`;
+	}
+	const downArgs = [
+		"docker",
+		"compose",
+		"-p",
+		compose.appName,
+		"down",
+		...(deleteVolumes ? ["--volumes"] : []),
+	];
+	return `${disconnectCommand} && env -i PATH="$PATH" ${quoteShellArgs(downArgs)}`;
+};
+
+export const stopComposeStrict = async (
+	compose: Compose,
+	deleteVolumes: boolean,
+	options?: StopComposeOptions,
+) => {
+	const probeTimeoutMs = options?.probeTimeoutMs ?? SERVER_ACTION_TIMEOUT_MS;
+	const timeoutMs = options?.timeoutMs ?? COMPOSE_STOP_TIMEOUT_MS;
+	await assertDockerReachable(compose.serverId, probeTimeoutMs);
+	const command = getStopComposeCommand(compose, deleteVolumes);
+	if (compose.serverId) {
+		await execAsyncRemote(compose.serverId, command, undefined, { timeoutMs });
+	} else {
+		await execAsync(command, { timeoutMs });
+	}
+	return true;
+};
+
 export const removeCompose = async (
 	compose: Compose,
 	deleteVolumes: boolean,
+	options?: StopComposeOptions,
 ) => {
-	try {
-		const { COMPOSE_PATH } = paths(!!compose.serverId);
-		const projectPath = join(COMPOSE_PATH, compose.appName);
-		const quotedAppName = quoteShellArg(compose.appName);
-		const quotedProjectPath = quoteShellArg(projectPath);
+	const probeTimeoutMs = options?.probeTimeoutMs ?? SERVER_ACTION_TIMEOUT_MS;
+	const timeoutMs = options?.timeoutMs ?? COMPOSE_STOP_TIMEOUT_MS;
+	await assertDockerReachable(compose.serverId, probeTimeoutMs);
+	const { COMPOSE_PATH } = paths(!!compose.serverId);
+	const projectPath = join(COMPOSE_PATH, compose.appName);
+	const quotedProjectPath = quoteShellArg(projectPath);
+	const command = `${getStopComposeCommand(compose, deleteVolumes)} && rm -rf -- ${quotedProjectPath}`;
 
-		if (compose.composeType === "stack") {
-			const command = `
-			docker network disconnect ${quotedAppName} dokploy-traefik;
-			docker stack rm ${quotedAppName};
-			rm -rf -- ${quotedProjectPath}`;
-
-			if (compose.serverId) {
-				await execAsyncRemote(compose.serverId, command);
-			} else {
-				await execAsync(command);
-			}
-		} else {
-			const command = `
-			docker network disconnect ${quotedAppName} dokploy-traefik;
-			env -i PATH="$PATH" ${quoteShellArgs(["docker", "compose", "-p", compose.appName, "down"])} ${
-				deleteVolumes ? "--volumes" : ""
-			};
-			rm -rf -- ${quotedProjectPath}`;
-
-			if (compose.serverId) {
-				await execAsyncRemote(compose.serverId, command);
-			} else {
-				await execAsync(command);
-			}
-		}
-	} catch (error) {
-		throw error;
+	if (compose.serverId) {
+		await execAsyncRemote(compose.serverId, command, undefined, { timeoutMs });
+	} else {
+		await execAsync(command, { timeoutMs });
 	}
 
 	return true;

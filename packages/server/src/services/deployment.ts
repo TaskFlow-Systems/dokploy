@@ -1135,7 +1135,9 @@ export const removeDeploymentsByPreviewDeploymentId = async (
 	const { LOGS_PATH } = paths(!!serverId);
 	const logsPath = path.join(LOGS_PATH, appName);
 	if (serverId) {
-		await execAsyncRemote(serverId, `rm -rf ${logsPath}`);
+		await execAsyncRemote(serverId, `rm -rf ${logsPath}`, undefined, {
+			timeoutMs: LOG_CLEANUP_TIMEOUT_MS,
+		});
 	} else {
 		await removeDirectoryIfExistsContent(logsPath);
 	}
@@ -1156,7 +1158,9 @@ export const removeDeploymentsByComposeId = async (compose: Compose) => {
 	const { LOGS_PATH } = paths(!!compose.serverId);
 	const logsPath = path.join(LOGS_PATH, appName);
 	if (compose.serverId) {
-		await execAsyncRemote(compose.serverId, `rm -rf ${logsPath}`);
+		await execAsyncRemote(compose.serverId, `rm -rf ${logsPath}`, undefined, {
+			timeoutMs: LOG_CLEANUP_TIMEOUT_MS,
+		});
 	} else {
 		await removeDirectoryIfExistsContent(logsPath);
 	}

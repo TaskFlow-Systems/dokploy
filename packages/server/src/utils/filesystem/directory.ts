@@ -3,7 +3,11 @@ import path from "node:path";
 import { paths } from "@dokploy/server/constants";
 import type { Application } from "@dokploy/server/services/application";
 import { execAsync, execAsyncRemote } from "../process/execAsync";
-import { normalizeRelativeFilePath } from "./safe-path";
+import { normalizeRelativeFilePath, quoteShellArg } from "./safe-path";
+
+// SSH connect still fails in ~20s on an unreachable host; rm -rf on a large
+// tree (e.g. node_modules) on a slow disk can take longer than that.
+export const DIRECTORY_CLEANUP_TIMEOUT_MS = 5 * 60_000;
 
 const normalizeOptionalRelativeDirectory = (directoryPath?: string | null) => {
 	if (!directoryPath) {
@@ -61,15 +65,17 @@ export const removeFileOrDirectory = async (path: string) => {
 export const removeDirectoryCode = async (
 	appName: string,
 	serverId?: string | null,
+	options?: { timeoutMs?: number },
 ) => {
 	const { APPLICATIONS_PATH } = paths(!!serverId);
 	const directoryPath = path.join(APPLICATIONS_PATH, appName);
-	const command = `rm -rf ${directoryPath}`;
+	const command = `rm -rf -- ${quoteShellArg(directoryPath)}`;
+	const timeoutMs = options?.timeoutMs ?? DIRECTORY_CLEANUP_TIMEOUT_MS;
 	try {
 		if (serverId) {
-			await execAsyncRemote(serverId, command);
+			await execAsyncRemote(serverId, command, undefined, { timeoutMs });
 		} else {
-			await execAsync(command);
+			await execAsync(command, { timeoutMs });
 		}
 	} catch (error) {
 		console.error(`Error removing ${directoryPath}: ${error}`);
@@ -80,15 +86,17 @@ export const removeDirectoryCode = async (
 export const removeComposeDirectory = async (
 	appName: string,
 	serverId?: string | null,
+	options?: { timeoutMs?: number },
 ) => {
 	const { COMPOSE_PATH } = paths(!!serverId);
 	const directoryPath = path.join(COMPOSE_PATH, appName);
-	const command = `rm -rf ${directoryPath}`;
+	const command = `rm -rf -- ${quoteShellArg(directoryPath)}`;
+	const timeoutMs = options?.timeoutMs ?? DIRECTORY_CLEANUP_TIMEOUT_MS;
 	try {
 		if (serverId) {
-			await execAsyncRemote(serverId, command);
+			await execAsyncRemote(serverId, command, undefined, { timeoutMs });
 		} else {
-			await execAsync(command);
+			await execAsync(command, { timeoutMs });
 		}
 	} catch (error) {
 		console.error(`Error removing ${directoryPath}: ${error}`);
@@ -99,15 +107,17 @@ export const removeComposeDirectory = async (
 export const removeMonitoringDirectory = async (
 	appName: string,
 	serverId?: string | null,
+	options?: { timeoutMs?: number },
 ) => {
 	const { MONITORING_PATH } = paths(!!serverId);
 	const directoryPath = path.join(MONITORING_PATH, appName);
-	const command = `rm -rf ${directoryPath}`;
+	const command = `rm -rf -- ${quoteShellArg(directoryPath)}`;
+	const timeoutMs = options?.timeoutMs ?? DIRECTORY_CLEANUP_TIMEOUT_MS;
 	try {
 		if (serverId) {
-			await execAsyncRemote(serverId, command);
+			await execAsyncRemote(serverId, command, undefined, { timeoutMs });
 		} else {
-			await execAsync(command);
+			await execAsync(command, { timeoutMs });
 		}
 	} catch (error) {
 		console.error(`Error removing ${directoryPath}: ${error}`);

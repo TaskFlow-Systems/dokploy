@@ -27,6 +27,7 @@ import {
 } from "../filesystem/safe-path";
 import { execAsync, execAsyncRemote } from "../process/execAsync";
 import { spawnAsync } from "../process/spawnAsync";
+import { SERVER_ACTION_TIMEOUT_MS } from "../servers/action-error";
 import { getRemoteDocker } from "../servers/remote-docker";
 import { normalizeSwarmHealthCheck } from "./health-check";
 
@@ -1037,6 +1038,43 @@ export const removeService = async (
 		}
 	} catch (error) {
 		return error;
+	}
+};
+
+const isDockerNotFound = (error: unknown) =>
+	typeof error === "object" &&
+	error !== null &&
+	"statusCode" in error &&
+	error.statusCode === 404;
+
+export interface RemoveServiceStrictOptions {
+	timeoutMs?: number;
+}
+
+export const removeServiceStrict = async (
+	appName: string,
+	serverId?: string | null,
+	options?: RemoveServiceStrictOptions,
+): Promise<void> => {
+	const timeoutMs = options?.timeoutMs ?? SERVER_ACTION_TIMEOUT_MS;
+	const remoteDocker = await getRemoteDocker(serverId, { timeoutMs });
+	const service = remoteDocker.getService(appName);
+	const abortSignal = AbortSignal.timeout(timeoutMs);
+	try {
+		await service.remove({
+			abortSignal,
+		} as Parameters<typeof service.remove>[0]);
+	} catch (error) {
+		if (isDockerNotFound(error)) {
+			return;
+		}
+		if (abortSignal.aborted) {
+			throw new Error(
+				`Docker did not answer within ${timeoutMs / 1000} s while removing service ${appName}`,
+				{ cause: error },
+			);
+		}
+		throw error;
 	}
 };
 

@@ -14,4 +14,18 @@ describe("apiDeleteCompose", () => {
 		});
 		expect(result.deleteVolumes).toBe(true);
 	});
+
+	it("accepts optional panelOnly and ignores extra service IDs", () => {
+		const omitted = apiDeleteCompose.parse({
+			composeId: "compose-1",
+			applicationId: "app-1",
+		});
+		expect(omitted.panelOnly).toBeUndefined();
+
+		const enabled = apiDeleteCompose.parse({
+			composeId: "compose-1",
+			panelOnly: true,
+		});
+		expect(enabled.panelOnly).toBe(true);
+	});
 });

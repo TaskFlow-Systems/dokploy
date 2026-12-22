@@ -13,7 +13,6 @@ import {
 	IS_CLOUD,
 	rebuildDatabase,
 	removeMongoById,
-	removeService,
 	startService,
 	startServiceRemote,
 	stopService,
@@ -50,6 +49,7 @@ import {
 import { audit } from "@/server/api/utils/audit";
 import { buildMongoPasswordChangeCommand } from "@/server/api/utils/database-password";
 import { assertTargetEnvironmentAccess } from "@/server/api/utils/placement-access";
+import { removeDatabaseService } from "@/server/api/utils/remove-database-service";
 import {
 	assertServiceEnvironmentReadAccess,
 	getSharedEnvReadAccess,
@@ -60,6 +60,7 @@ import {
 	apiDeployMongo,
 	apiFindOneMongo,
 	apiRebuildMongo,
+	apiRemoveMongo,
 	apiResetMongo,
 	apiSaveEnvironmentVariablesMongo,
 	apiSaveExternalPortMongo,
@@ -387,42 +388,22 @@ export const mongoRouter = createTRPCRouter({
 		}),
 	remove: protectedProcedure
 		.use(requireSensitiveVerification)
-		.input(apiFindOneMongo)
+		.input(apiRemoveMongo)
 		.mutation(async ({ input, ctx }) => {
 			await checkServiceAccess(ctx, input.mongoId, "delete");
-
 			const mongo = await findMongoById(input.mongoId);
-
-			if (
-				mongo.environment.project.organizationId !==
-				ctx.session.activeOrganizationId
-			) {
-				throw new TRPCError({
-					code: "UNAUTHORIZED",
-					message: "You are not authorized to delete this mongo",
-				});
-			}
-			await audit(ctx, {
-				action: "delete",
-				resourceType: "service",
-				resourceId: mongo.mongoId,
-				resourceName: mongo.appName,
+			return removeDatabaseService({
+				ctx,
+				service: mongo,
+				serviceId: mongo.mongoId,
+				label: "mongo",
+				panelOnly: input.panelOnly,
+				cancelBackups: async () => {
+					const backups = await findBackupsByDbId(input.mongoId, "mongo");
+					await cancelJobs(backups);
+				},
+				removeRecord: () => removeMongoById(input.mongoId),
 			});
-			const backups = await findBackupsByDbId(input.mongoId, "mongo");
-
-			const cleanupOperations = [
-				async () => await removeService(mongo?.appName, mongo.serverId),
-				async () => await cancelJobs(backups),
-				async () => await removeMongoById(input.mongoId),
-			];
-
-			for (const operation of cleanupOperations) {
-				try {
-					await operation();
-				} catch (_) {}
-			}
-
-			return redactDatabaseServiceSecrets(mongo);
 		}),
 	saveEnvironment: protectedProcedure
 		.input(apiSaveEnvironmentVariablesMongo)

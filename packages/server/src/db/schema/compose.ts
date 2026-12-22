@@ -315,6 +315,7 @@ export const apiRedeployCompose = z.object({
 export const apiDeleteCompose = z.object({
 	composeId: z.string().min(1),
 	deleteVolumes: z.boolean().default(false),
+	panelOnly: z.boolean().optional(),
 });
 
 export const apiFetchServices = z.object({

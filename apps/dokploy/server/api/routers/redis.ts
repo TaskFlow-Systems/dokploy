@@ -10,7 +10,6 @@ import {
 	IS_CLOUD,
 	rebuildDatabase,
 	removeRedisById,
-	removeService,
 	startService,
 	startServiceRemote,
 	stopService,
@@ -43,6 +42,7 @@ import {
 } from "@/server/api/trpc";
 import { audit } from "@/server/api/utils/audit";
 import { assertTargetEnvironmentAccess } from "@/server/api/utils/placement-access";
+import { removeDatabaseService } from "@/server/api/utils/remove-database-service";
 import {
 	assertServiceEnvironmentReadAccess,
 	getSharedEnvReadAccess,
@@ -53,6 +53,7 @@ import {
 	apiDeployRedis,
 	apiFindOneRedis,
 	apiRebuildRedis,
+	apiRemoveRedis,
 	apiResetRedis,
 	apiSaveEnvironmentVariablesRedis,
 	apiSaveExternalPortRedis,
@@ -371,39 +372,18 @@ export const redisRouter = createTRPCRouter({
 		}),
 	remove: protectedProcedure
 		.use(requireSensitiveVerification)
-		.input(apiFindOneRedis)
+		.input(apiRemoveRedis)
 		.mutation(async ({ input, ctx }) => {
 			await checkServiceAccess(ctx, input.redisId, "delete");
-
 			const redis = await findRedisById(input.redisId);
-
-			if (
-				redis.environment.project.organizationId !==
-				ctx.session.activeOrganizationId
-			) {
-				throw new TRPCError({
-					code: "UNAUTHORIZED",
-					message: "You are not authorized to delete this Redis",
-				});
-			}
-			await audit(ctx, {
-				action: "delete",
-				resourceType: "service",
-				resourceId: redis.redisId,
-				resourceName: redis.appName,
+			return removeDatabaseService({
+				ctx,
+				service: redis,
+				serviceId: redis.redisId,
+				label: "Redis",
+				panelOnly: input.panelOnly,
+				removeRecord: () => removeRedisById(input.redisId),
 			});
-			const cleanupOperations = [
-				async () => await removeService(redis?.appName, redis.serverId),
-				async () => await removeRedisById(input.redisId),
-			];
-
-			for (const operation of cleanupOperations) {
-				try {
-					await operation();
-				} catch (_) {}
-			}
-
-			return redactDatabaseServiceSecrets(redis);
 		}),
 	saveEnvironment: protectedProcedure
 		.input(apiSaveEnvironmentVariablesRedis)

@@ -50,8 +50,15 @@ vi.mock("@dokploy/server/utils/process/execAsync", () => ({
 const { writeDomainsToCompose } = await import(
 	"@dokploy/server/utils/docker/domain"
 );
-const { removeCompose, startCompose, stopCompose } = await import(
-	"@dokploy/server/services/compose"
+const {
+	COMPOSE_STOP_TIMEOUT_MS,
+	removeCompose,
+	startCompose,
+	stopCompose,
+	stopComposeStrict,
+} = await import("@dokploy/server/services/compose");
+const { SERVER_ACTION_TIMEOUT_MS } = await import(
+	"@dokploy/server/utils/servers/action-error"
 );
 
 const composeFixture = {
@@ -132,10 +139,55 @@ describe("compose service command boundary", () => {
 				true,
 			),
 		).resolves.toBe(true);
-		const command = mocks.execAsyncRemote.mock.calls[0]?.[1] as string;
+		expect(mocks.execAsyncRemote).toHaveBeenNthCalledWith(
+			1,
+			"server-1",
+			"docker info >/dev/null",
+			undefined,
+			{ timeoutMs: SERVER_ACTION_TIMEOUT_MS },
+		);
+		const command = mocks.execAsyncRemote.mock.calls[1]?.[1] as string;
 		expect(command).toContain("docker network disconnect compose\\;id");
 		expect(command).toContain("docker compose -p compose\\;id down --volumes");
 		expect(command).toContain("rm -rf -- /srv/dokploy/compose/compose\\;id");
+		expect(mocks.execAsyncRemote.mock.calls[1]?.[3]).toEqual({
+			timeoutMs: COMPOSE_STOP_TIMEOUT_MS,
+		});
+	});
+
+	it("probes docker info with SERVER_ACTION_TIMEOUT_MS and stops compose with a 10-minute timeout", async () => {
+		expect(COMPOSE_STOP_TIMEOUT_MS).toBe(10 * 60_000);
+
+		await expect(
+			stopComposeStrict(composeFixture as never, false),
+		).resolves.toBe(true);
+
+		expect(mocks.execAsyncRemote).toHaveBeenCalledTimes(2);
+		expect(mocks.execAsyncRemote).toHaveBeenNthCalledWith(
+			1,
+			"server-1",
+			"docker info >/dev/null",
+			undefined,
+			{ timeoutMs: SERVER_ACTION_TIMEOUT_MS },
+		);
+		expect(mocks.execAsyncRemote).toHaveBeenNthCalledWith(
+			2,
+			"server-1",
+			expect.stringContaining("docker compose -p compose-one down"),
+			undefined,
+			{ timeoutMs: COMPOSE_STOP_TIMEOUT_MS },
+		);
+	});
+
+	it("aborts immediately when docker info fails without running stop or rm -rf", async () => {
+		mocks.execAsyncRemote.mockRejectedValueOnce(
+			new Error("Cannot connect to the Docker daemon"),
+		);
+
+		await expect(removeCompose(composeFixture as never, false)).rejects.toThrow(
+			"Cannot connect to the Docker daemon",
+		);
+		expect(mocks.execAsyncRemote).toHaveBeenCalledTimes(1);
 	});
 
 	it("quotes compose domain error messages before returning shell commands", async () => {

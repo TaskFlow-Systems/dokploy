@@ -156,6 +156,10 @@ vi.mock("@dokploy/server/db", () => ({
 	},
 }));
 
+vi.mock("@dokploy/server/services/compose", () => ({
+	stopComposeStrict: vi.fn(async () => true),
+}));
+
 vi.mock("@dokploy/server/services/git-provider", () => ({
 	canEditDeployGitSource: serverMocks.canEditDeployGitSource,
 	redactGitProviderSecrets: vi.fn((value) => value),

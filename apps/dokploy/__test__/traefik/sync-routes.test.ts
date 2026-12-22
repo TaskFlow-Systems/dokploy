@@ -753,11 +753,13 @@ describe("syncApplicationRoutes (I/O, locking, middlewares, remote servers)", ()
 		mocks.appendToBuildLog.mockResolvedValue(undefined);
 		// The real functions take the "middlewares" lock themselves, so a caller
 		// that still holds it would hang here.
-		mocks.createPathMiddlewares.mockImplementation((...args) =>
-			mocks.realCreatePathMiddlewares(...args),
+		mocks.createPathMiddlewares.mockImplementation(
+			(app: ApplicationNested, domain: Domain) =>
+				mocks.realCreatePathMiddlewares!(app, domain),
 		);
-		mocks.createForwardAuthMiddleware.mockImplementation((...args) =>
-			mocks.realCreateForwardAuthMiddleware(...args),
+		mocks.createForwardAuthMiddleware.mockImplementation(
+			(app: ApplicationNested, domain: Domain) =>
+				mocks.realCreateForwardAuthMiddleware!(app, domain),
 		);
 	});
 

@@ -15,7 +15,6 @@ import {
 	IS_CLOUD,
 	rebuildDatabase,
 	removeMySqlById,
-	removeService,
 	startService,
 	startServiceRemote,
 	stopService,
@@ -52,6 +51,7 @@ import {
 import { audit } from "@/server/api/utils/audit";
 import { buildMysqlPasswordChangeCommand } from "@/server/api/utils/database-password";
 import { assertTargetEnvironmentAccess } from "@/server/api/utils/placement-access";
+import { removeDatabaseService } from "@/server/api/utils/remove-database-service";
 import {
 	assertServiceEnvironmentReadAccess,
 	getSharedEnvReadAccess,
@@ -62,6 +62,7 @@ import {
 	apiDeployMySql,
 	apiFindOneMySql,
 	apiRebuildMysql,
+	apiRemoveMySql,
 	apiResetMysql,
 	apiSaveEnvironmentVariablesMySql,
 	apiSaveExternalPortMySql,
@@ -388,40 +389,22 @@ export const mysqlRouter = createTRPCRouter({
 		}),
 	remove: protectedProcedure
 		.use(requireSensitiveVerification)
-		.input(apiFindOneMySql)
+		.input(apiRemoveMySql)
 		.mutation(async ({ input, ctx }) => {
 			await checkServiceAccess(ctx, input.mysqlId, "delete");
-			const mongo = await findMySqlById(input.mysqlId);
-			if (
-				mongo.environment.project.organizationId !==
-				ctx.session.activeOrganizationId
-			) {
-				throw new TRPCError({
-					code: "UNAUTHORIZED",
-					message: "You are not authorized to delete this MySQL",
-				});
-			}
-
-			await audit(ctx, {
-				action: "delete",
-				resourceType: "service",
-				resourceId: mongo.mysqlId,
-				resourceName: mongo.appName,
+			const mysql = await findMySqlById(input.mysqlId);
+			return removeDatabaseService({
+				ctx,
+				service: mysql,
+				serviceId: mysql.mysqlId,
+				label: "MySQL",
+				panelOnly: input.panelOnly,
+				cancelBackups: async () => {
+					const backups = await findBackupsByDbId(input.mysqlId, "mysql");
+					await cancelJobs(backups);
+				},
+				removeRecord: () => removeMySqlById(input.mysqlId),
 			});
-			const backups = await findBackupsByDbId(input.mysqlId, "mysql");
-			const cleanupOperations = [
-				async () => await removeService(mongo?.appName, mongo.serverId),
-				async () => await cancelJobs(backups),
-				async () => await removeMySqlById(input.mysqlId),
-			];
-
-			for (const operation of cleanupOperations) {
-				try {
-					await operation();
-				} catch (_) {}
-			}
-
-			return redactDatabaseServiceSecrets(mongo);
 		}),
 	saveEnvironment: protectedProcedure
 		.input(apiSaveEnvironmentVariablesMySql)

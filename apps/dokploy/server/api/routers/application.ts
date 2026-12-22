@@ -4,7 +4,6 @@ import {
 	clearOldDeployments,
 	createApplication,
 	createDomain,
-	deleteAllMiddlewares,
 	disableHighAvailability,
 	enableHighAvailability,
 	findApplicationById,
@@ -25,12 +24,6 @@ import {
 	readRemoteConfig,
 	rebalanceHighAvailability,
 	reloadApplication,
-	removeDeployments,
-	removeDirectoryCode,
-	removeMonitoringDirectory,
-	removePreviewDeployment,
-	removeService,
-	removeTraefikConfig,
 	startService,
 	startServiceRemote,
 	stopService,
@@ -46,6 +39,7 @@ import {
 } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
 import { assertDecrypted } from "@dokploy/server/lib/encryption";
+import { cleanupDeletedApplication } from "@dokploy/server/services/application-cleanup";
 import {
 	assertDeploymentNotFrozen,
 	deleteDeploymentFreezesForScope,
@@ -73,12 +67,21 @@ import {
 	appendForcedFreezeNote,
 	toDeployFreezeState,
 } from "@dokploy/server/utils/deployments/deploy-freeze-shared";
+import { removeServiceStrict } from "@dokploy/server/utils/docker/utils";
 import { assertCustomGitUrlAllowed } from "@dokploy/server/utils/providers/git";
 import {
 	preserveSecretPlaceholderFields,
 	redactDeployableServiceSecrets,
 	redactDeployableServiceSecretsFor,
 } from "@dokploy/server/utils/security/redaction";
+import {
+	SERVER_ACTION_TIMEOUT_MS,
+	toServerActionError,
+} from "@dokploy/server/utils/servers/action-error";
+import {
+	removeTraefikConfigStrict,
+	withTraefikConfigLock,
+} from "@dokploy/server/utils/traefik/application";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
@@ -109,6 +112,7 @@ import {
 } from "@/server/api/utils/service-environment";
 import {
 	apiCreateApplication,
+	apiDeleteApplication,
 	apiDeployApplication,
 	apiFindMonitoringStats,
 	apiFindOneApplication,
@@ -632,7 +636,7 @@ export const applicationRouter = createTRPCRouter({
 
 	delete: protectedProcedure
 		.use(requireSensitiveVerification)
-		.input(apiFindOneApplication)
+		.input(apiDeleteApplication)
 		.mutation(async ({ input, ctx }) => {
 			await checkServiceAccess(ctx, input.applicationId, "delete");
 			const application = await findApplicationById(input.applicationId);
@@ -650,8 +654,44 @@ export const applicationRouter = createTRPCRouter({
 			const previewDeploymentsList =
 				await findPreviewDeploymentsByApplicationId(input.applicationId);
 
-			for (const previewDeployment of previewDeploymentsList) {
-				await removePreviewDeployment(previewDeployment.previewDeploymentId);
+			if (!input.panelOnly) {
+				for (const previewDeployment of previewDeploymentsList) {
+					try {
+						await removeServiceStrict(
+							previewDeployment.appName,
+							application.serverId,
+							{ timeoutMs: SERVER_ACTION_TIMEOUT_MS },
+						);
+						await withTraefikConfigLock(
+							previewDeployment.appName,
+							application.serverId,
+							() =>
+								removeTraefikConfigStrict(
+									previewDeployment.appName,
+									application.serverId,
+								),
+						);
+					} catch (error) {
+						throw toServerActionError(error, "Removing preview deployment");
+					}
+				}
+
+				try {
+					await removeServiceStrict(application.appName, application.serverId, {
+						timeoutMs: SERVER_ACTION_TIMEOUT_MS,
+					});
+					await withTraefikConfigLock(
+						application.appName,
+						application.serverId,
+						() =>
+							removeTraefikConfigStrict(
+								application.appName,
+								application.serverId,
+							),
+					);
+				} catch (error) {
+					throw toServerActionError(error, "Removing application");
+				}
 			}
 
 			await cancelScheduleJobsByOwner({
@@ -659,7 +699,7 @@ export const applicationRouter = createTRPCRouter({
 			});
 			await deleteDeploymentFreezesForScope("application", input.applicationId);
 
-			const result = await db
+			await db
 				.delete(applications)
 				.where(eq(applications.applicationId, input.applicationId))
 				.returning();
@@ -668,26 +708,8 @@ export const applicationRouter = createTRPCRouter({
 				await cleanQueuesByApplication(input.applicationId);
 			}
 
-			const cleanupOperations = [
-				async () => await deleteAllMiddlewares(application),
-				async () => await removeDeployments(application),
-				async () =>
-					await removeDirectoryCode(application.appName, application.serverId),
-				async () =>
-					await removeMonitoringDirectory(
-						application.appName,
-						application.serverId,
-					),
-				async () =>
-					await removeTraefikConfig(application.appName, application.serverId),
-				async () =>
-					await removeService(application?.appName, application.serverId),
-			];
-
-			for (const operation of cleanupOperations) {
-				try {
-					await operation();
-				} catch (_) {}
+			if (!input.panelOnly) {
+				await cleanupDeletedApplication(application, previewDeploymentsList);
 			}
 
 			await audit(ctx, {
@@ -695,6 +717,7 @@ export const applicationRouter = createTRPCRouter({
 				resourceType: "service",
 				resourceId: application.applicationId,
 				resourceName: application.appName,
+				...(input.panelOnly ? { metadata: { panelOnly: true } } : {}),
 			});
 			return redactDeployableServiceSecrets(application);
 		}),

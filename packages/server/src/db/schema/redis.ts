@@ -170,6 +170,11 @@ export const apiFindOneRedis = z.object({
 	redisId: z.string().min(1),
 });
 
+export const apiRemoveRedis = z.object({
+	redisId: z.string().min(1),
+	panelOnly: z.boolean().optional(),
+});
+
 export const apiChangeRedisStatus = createSchema
 	.pick({
 		redisId: true,

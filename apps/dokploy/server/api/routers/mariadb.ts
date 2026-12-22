@@ -15,7 +15,6 @@ import {
 	IS_CLOUD,
 	rebuildDatabase,
 	removeMariadbById,
-	removeService,
 	startService,
 	startServiceRemote,
 	stopService,
@@ -53,6 +52,7 @@ import {
 import { audit } from "@/server/api/utils/audit";
 import { buildMysqlPasswordChangeCommand } from "@/server/api/utils/database-password";
 import { assertTargetEnvironmentAccess } from "@/server/api/utils/placement-access";
+import { removeDatabaseService } from "@/server/api/utils/remove-database-service";
 import {
 	assertServiceEnvironmentReadAccess,
 	getSharedEnvReadAccess,
@@ -63,6 +63,7 @@ import {
 	apiDeployMariaDB,
 	apiFindOneMariaDB,
 	apiRebuildMariadb,
+	apiRemoveMariadb,
 	apiResetMariadb,
 	apiSaveEnvironmentVariablesMariaDB,
 	apiSaveExternalPortMariaDB,
@@ -340,41 +341,22 @@ export const mariadbRouter = createTRPCRouter({
 		}),
 	remove: protectedProcedure
 		.use(requireSensitiveVerification)
-		.input(apiFindOneMariaDB)
+		.input(apiRemoveMariadb)
 		.mutation(async ({ input, ctx }) => {
 			await checkServiceAccess(ctx, input.mariadbId, "delete");
-
-			const mongo = await findMariadbById(input.mariadbId);
-			if (
-				mongo.environment.project.organizationId !==
-				ctx.session.activeOrganizationId
-			) {
-				throw new TRPCError({
-					code: "UNAUTHORIZED",
-					message: "You are not authorized to delete this Mariadb",
-				});
-			}
-
-			await audit(ctx, {
-				action: "delete",
-				resourceType: "service",
-				resourceId: mongo.mariadbId,
-				resourceName: mongo.appName,
+			const mariadb = await findMariadbById(input.mariadbId);
+			return removeDatabaseService({
+				ctx,
+				service: mariadb,
+				serviceId: mariadb.mariadbId,
+				label: "Mariadb",
+				panelOnly: input.panelOnly,
+				cancelBackups: async () => {
+					const backups = await findBackupsByDbId(input.mariadbId, "mariadb");
+					await cancelJobs(backups);
+				},
+				removeRecord: () => removeMariadbById(input.mariadbId),
 			});
-			const backups = await findBackupsByDbId(input.mariadbId, "mariadb");
-			const cleanupOperations = [
-				async () => await removeService(mongo?.appName, mongo.serverId),
-				async () => await cancelJobs(backups),
-				async () => await removeMariadbById(input.mariadbId),
-			];
-
-			for (const operation of cleanupOperations) {
-				try {
-					await operation();
-				} catch (_) {}
-			}
-
-			return redactDatabaseServiceSecrets(mongo);
 		}),
 	saveEnvironment: protectedProcedure
 		.input(apiSaveEnvironmentVariablesMariaDB)

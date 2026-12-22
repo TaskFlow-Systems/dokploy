@@ -204,6 +204,11 @@ export const apiFindOneLibsql = z.object({
 	libsqlId: z.string().min(1),
 });
 
+export const apiRemoveLibsql = z.object({
+	libsqlId: z.string().min(1),
+	panelOnly: z.boolean().optional(),
+});
+
 export const apiChangeLibsqlStatus = createSchema
 	.pick({
 		libsqlId: true,

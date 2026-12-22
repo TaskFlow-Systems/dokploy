@@ -193,6 +193,11 @@ export const apiFindOneMariaDB = z.object({
 	mariadbId: z.string().min(1),
 });
 
+export const apiRemoveMariadb = z.object({
+	mariadbId: z.string().min(1),
+	panelOnly: z.boolean().optional(),
+});
+
 export const apiChangeMariaDBStatus = createSchema
 	.pick({
 		mariadbId: true,
