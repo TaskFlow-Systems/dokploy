@@ -312,6 +312,7 @@
   },
   "patchedDependencies": {
     "node-gyp@13.1.0": "patches/node-gyp@13.1.0.patch",
+    "cron-parser@5.11.0": "patches/cron-parser@5.11.0.patch",
   },
   "overrides": {
     "@ai-sdk/provider-utils": {
@@ -338,6 +339,7 @@
     "bullmq": {
       "semver": ">=7.8.6 <8.0.0",
     },
+    "cron-parser": "5.11.0",
     "drizzle-orm": ">=0.45.4 <0.46.0",
     "esbuild": ">=0.28.2 <0.29.0",
     "fast-uri": ">=3.1.9 <4.0.0",
@@ -1935,7 +1937,7 @@
 
     "crelt": ["crelt@1.0.7", "", {}, "sha512-aK6BbWfhf4U/wCcLHKPJl/xa6VkVstRaPywWtMKGwuOLc/wZTyQYuoxgvZnNsBvv7Kg3YTBQYYBCggcviQczuA=="],
 
-    "cron-parser": ["cron-parser@4.9.0", "", { "dependencies": { "luxon": "^3.2.1" } }, "sha512-p0SaNjrHOnQeR8/VnfGbmg9te2kfyYSQ7Sc/j/6DtPL3JQvKxmjO9TSjNFpujqV3vEYYBvNNvXSxzyksBWAx1Q=="],
+    "cron-parser": ["cron-parser@5.11.0", "", { "dependencies": { "luxon": "^3.7.2" } }, "sha512-xdyeE3iQWwgRPaS3DJfVD/ZJ5doAdR6xZ8nSXxwWhfupKAUJ32kJKSYGycYl7BWNWoZUXsXKnizs/GcR2DkHyA=="],
 
     "cross-fetch": ["cross-fetch@4.1.0", "", { "dependencies": { "node-fetch": "^2.7.0" } }, "sha512-uKm5PU+MHTootlWEY+mZ4vvXoCn4fLQxT9dSc1sXVMSFkINTJVN8cAQROpwcKm8bJ/c7rgZVIBWzH5T78sNZZw=="],
 

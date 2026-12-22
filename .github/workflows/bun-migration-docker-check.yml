@@ -23,6 +23,7 @@ on:
       - "packages/**"
       - "package.json"
       - "bun.lock"
+      - "patches/**"
       # Tests and docs never reach an image; rebuilding all four images for
       # them only delays the PR by ~6 minutes. Negations must come last.
       - "!apps/dokploy/__test__/**"
@@ -140,6 +141,27 @@ jobs:
               process.exit(exitCode === 7 && output.includes("first") && output.includes("got ping") ? 0 : 1);
             });
             pty.write("ping\n");
+          '
+          # Production dependencies come from a separate hoisted bun install;
+          # verify the cron-parser 5 compatibility patch is applied there and
+          # recurring node-schedule jobs fire more than once.
+          docker run --rm --entrypoint bun dokploy-bun-check:main -e '
+            const { scheduleJob } = require("node-schedule");
+            let fires = 0;
+            const job = scheduleJob("* * * * * *", () => {
+              fires += 1;
+            });
+            if (!job) {
+              console.error("node-schedule: scheduleJob returned null");
+              process.exit(1);
+            }
+            const deadline = Date.now() + 10000;
+            while (fires < 2 && Date.now() < deadline) {
+              await Bun.sleep(100);
+            }
+            job.cancel();
+            console.log(`node-schedule on Bun: ${fires} fires`);
+            process.exit(fires >= 2 ? 0 : 1);
           '
 
       # The panel's server runs on Bun. This starts the image as it ships, with
