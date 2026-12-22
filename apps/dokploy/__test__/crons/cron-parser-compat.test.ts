@@ -77,6 +77,19 @@ describe("cron-parser 5 compatibility with node-schedule and bullmq", () => {
 		expect(dateJob?.nextInvocation()?.getTime()).toBe(targetDate.getTime());
 	});
 
+	it("accepts a list that names a value twice, as 4.x did", () => {
+		const sunday = track(scheduleJob("0 0 * * 0,7", () => {}));
+		expect(sunday?.nextInvocation()?.getDay()).toBe(0);
+
+		const next = cronParser
+			.parseExpression("0,0,15,15 * * * *", {
+				currentDate: new Date("2026-01-15T10:01:00Z"),
+				utc: true,
+			})
+			.next();
+		expect(next.toISOString()).toBe("2026-01-15T10:15:00.000Z");
+	});
+
 	it("rejects invalid expressions and non-string inputs", () => {
 		expect(track(scheduleJob("not a valid cron", () => {}))).toBeNull();
 		expect(track(scheduleJob("99 99 99 99 99", () => {}))).toBeNull();

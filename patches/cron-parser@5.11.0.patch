@@ -1,7 +1,20 @@
+diff --git a/dist/CronExpressionParser.js b/dist/CronExpressionParser.js
+--- a/dist/CronExpressionParser.js
++++ b/dist/CronExpressionParser.js
+@@ -368,7 +368,8 @@ class CronExpressionParser {
+             }
+             handleResult(CronExpressionParser.#parseRepeat(field, atom, constraints), constraints);
+         }
+-        return stack;
++        // 4.x accepted a value named twice, like 0,7 for Sunday
++        return [...new Set(stack)];
+     }
+     /**
+      * Parse repeat from a cron expression.
 diff --git a/dist/index.js b/dist/index.js
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -13,7 +13,7 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
+@@ -14,7 +14,7 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
      for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
  };
  Object.defineProperty(exports, "__esModule", { value: true });
@@ -10,7 +23,7 @@ diff --git a/dist/index.js b/dist/index.js
  /* istanbul ignore file */
  const CronExpressionParser_1 = require("./CronExpressionParser");
  var CronDate_1 = require("./CronDate");
-@@ -27,4 +27,23 @@ Object.defineProperty(exports, "CronExpressionParser", { enumerable: true, get:
+@@ -28,4 +28,23 @@ Object.defineProperty(exports, "CronExpressionParser", { enumerable: true, get:
  var CronFileParser_1 = require("./CronFileParser");
  Object.defineProperty(exports, "CronFileParser", { enumerable: true, get: function () { return CronFileParser_1.CronFileParser; } });
  __exportStar(require("./fields"), exports);
