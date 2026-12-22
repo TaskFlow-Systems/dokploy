@@ -23,6 +23,7 @@ import {
 	updateMariadbById,
 } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	addNewService,
 	assertNoTraefikLabels,
@@ -172,7 +173,10 @@ export const mariadbRouter = createTRPCRouter({
 			);
 
 			return {
-				env: mariadb.env ?? "",
+				env: assertDecrypted(
+					mariadb.env ?? "",
+					"MariaDB environment variables",
+				),
 			};
 		}),
 	revealCredentials: protectedProcedure

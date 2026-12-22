@@ -227,6 +227,23 @@ describe("upsertComposeEnvironment", () => {
 		expect(dbMocks.findFirst).not.toHaveBeenCalled();
 		expect(dbMocks.update).not.toHaveBeenCalled();
 	});
+
+	it("refuses to upsert into an undecryptable compose env", async () => {
+		dbMocks.lockForUpdate.mockResolvedValue([
+			{ env: "enc:v1:dW5yZWFkYWJsZS1jaXBoZXJ0ZXh0LXRlc3Q=" },
+		]);
+
+		await expect(
+			upsertComposeEnvironment({
+				composeId: "compose_1",
+				variables: { NEW_SECRET: "value" },
+			}),
+		).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+			message: expect.stringContaining("could not be decrypted"),
+		});
+		expect(dbMocks.update).not.toHaveBeenCalled();
+	});
 });
 
 describe("deployCompose exact revision guard", () => {

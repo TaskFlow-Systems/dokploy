@@ -6,6 +6,7 @@ import {
 	applications,
 	buildAppName,
 } from "@dokploy/server/db/schema";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { getAdvancedStats } from "@dokploy/server/monitoring/utils";
 import {
 	type ApplicationNested,
@@ -191,7 +192,10 @@ export const upsertApplicationEnvironment = async (
 		});
 	}
 	const application = await findApplicationById(input.applicationId);
-	const currentEnv = application.env ?? "";
+	const currentEnv = assertDecrypted(
+		application.env ?? "",
+		"Application environment variables",
+	);
 	const currentRevision = getApplicationEnvRevision(
 		input.applicationId,
 		currentEnv,

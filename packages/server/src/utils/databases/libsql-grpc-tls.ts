@@ -1,6 +1,7 @@
 // @peculiar/x509 2+ resolves its ASN.1 handlers through tsyringe, which throws at load without a Reflect metadata polyfill.
 import "reflect-metadata";
 import { webcrypto } from "node:crypto";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import * as x509 from "@peculiar/x509";
 
 export {
@@ -66,10 +67,14 @@ export const issueLibsqlGrpcCertificate = async (
 	ca: LibsqlGrpcCa,
 	appName: string,
 ) => {
+	const caPrivateKey = assertDecrypted(
+		ca.privateKey,
+		"libSQL gRPC CA private key",
+	);
 	const caCertificate = new x509.X509Certificate(ca.certificate);
 	const caKey = await webcrypto.subtle.importKey(
 		"pkcs8",
-		x509.PemConverter.decodeFirst(ca.privateKey),
+		x509.PemConverter.decodeFirst(caPrivateKey),
 		ALGORITHM,
 		false,
 		["sign"],

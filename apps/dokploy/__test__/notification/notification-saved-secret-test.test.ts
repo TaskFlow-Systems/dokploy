@@ -286,6 +286,46 @@ describe("Test on a saved channel", () => {
 			priority: 0,
 		});
 	});
+
+	it("rejects an unreadable stored secret instead of returning ciphertext", async () => {
+		const unreadable = "enc:v1:dW5yZWFkYWJsZS1jaXBoZXJ0ZXh0LXRlc3Q=";
+		mocks.findFirst.mockResolvedValue(
+			saved("telegram", { botToken: unreadable, chatId: "42" }),
+		);
+
+		await expect(
+			withStoredNotificationSecrets(
+				"telegram",
+				{ botToken: REDACTED_NOTIFICATION_SECRET, chatId: "42" },
+				"notification-1",
+				"org-1",
+			),
+		).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+			message: expect.stringContaining("could not be decrypted"),
+		});
+
+		mocks.findFirst.mockResolvedValue(
+			saved("custom", {
+				endpoint: unreadable,
+				headers: { Authorization: "Bearer saved" },
+			}),
+		);
+		await expect(
+			withStoredNotificationSecrets(
+				"custom",
+				{
+					endpoint: "https://hooks.example.com/notify",
+					headers: { Authorization: REDACTED_NOTIFICATION_SECRET },
+				},
+				"notification-1",
+				"org-1",
+			),
+		).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+			message: expect.stringContaining("could not be decrypted"),
+		});
+	});
 });
 
 describe("revealing a saved secret", () => {
@@ -315,6 +355,22 @@ describe("revealing a saved secret", () => {
 		await expect(
 			findNotificationSecret("notification-1", "org-1", "botToken"),
 		).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+	});
+
+	it("returns PRECONDITION_FAILED when the stored notification secret cannot be decrypted", async () => {
+		mocks.findFirst.mockResolvedValue(
+			saved("telegram", {
+				botToken: "enc:v1:dW5yZWFkYWJsZS1jaXBoZXJ0ZXh0LXRlc3Q=",
+				chatId: "42",
+			}),
+		);
+
+		await expect(
+			findNotificationSecret("notification-1", "org-1", "botToken"),
+		).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+			message: expect.stringContaining("could not be decrypted"),
+		});
 	});
 });
 

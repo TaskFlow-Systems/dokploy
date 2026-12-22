@@ -7,6 +7,7 @@ import {
 	IS_CLOUD,
 	validateRequest,
 } from "@dokploy/server";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { checkDeploymentLogOwnerAccess } from "@dokploy/server/services/deployment-log-access";
 import { checkPermission } from "@dokploy/server/services/permission";
 import { getDeploymentLogServerId } from "@dokploy/server/utils/deployments/log-server";
@@ -221,6 +222,10 @@ export const setupDeploymentLogsWebSocketServer = (
 					return;
 				}
 
+				const privateKey = assertDecrypted(
+					server.sshKey?.privateKey,
+					"SSH private key",
+				);
 				const host = await resolveServerDestinationHost(server);
 
 				if (ws.readyState !== ws.OPEN) {
@@ -273,7 +278,7 @@ export const setupDeploymentLogsWebSocketServer = (
 						host,
 						port: server.port,
 						username: server.username,
-						privateKey: server.sshKey?.privateKey,
+						privateKey,
 					});
 
 				ws.on("close", () => {

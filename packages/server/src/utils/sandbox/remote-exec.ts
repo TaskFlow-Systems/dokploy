@@ -1,3 +1,4 @@
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { findServerById } from "@dokploy/server/services/server";
 import { nanoid } from "nanoid";
 import { quote } from "shell-quote";
@@ -55,6 +56,10 @@ const connect = async (serverId: string) => {
 	if (!server.sshKeyId) {
 		throw new Error("No SSH key available for this server");
 	}
+	const privateKey = assertDecrypted(
+		server.sshKey?.privateKey,
+		"SSH private key",
+	);
 	return new Promise<Client>((resolve, reject) => {
 		const conn = new Client();
 		conn
@@ -67,7 +72,7 @@ const connect = async (serverId: string) => {
 				host: server.ipAddress,
 				port: server.port,
 				username: server.username,
-				privateKey: server.sshKey?.privateKey,
+				privateKey,
 				readyTimeout: SSH_READY_TIMEOUT_MS,
 				...sshKeepalive,
 			});

@@ -8,6 +8,7 @@ import {
 	cleanAppName,
 	compose,
 } from "@dokploy/server/db/schema";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	getBuildComposeCommand,
 	getStackStartCommand,
@@ -386,7 +387,10 @@ export const upsertComposeEnvironment = async (
 			});
 		}
 
-		const capturedEnv = row.env;
+		const capturedEnv = assertDecrypted(
+			row.env,
+			"Compose environment variables",
+		);
 		const currentRevision = getComposeEnvRevision(input.composeId, capturedEnv);
 
 		if (input.expectedRevision && input.expectedRevision !== currentRevision) {

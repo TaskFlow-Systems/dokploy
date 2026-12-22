@@ -18,6 +18,7 @@ import {
 	updateRedisById,
 } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	addNewService,
 	assertNoTraefikLabels,
@@ -159,7 +160,7 @@ export const redisRouter = createTRPCRouter({
 			);
 
 			return {
-				env: redis.env ?? "",
+				env: assertDecrypted(redis.env ?? "", "Redis environment variables"),
 			};
 		}),
 	revealCredentials: protectedProcedure

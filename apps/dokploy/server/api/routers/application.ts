@@ -44,6 +44,7 @@ import {
 	writeConfigRemote,
 } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	assertDeploymentNotFrozen,
 	deleteDeploymentFreezesForScope,
@@ -586,9 +587,18 @@ export const applicationRouter = createTRPCRouter({
 			);
 
 			return {
-				env: application.env ?? "",
-				buildArgs: application.buildArgs ?? "",
-				buildSecrets: application.buildSecrets ?? "",
+				env: assertDecrypted(
+					application.env ?? "",
+					"Application environment variables",
+				),
+				buildArgs: assertDecrypted(
+					application.buildArgs ?? "",
+					"Application build arguments",
+				),
+				buildSecrets: assertDecrypted(
+					application.buildSecrets ?? "",
+					"Application build secrets",
+				),
 			};
 		}),
 
@@ -1352,13 +1362,17 @@ export const applicationRouter = createTRPCRouter({
 				deployment: ["create"],
 			});
 			const service = await findApplicationById(input.applicationId);
+			const webhookSecret = assertDecrypted(
+				service.webhookSecret ?? null,
+				"Application webhook secret",
+			);
 			await audit(ctx, {
 				action: "reveal",
 				resourceType: "application",
 				resourceId: input.applicationId,
 				resourceName: `${service.appName} (webhook secret)`,
 			});
-			return { webhookSecret: service.webhookSecret ?? null };
+			return { webhookSecret };
 		}),
 	regenerateWebhookSecret: protectedProcedure
 		.input(apiFindOneApplication)

@@ -43,6 +43,7 @@ import {
 	session,
 	user,
 } from "@dokploy/server/db/schema";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { providerFetch } from "@dokploy/server/services/logs-and-metrics/provider-fetch";
 import {
 	assertRoleAssignmentAllowed,
@@ -1096,7 +1097,7 @@ export const userRouter = createTRPCRouter({
 			await checkPermission(ctx, { api: ["read"] });
 			const found = await findOwnApiKey(ctx, input.apiKeyId);
 
-			const key = await findApiKeySecret(found.id);
+			const key = assertDecrypted(await findApiKeySecret(found.id), "API key");
 			if (!key) {
 				throw new TRPCError({
 					code: "NOT_FOUND",

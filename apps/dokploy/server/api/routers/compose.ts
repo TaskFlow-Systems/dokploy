@@ -41,6 +41,7 @@ import {
 } from "@dokploy/server";
 import { paths } from "@dokploy/server/constants";
 import { db } from "@dokploy/server/db";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	assertDeploymentNotFrozen,
 	deleteDeploymentFreezesForScope,
@@ -492,7 +493,10 @@ export const composeRouter = createTRPCRouter({
 			);
 
 			return {
-				env: compose.env ?? "",
+				env: assertDecrypted(
+					compose.env ?? "",
+					"Compose environment variables",
+				),
 			};
 		}),
 
@@ -1073,13 +1077,17 @@ export const composeRouter = createTRPCRouter({
 				deployment: ["create"],
 			});
 			const service = await findComposeById(input.composeId);
+			const webhookSecret = assertDecrypted(
+				service.webhookSecret ?? null,
+				"Compose webhook secret",
+			);
 			await audit(ctx, {
 				action: "reveal",
 				resourceType: "compose",
 				resourceId: input.composeId,
 				resourceName: `${service.appName} (webhook secret)`,
 			});
-			return { webhookSecret: service.webhookSecret ?? null };
+			return { webhookSecret };
 		}),
 	regenerateWebhookSecret: protectedProcedure
 		.input(apiFindCompose)

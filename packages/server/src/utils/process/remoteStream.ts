@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { findServerById } from "@dokploy/server/services/server";
 import { Client } from "ssh2";
 import { SSH_KEEPALIVE } from "./ssh-keepalive";
@@ -32,6 +33,10 @@ export const openProcessStream = async (
 
 	const server = await findServerById(serverId);
 	if (!server.sshKeyId) throw new Error("No SSH key available for this server");
+	const privateKey = assertDecrypted(
+		server.sshKey?.privateKey,
+		"SSH private key",
+	);
 
 	return new Promise((resolve, reject) => {
 		const conn = new Client();
@@ -73,7 +78,7 @@ export const openProcessStream = async (
 				host: server.ipAddress,
 				port: server.port,
 				username: server.username,
-				privateKey: server.sshKey?.privateKey,
+				privateKey,
 				readyTimeout: 30_000,
 				...SSH_KEEPALIVE,
 			});

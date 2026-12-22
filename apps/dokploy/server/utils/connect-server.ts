@@ -12,6 +12,7 @@ import {
 	verifyConnectToken,
 } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	checkPermission,
 	findMemberByUserId,
@@ -95,7 +96,8 @@ export const resolveConnectToken = async (
 		where: eq(sshKeys.sshKeyId, payload.sshKeyId),
 	});
 	if (!sshKey) return { status: "invalid" };
-	const status = verifyConnectToken(token, sshKey.privateKey);
+	const privateKey = assertDecrypted(sshKey.privateKey, "SSH private key");
+	const status = verifyConnectToken(token, privateKey);
 	if (status !== "valid") return { status };
 	return { status, payload, sshKey };
 };
@@ -216,7 +218,10 @@ export const registerConnectedServer = async ({
 	try {
 		if (IS_CLOUD && payload.onboarding) {
 			const failure = await prepareFirstServer({
-				target: { ipAddress, privateKey: sshKey.privateKey },
+				target: {
+					ipAddress,
+					privateKey: assertDecrypted(sshKey.privateKey, "SSH private key"),
+				},
 				userId: payload.userId,
 				ownerId: org.ownerId,
 				organizationId,

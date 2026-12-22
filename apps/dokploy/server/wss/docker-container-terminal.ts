@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import type http from "node:http";
 import { findServerById, IS_CLOUD, validateRequest } from "@dokploy/server";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { SSH_KEEPALIVE } from "@dokploy/server/utils/process/ssh-keepalive";
 import { resolveServerDestinationHost } from "@dokploy/server/utils/servers/destination";
 import { quoteShellArgs } from "@dokploy/server/utils/shell";
@@ -147,6 +148,10 @@ export const setupDockerContainerTerminalWebSocketServer = (
 				if (!server.sshKeyId)
 					throw new Error("No SSH key available for this server");
 
+				const privateKey = assertDecrypted(
+					server.sshKey?.privateKey,
+					"SSH private key",
+				);
 				const host = await resolveServerDestinationHost(server);
 
 				// Client may have disconnected during the awaits; a later close handler would never fire.
@@ -370,7 +375,7 @@ export const setupDockerContainerTerminalWebSocketServer = (
 						host,
 						port: server.port,
 						username: server.username,
-						privateKey: server.sshKey?.privateKey,
+						privateKey,
 						...SSH_KEEPALIVE,
 					});
 				} catch (error) {

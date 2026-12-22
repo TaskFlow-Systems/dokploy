@@ -19,6 +19,7 @@ import {
 	stopServiceRemote,
 	updateLibsqlById,
 } from "@dokploy/server";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	addNewService,
 	assertNoTraefikLabels,
@@ -153,7 +154,7 @@ export const libsqlRouter = createTRPCRouter({
 			);
 
 			return {
-				env: libsql.env ?? "",
+				env: assertDecrypted(libsql.env ?? "", "libSQL environment variables"),
 			};
 		}),
 	revealCredentials: protectedProcedure

@@ -172,6 +172,23 @@ describe("upsertApplicationEnvironment", () => {
 		expect(dbMocks.findFirst).not.toHaveBeenCalled();
 		expect(dbMocks.update).not.toHaveBeenCalled();
 	});
+
+	it("refuses to upsert into an undecryptable application env", async () => {
+		dbMocks.findFirst.mockResolvedValue(
+			mockApplication("enc:v1:dW5yZWFkYWJsZS1jaXBoZXJ0ZXh0LXRlc3Q="),
+		);
+
+		await expect(
+			upsertApplicationEnvironment({
+				applicationId: "app_1",
+				variables: { NEW_SECRET: "value" },
+			}),
+		).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+			message: expect.stringContaining("could not be decrypted"),
+		});
+		expect(dbMocks.update).not.toHaveBeenCalled();
+	});
 });
 
 describe("application ENV authorized caller contract", () => {

@@ -38,7 +38,7 @@ import {
 	teams,
 	telegram,
 } from "@dokploy/server/db/schema";
-import { isEncrypted } from "@dokploy/server/lib/encryption";
+import { assertDecrypted, isEncrypted } from "@dokploy/server/lib/encryption";
 import { assertStoredSecretTargetUnchanged } from "@dokploy/server/utils/security/redaction";
 import { TRPCError } from "@trpc/server";
 import { eq, isNotNull, sql } from "drizzle-orm";
@@ -1091,7 +1091,10 @@ export const withStoredNotificationSecrets = async <
 				message: `Enter the ${field} to test this channel`,
 			});
 		}
-		next[field] = stored[field];
+		next[field] =
+			typeof stored[field] === "string"
+				? assertDecrypted(stored[field], `Notification ${field}`)
+				: stored[field];
 	}
 	if (redactedHeaders.length > 0) {
 		const storedHeaders = (stored.headers ?? {}) as Record<string, string>;
@@ -1144,7 +1147,10 @@ export const withStoredNotificationSecrets = async <
 		redactedHeaders.length > 0 &&
 		!redactedFields.includes("endpoint")
 	) {
-		const endpoint = stored.endpoint as string;
+		const endpoint = assertDecrypted(
+			stored.endpoint as string,
+			"Custom notification endpoint",
+		);
 		assertStoredSecretTargetUnchanged("custom notification headers", {
 			endpoint: [
 				sameTarget(
@@ -1184,10 +1190,13 @@ export const findNotificationSecret = async (
 			message: `This notification has no ${field}`,
 		});
 	}
-	const value = stored[field];
+	const value = assertDecrypted(
+		typeof stored[field] === "string" ? stored[field] : "",
+		`Notification ${field}`,
+	);
 	return {
 		notification,
-		value: typeof value === "string" ? value : "",
+		value,
 	};
 };
 

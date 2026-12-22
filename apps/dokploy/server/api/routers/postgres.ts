@@ -22,6 +22,7 @@ import {
 	updatePostgresById,
 } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	addNewService,
 	assertNoTraefikLabels,
@@ -178,7 +179,10 @@ export const postgresRouter = createTRPCRouter({
 			);
 
 			return {
-				env: postgres.env ?? "",
+				env: assertDecrypted(
+					postgres.env ?? "",
+					"Postgres environment variables",
+				),
 			};
 		}),
 	revealCredentials: protectedProcedure
