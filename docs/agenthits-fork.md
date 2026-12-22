@@ -12,7 +12,7 @@ ghcr.io/agenthits/dokploy:agenthits-dev
 Официальная версия и версия форка показываются отдельно:
 
 ```text
-Official: v0.29.8
+Official: vX.Y.Z
 Fork: agenthits-vX.Y.Z
 ```
 
@@ -43,7 +43,7 @@ Fork: agenthits-vX.Y.Z
   и кэша сборки.
 - Добавлена безопасная upsert-логика application environment variables.
 - Исправлено сопоставление GitHub webhook deploys по owner login.
-- Ветка содержит security hardening поверх официального `v0.29.8`: проверки
+- Ветка содержит security hardening поверх официального Dokploy: проверки
   прав на server/update, registry, deployment worker jobs, schedule jobs,
   webhooks, trusted origins, SSO/domain boundaries, backup/log redaction и
   другие границы доступа.
@@ -80,7 +80,7 @@ ghcr.io/agenthits/dokploy:agenthits-dev
 The official base version and fork version are shown separately:
 
 ```text
-Official: v0.29.8
+Official: vX.Y.Z
 Fork: agenthits-vX.Y.Z
 ```
 
@@ -113,7 +113,7 @@ shows as `agenthits-vX.Y.Z-<commits since the release>-g<short-sha>`.
   cache.
 - Safe application environment variable upsert logic was added.
 - GitHub webhook deploy matching was fixed to use owner login.
-- The branch includes security hardening on top of official `v0.29.8`: access
+- The branch includes security hardening on top of official Dokploy: access
   checks for server/update, registry, deployment worker jobs, schedule jobs,
   webhooks, trusted origins, SSO/domain boundaries, backup/log redaction, and
   other authorization boundaries.

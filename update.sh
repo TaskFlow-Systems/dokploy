@@ -5,7 +5,7 @@ DOKPLOY_IMAGE="${DOKPLOY_IMAGE:-ghcr.io/agenthits/dokploy:agenthits-dev}"
 DOKPLOY_RELEASE_TAG="${DOKPLOY_RELEASE_TAG:-agenthits-dev}"
 DOKPLOY_OFFICIAL_VERSION_OVERRIDE="${DOKPLOY_OFFICIAL_VERSION:-}"
 DOKPLOY_FORK_VERSION_OVERRIDE="${DOKPLOY_FORK_VERSION:-}"
-DOKPLOY_OFFICIAL_VERSION="${DOKPLOY_OFFICIAL_VERSION_OVERRIDE:-v0.29.8}"
+DOKPLOY_OFFICIAL_VERSION="${DOKPLOY_OFFICIAL_VERSION_OVERRIDE:-}"
 DOKPLOY_FORK_VERSION="${DOKPLOY_FORK_VERSION_OVERRIDE:-}"
 DOKPLOY_HEALTH_TIMEOUT="${DOKPLOY_HEALTH_TIMEOUT:-240}"
 DOKPLOY_HEALTH_INTERVAL="${DOKPLOY_HEALTH_INTERVAL:-3}"
@@ -196,15 +196,39 @@ get_remote_image_metadata() {
 	printf '%s\n%s\n' "$official_version" "$fork_version"
 }
 
+service_version_env_matches() {
+	local service_env="$1"
+	local name="$2"
+	local expected="$3"
+	local override="$4"
+	local remote_metadata_loaded="$5"
+
+	if [ -n "$override" ]; then
+		grep -qx "${name}=${override}" <<<"$service_env"
+		return
+	fi
+
+	# A clean install leaves version metadata to the image itself; only a
+	# different value already pinned on the service needs an update.
+	if ! grep -q "^${name}=" <<<"$service_env"; then
+		return 0
+	fi
+
+	if [ -n "$expected" ]; then
+		grep -qx "${name}=${expected}" <<<"$service_env"
+		return
+	fi
+
+	[ "$remote_metadata_loaded" != "1" ]
+}
+
 metadata_matches() {
 	local service_env="$1"
+	local remote_metadata_loaded="${2:-0}"
 
-	printf '%s\n' "$service_env" | grep -qx "RELEASE_TAG=$DOKPLOY_RELEASE_TAG" || return 1
-	printf '%s\n' "$service_env" | grep -qx "DOKPLOY_OFFICIAL_VERSION=$DOKPLOY_OFFICIAL_VERSION" || return 1
-
-	if [ -n "${DOKPLOY_FORK_VERSION:-}" ]; then
-		printf '%s\n' "$service_env" | grep -qx "DOKPLOY_FORK_VERSION=$DOKPLOY_FORK_VERSION" || return 1
-	fi
+	grep -qx "RELEASE_TAG=$DOKPLOY_RELEASE_TAG" <<<"$service_env" || return 1
+	service_version_env_matches "$service_env" DOKPLOY_OFFICIAL_VERSION "${DOKPLOY_OFFICIAL_VERSION:-}" "$DOKPLOY_OFFICIAL_VERSION_OVERRIDE" "$remote_metadata_loaded" || return 1
+	service_version_env_matches "$service_env" DOKPLOY_FORK_VERSION "${DOKPLOY_FORK_VERSION:-}" "$DOKPLOY_FORK_VERSION_OVERRIDE" "$remote_metadata_loaded" || return 1
 
 	return 0
 }
@@ -247,7 +271,15 @@ wait_for_panel_update() {
 	done
 }
 
+reject_secret_files() {
+	if [ -n "${DOKPLOY_AUTH_SECRET_FILE:-}" ] || [ -n "${DOKPLOY_ENCRYPTION_KEY_FILE:-}" ]; then
+		echo "Error: DOKPLOY_AUTH_SECRET_FILE and DOKPLOY_ENCRYPTION_KEY_FILE are only supported during install, not update." >&2
+		exit 1
+	fi
+}
+
 update_agenthits_dokploy() {
+	reject_secret_files
 	require_root_linux_host
 	install_docker_if_missing
 
@@ -288,7 +320,7 @@ update_agenthits_dokploy() {
 		fi
 	fi
 
-	if metadata_matches "$service_env"; then
+	if metadata_matches "$service_env" "$remote_metadata_loaded"; then
 		if [ -n "$current_digest" ] &&
 			{ [ "$current_digest" = "$latest_index_digest" ] || [ "$current_digest" = "$latest_platform_digest" ]; }; then
 			echo "AgentHits Dokploy is already up to date: $DOKPLOY_IMAGE@$current_digest"
@@ -297,7 +329,9 @@ update_agenthits_dokploy() {
 
 		if [ -z "$current_digest" ] &&
 			[ "$remote_metadata_loaded" = "1" ] &&
-			image_reference_matches_update_target "$current_image"; then
+			image_reference_matches_update_target "$current_image" &&
+			{ { [ -n "$DOKPLOY_FORK_VERSION" ] && grep -qx "DOKPLOY_FORK_VERSION=$DOKPLOY_FORK_VERSION" <<<"$service_env"; } ||
+				{ [ -n "$DOKPLOY_OFFICIAL_VERSION" ] && grep -qx "DOKPLOY_OFFICIAL_VERSION=$DOKPLOY_OFFICIAL_VERSION" <<<"$service_env"; }; }; then
 			echo "AgentHits Dokploy is already up to date: $DOKPLOY_IMAGE (metadata matches latest image)"
 			exit 0
 		fi
@@ -314,11 +348,15 @@ update_agenthits_dokploy() {
 		--image "$DOKPLOY_IMAGE"
 		--update-failure-action rollback
 		--env-add RELEASE_TAG="$DOKPLOY_RELEASE_TAG"
-		--env-add "DOKPLOY_OFFICIAL_VERSION=$DOKPLOY_OFFICIAL_VERSION"
 	)
+	if [ -n "${DOKPLOY_OFFICIAL_VERSION:-}" ]; then
+		update_args+=(--env-add "DOKPLOY_OFFICIAL_VERSION=$DOKPLOY_OFFICIAL_VERSION")
+	elif grep -q '^DOKPLOY_OFFICIAL_VERSION=' <<<"$service_env"; then
+		update_args+=(--env-rm DOKPLOY_OFFICIAL_VERSION)
+	fi
 	if [ -n "${DOKPLOY_FORK_VERSION:-}" ]; then
 		update_args+=(--env-add "DOKPLOY_FORK_VERSION=$DOKPLOY_FORK_VERSION")
-	elif printf '%s\n' "$service_env" | grep -q '^DOKPLOY_FORK_VERSION='; then
+	elif grep -q '^DOKPLOY_FORK_VERSION=' <<<"$service_env"; then
 		update_args+=(--env-rm DOKPLOY_FORK_VERSION)
 	fi
 	local previous_index=""

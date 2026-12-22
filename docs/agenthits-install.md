@@ -16,7 +16,7 @@ ghcr.io/agenthits/dokploy:agenthits-dev
 В dashboard отображаются две версии:
 
 ```text
-Official: v0.29.8
+Official: vX.Y.Z
 Fork: agenthits-vX.Y.Z
 ```
 
@@ -40,8 +40,9 @@ Installer сам определяет систему:
 
 - Свободные порты `443` и `3000`.
 - Доступ к GitHub, GHCR и Docker Hub.
-- На Linux-хосте не должно быть важного Docker Swarm: installer выполняет
-  `docker swarm leave --force` и создает новый single-node Swarm. На macOS и
+- На Linux-хосте с пустым Docker Swarm (1 узел, без сервисов, секретов,
+  конфигов и своих overlay-сетей) installer пересоздаёт Swarm; непустой Swarm
+  управляющего узла без следов Dokploy переиспользуется как есть. На macOS и
   Windows панель живет в своей Linux-машине, и Docker хоста не трогается.
 
 По умолчанию installer использует:
@@ -374,7 +375,15 @@ echo "YOUR_GITHUB_TOKEN" | docker login ghcr.io -u YOUR_GITHUB_USERNAME --passwo
 
 - Installer создает Docker secrets для Postgres, Better Auth, schedule jobs и
   deployment jobs.
-- Fork version обычно зашита в GitHub image build. Передавайте
+- `DOKPLOY_AUTH_SECRET_FILE` и `DOKPLOY_ENCRYPTION_KEY_FILE` (только при
+  `install` внутри Linux, обычный однострочный файл): создают Docker secrets
+  `dokploy_auth_secret` и `dokploy_encryption_key` из файла (без хвостового
+  перевода строки; `dokploy_encryption_key` монтируется в
+  `/run/secrets/encryption_key` с `ENCRYPTION_KEY_FILE=/run/secrets/encryption_key`).
+  В режимах `update`/`harden`, при прямом запуске `update.sh` и с хостов
+  macOS/Windows (`install-agenthits.ps1`) эти переменные запрещены.
+- `DOKPLOY_OFFICIAL_VERSION` по умолчанию не задаётся и берётся из
+  `package.json` образа. Передавайте `DOKPLOY_OFFICIAL_VERSION` и
   `DOKPLOY_FORK_VERSION` вручную только для custom/local images.
 - Dashboard update button в AgentHits fork обновляет из
   `ghcr.io/agenthits/dokploy:agenthits-stable` (последний релиз). Перевести

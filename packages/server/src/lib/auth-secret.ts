@@ -13,11 +13,16 @@ export const HARDCODED_LEGACY_SECRET = "better-auth-secret-123456789";
 const { BETTER_AUTH_SECRET, BETTER_AUTH_SECRET_FILE } = process.env;
 
 function readAuthSecret(path: string): string {
+	let value: string;
 	try {
-		return fs.readFileSync(path, "utf8").trim();
+		value = fs.readFileSync(path, "utf8").trim();
 	} catch {
 		throw new Error(`Cannot read secret at ${path}`);
 	}
+	if (!value) {
+		throw new Error(`Secret file at ${path} is empty`);
+	}
+	return value;
 }
 
 function isProductionBuild() {

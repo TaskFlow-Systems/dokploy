@@ -1001,7 +1001,6 @@ export const settingsRouter = createTRPCRouter({
 				const started = startServerUpdate(
 					data.updateSource === "agenthits"
 						? getAgentHitsUpdateCommand(
-								packageInfo.version,
 								data.latestVersion,
 								data.latestOfficialVersion,
 								keepImages,

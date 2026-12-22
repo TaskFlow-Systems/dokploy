@@ -1,3 +1,13 @@
+import { execFileSync } from "node:child_process";
+import {
+	chmodSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@dokploy/server/db", () => ({
@@ -13,6 +23,7 @@ const {
 	getAgentHitsUpdateCommand,
 	getAgentHitsUpdateData,
 	getAgentHitsUpdateImage,
+	getDokployImages,
 	getDokployVersionData,
 	getForkDokployVersion,
 	getOfficialDokployVersion,
@@ -486,7 +497,6 @@ describe("AgentHits fork version metadata", () => {
 
 	it("builds an AgentHits service update command with latest fork metadata", () => {
 		const command = getAgentHitsUpdateCommand(
-			"v0.29.8",
 			"off_v0.29.8/Fork_159+next",
 			"v0.30.0",
 		);
@@ -732,5 +742,114 @@ describe("AgentHits update check with a stale service env", () => {
 		expect(await getAgentHitsUpdateData("v0.29.8")).toMatchObject({
 			updateAvailable: false,
 		});
+	});
+
+	it("returns null latestOfficialVersion and does not flag an update when the latest image leaves DOKPLOY_OFFICIAL_VERSION empty", async () => {
+		process.env.RELEASE_TAG = "agenthits-dev";
+		process.env.DOKPLOY_FORK_VERSION = "agenthits-v1.4.0";
+		await mockChannel(
+			"agenthits-v1.4.0",
+			"",
+			"ghcr.io/agenthits/dokploy:agenthits-dev",
+		);
+
+		expect(await getAgentHitsUpdateData("v0.31.8")).toMatchObject({
+			latestVersion: "agenthits-v1.4.0",
+			latestOfficialVersion: null,
+			updateAvailable: false,
+		});
+	});
+
+	it("still flags a tag-only update when the latest image declares a different non-empty official version", async () => {
+		process.env.RELEASE_TAG = "agenthits-dev";
+		process.env.DOKPLOY_FORK_VERSION = "agenthits-v1.4.0";
+		await mockChannel(
+			"agenthits-v1.4.0",
+			"v0.31.9",
+			"ghcr.io/agenthits/dokploy:agenthits-dev",
+		);
+
+		expect(await getAgentHitsUpdateData("v0.31.8")).toMatchObject({
+			latestVersion: "agenthits-v1.4.0",
+			latestOfficialVersion: "v0.31.9",
+			updateAvailable: true,
+		});
+	});
+
+	it("maps empty image version env vars to null in getDokployImages", async () => {
+		const { execAsync } = await import(
+			"@dokploy/server/utils/process/execAsync"
+		);
+		vi.mocked(execAsync)
+			.mockResolvedValueOnce({ stdout: "sha256:img1\n", stderr: "" })
+			.mockResolvedValueOnce({
+				stdout: `${JSON.stringify({
+					id: "sha256:img1",
+					createdAt: "2026-12-22T00:00:00Z",
+					size: 1000,
+					tags: ["ghcr.io/agenthits/dokploy:agenthits-dev"],
+					config: {
+						Env: ["DOKPLOY_OFFICIAL_VERSION=", "DOKPLOY_FORK_VERSION="],
+					},
+				})}\n`,
+				stderr: "",
+			})
+			.mockResolvedValueOnce({ stdout: "", stderr: "" })
+			.mockResolvedValueOnce({ stdout: "", stderr: "" });
+
+		const images = await getDokployImages();
+
+		expect(images).toHaveLength(1);
+		expect(images[0]?.officialVersion).toBeNull();
+		expect(images[0]?.forkVersion).toBeNull();
+	});
+
+	it("removes DOKPLOY_OFFICIAL_VERSION only when present on the service if the update has no official version", () => {
+		const runWithServiceEnv = (serviceEnv: string[]) => {
+			const dir = mkdtempSync(path.join(tmpdir(), "dokploy-update-official-"));
+			const log = path.join(dir, "log");
+			try {
+				writeFileSync(
+					path.join(dir, "docker"),
+					`#!/bin/sh
+echo "$*" >> "${log}"
+case "$*" in
+	"ps -q"*) echo task1 ;;
+	"inspect --format {{.Image}} task1") echo sha256:prev ;;
+	"image inspect "*)
+		echo "ghcr.io/agenthits/dokploy@sha256:${"a".repeat(64)}"
+		echo sha256:new ;;
+	"service inspect dokploy --format "*)
+${serviceEnv.map((entry) => `		printf '%s\\n' "${entry}"`).join("\n")}
+		;;
+esac
+`,
+				);
+				chmodSync(path.join(dir, "docker"), 0o755);
+				writeFileSync(log, "");
+				execFileSync(
+					"sh",
+					["-c", getAgentHitsUpdateCommand("agenthits-v1.4.0", "")],
+					{
+						env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+						encoding: "utf8",
+					},
+				);
+				const calls = readFileSync(log, "utf8").trim().split("\n");
+				return calls.find((call) => call.startsWith("service update")) ?? "";
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
+		};
+
+		const withOldEnv = runWithServiceEnv([
+			"RELEASE_TAG=agenthits-stable",
+			"DOKPLOY_OFFICIAL_VERSION=v0.29.8",
+		]);
+		expect(withOldEnv).toContain("--env-rm DOKPLOY_OFFICIAL_VERSION");
+		expect(withOldEnv).not.toContain("--env-add DOKPLOY_OFFICIAL_VERSION");
+
+		const withoutOldEnv = runWithServiceEnv(["RELEASE_TAG=agenthits-stable"]);
+		expect(withoutOldEnv).not.toContain("DOKPLOY_OFFICIAL_VERSION");
 	});
 });

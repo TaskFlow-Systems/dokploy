@@ -152,6 +152,7 @@ esac
 const runUpdateScript = (
 	fakeDockerOptions: Parameters<typeof writeFakeDocker>[1] &
 		Parameters<typeof writeFakeCurl>[1],
+	extraEnv: Record<string, string> = {},
 ) => {
 	const tempDir = mkdtempSync(path.join(tmpdir(), "agenthits-update-script-"));
 	try {
@@ -172,6 +173,7 @@ const runUpdateScript = (
 				DOCKER_CALL_LOG: callLog,
 				DOCKER_INDEX_FILE: indexFile,
 				PATH: `${tempDir}:${process.env.PATH}`,
+				...extraEnv,
 			},
 			encoding: "utf8",
 		});
@@ -364,4 +366,140 @@ describe("AgentHits update script", () => {
 		expect(installer).toContain("AGENTHITS_SCRIPT_BASE_URL");
 		expect(installer).not.toContain('docker pull "$DOKPLOY_IMAGE"');
 	});
+
+	it(
+		"skips update on a clean install on the same digest even when the image sets both version env vars",
+		() => {
+			const { result, calls } = runUpdateScript({
+				currentDigest: "sha256:index",
+				latestIndexDigest: "sha256:index",
+				latestPlatformDigest: "sha256:platform",
+				latestOfficialVersion: "v0.31.8",
+				latestForkVersion: "agenthits-v1.4.0",
+				serviceEnv: ["RELEASE_TAG=agenthits-dev"],
+			});
+
+			expect(result.status).toBe(0);
+			expect(result.stdout).toContain("already up to date");
+			expect(calls).not.toContain("pull ");
+			expect(calls).not.toContain("service update");
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"applies an explicit version override on the same digest when the service does not have it yet",
+		() => {
+			const { result, calls } = runUpdateScript(
+				{
+					currentDigest: "sha256:index",
+					latestIndexDigest: "sha256:index",
+					latestPlatformDigest: "sha256:platform",
+					latestOfficialVersion: "v0.31.8",
+					latestForkVersion: "agenthits-v1.4.0",
+					serviceEnv: ["RELEASE_TAG=agenthits-dev"],
+				},
+				{ DOKPLOY_OFFICIAL_VERSION: "v0.31.8" },
+			);
+
+			expect(result.status).toBe(0);
+			expect(calls).toContain("service update");
+			expect(calls).toContain("--env-add DOKPLOY_OFFICIAL_VERSION=v0.31.8");
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"skips update on a clean install without DOKPLOY_OFFICIAL_VERSION when the image leaves it empty",
+		() => {
+			const { result, calls } = runUpdateScript({
+				currentDigest: "sha256:index",
+				latestIndexDigest: "sha256:index",
+				latestPlatformDigest: "sha256:platform",
+				latestOfficialVersion: "",
+				latestForkVersion: "agenthits-v1.4.0",
+				serviceEnv: [
+					"RELEASE_TAG=agenthits-dev",
+					"DOKPLOY_FORK_VERSION=agenthits-v1.4.0",
+				],
+			});
+
+			expect(result.status).toBe(0);
+			expect(result.stdout).toContain("already up to date");
+			expect(calls).not.toContain("pull ");
+			expect(calls).not.toContain("service update");
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"removes a stale DOKPLOY_OFFICIAL_VERSION on the same digest when the image leaves it empty",
+		() => {
+			const { result, calls } = runUpdateScript({
+				currentDigest: "sha256:index",
+				latestIndexDigest: "sha256:index",
+				latestPlatformDigest: "sha256:platform",
+				latestOfficialVersion: "",
+				latestForkVersion: "agenthits-v1.4.0",
+				serviceEnv: [
+					"RELEASE_TAG=agenthits-dev",
+					"DOKPLOY_OFFICIAL_VERSION=v0.29.8",
+					"DOKPLOY_FORK_VERSION=agenthits-v1.4.0",
+				],
+			});
+
+			expect(result.status).toBe(0);
+			expect(calls).toContain("service update");
+			expect(calls).toContain("--env-rm DOKPLOY_OFFICIAL_VERSION");
+			expect(calls).not.toContain("--env-add DOKPLOY_OFFICIAL_VERSION=");
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"omits --env-rm DOKPLOY_OFFICIAL_VERSION when updating a clean service to a new digest without it",
+		() => {
+			const { result, calls } = runUpdateScript({
+				currentDigest: "sha256:old",
+				latestIndexDigest: "sha256:index",
+				latestPlatformDigest: "sha256:platform",
+				latestOfficialVersion: "",
+				latestForkVersion: "agenthits-v1.4.0",
+				serviceEnv: [
+					"RELEASE_TAG=agenthits-dev",
+					"DOKPLOY_FORK_VERSION=agenthits-v1.3.0",
+				],
+			});
+
+			expect(result.status).toBe(0);
+			expect(calls).toContain("service update");
+			expect(calls).not.toContain("DOKPLOY_OFFICIAL_VERSION");
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"rejects DOKPLOY_AUTH_SECRET_FILE and DOKPLOY_ENCRYPTION_KEY_FILE in direct update.sh runs",
+		() => {
+			for (const varName of [
+				"DOKPLOY_AUTH_SECRET_FILE",
+				"DOKPLOY_ENCRYPTION_KEY_FILE",
+			]) {
+				const { result, calls } = runUpdateScript(
+					{
+						currentDigest: "sha256:index",
+						latestIndexDigest: "sha256:index",
+						latestPlatformDigest: "sha256:platform",
+						serviceEnv: ["RELEASE_TAG=agenthits-dev"],
+					},
+					{ [varName]: "/tmp/some-secret" },
+				);
+
+				expect(result.status).not.toBe(0);
+				expect(result.stderr).toContain(varName);
+				expect(calls).toBe("");
+			}
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
 });

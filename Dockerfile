@@ -187,8 +187,8 @@ RUN mise_arch="$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')" \
 COPY --from=buildpacksio/pack:0.41.0 /usr/local/bin/pack /usr/local/bin/pack
 
 # Runtime-only version metadata: declared late so per-commit values do not invalidate earlier layers.
-ARG DOKPLOY_OFFICIAL_VERSION=v0.29.8
-ARG DOKPLOY_FORK_VERSION=off_v0.29.8/Fork_local
+ARG DOKPLOY_OFFICIAL_VERSION=
+ARG DOKPLOY_FORK_VERSION=Fork_local
 ENV DOKPLOY_OFFICIAL_VERSION=$DOKPLOY_OFFICIAL_VERSION
 ENV DOKPLOY_FORK_VERSION=$DOKPLOY_FORK_VERSION
 
