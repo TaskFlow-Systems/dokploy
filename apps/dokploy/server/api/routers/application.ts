@@ -33,7 +33,6 @@ import {
 	updateApplicationStatus,
 	updateDeploymentStatus,
 	upsertApplicationEnvironment,
-	withTraefikConfigLock,
 	writeConfig,
 	writeConfigRemote,
 } from "@dokploy/server";
