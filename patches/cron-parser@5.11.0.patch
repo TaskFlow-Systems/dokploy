@@ -1,0 +1,62 @@
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -13,7 +13,7 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
+     for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
+ };
+ Object.defineProperty(exports, "__esModule", { value: true });
+-exports.CronFileParser = exports.CronExpressionParser = exports.CronExpression = exports.CronFieldCollection = exports.CronDate = void 0;
++exports.parseExpression = exports.CronFileParser = exports.CronExpressionParser = exports.CronExpression = exports.CronFieldCollection = exports.CronDate = void 0;
+ /* istanbul ignore file */
+ const CronExpressionParser_1 = require("./CronExpressionParser");
+ var CronDate_1 = require("./CronDate");
+@@ -27,4 +27,23 @@ Object.defineProperty(exports, "CronExpressionParser", { enumerable: true, get:
+ var CronFileParser_1 = require("./CronFileParser");
+ Object.defineProperty(exports, "CronFileParser", { enumerable: true, get: function () { return CronFileParser_1.CronFileParser; } });
+ __exportStar(require("./fields"), exports);
++function parseExpression(expression, options) {
++    if (typeof expression !== "string") {
++        throw new Error("Invalid cron expression");
++    }
++    const normalized = options && typeof options === "object" ? { ...options } : {};
++    if (normalized.utc) {
++        normalized.tz = "UTC";
++    }
++    if (!normalized.startDate && normalized.startDate !== 0) {
++        normalized.startDate = undefined;
++    }
++    if (!normalized.endDate && normalized.endDate !== 0) {
++        normalized.endDate = undefined;
++    }
++    const parsed = CronExpressionParser_1.CronExpressionParser.parse(expression, normalized);
++    parsed._endDate = normalized.endDate != null ? new CronDate_1.CronDate(normalized.endDate, normalized.tz) : null;
++    return parsed;
++}
++exports.parseExpression = parseExpression;
+ exports.default = CronExpressionParser_1.CronExpressionParser;
+diff --git a/dist/types/index.d.ts b/dist/types/index.d.ts
+--- a/dist/types/index.d.ts
++++ b/dist/types/index.d.ts
+@@ -1,3 +1,4 @@
++import { CronExpression, type CronExpressionOptions } from './CronExpression';
+ import { CronExpressionParser } from './CronExpressionParser';
+ export { CronDate } from './CronDate';
+ export { CronFieldCollection } from './CronFieldCollection';
+@@ -5,4 +6,10 @@ export { CronExpression, type CronExpressionOptions } from './CronExpression';
+ export { CronExpressionParser } from './CronExpressionParser';
+ export { CronFileParser, type CronFileParserResult } from './CronFileParser';
+ export * from './fields';
++export type ParserOptions<IsIterable extends boolean = false> = CronExpressionOptions & {
++    utc?: boolean;
++    nthDayOfWeek?: number;
++    iterator?: IsIterable;
++};
++export declare function parseExpression(expression: string, options?: ParserOptions): CronExpression;
+ export default CronExpressionParser;
+diff --git a/lib/date.js b/lib/date.js
+new file mode 100644
+--- /dev/null
++++ b/lib/date.js
+@@ -0,0 +1,2 @@
++"use strict";
++module.exports = require("../dist/CronDate").CronDate;
