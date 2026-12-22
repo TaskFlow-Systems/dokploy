@@ -3,7 +3,10 @@ import { appendFile } from "node:fs/promises";
 import { assertRcloneAdditionalFlagsAllowed } from "@dokploy/server/db/validations/destination";
 import { isEncrypted } from "@dokploy/server/lib/encryption";
 import { logger } from "@dokploy/server/lib/logger";
-import type { BackupSchedule } from "@dokploy/server/services/backup";
+import {
+	type BackupSchedule,
+	findBackupById,
+} from "@dokploy/server/services/backup";
 import type { Destination } from "@dokploy/server/services/destination";
 import { guardScheduledRun } from "@dokploy/server/utils/crons/guard";
 import {
@@ -26,6 +29,7 @@ import {
 	quoteShellArgs,
 	quoteShellArgument,
 } from "@dokploy/server/utils/shell";
+import { TRPCError } from "@trpc/server";
 import { scheduledJobs, scheduleJob } from "node-schedule";
 import { quote } from "shell-quote";
 import { keepLatestNBackups } from ".";
@@ -58,41 +62,70 @@ export const scheduleBackup = (backup: BackupSchedule) => {
 		return;
 	}
 
-	const {
-		schedule,
-		backupId,
-		databaseType,
-		postgres,
-		mysql,
-		mongo,
-		mariadb,
-		libsql,
-		compose,
-	} = backup;
+	const { schedule, backupId } = backup;
 	const run = async () => {
-		if (backup.backupType === "database") {
-			if (databaseType === "postgres" && postgres) {
-				await runPostgresBackup(postgres, backup);
-				await keepLatestNBackups(backup, postgres.serverId);
-			} else if (databaseType === "mysql" && mysql) {
-				await runMySqlBackup(mysql, backup);
-				await keepLatestNBackups(backup, mysql.serverId);
-			} else if (databaseType === "mongo" && mongo) {
-				await runMongoBackup(mongo, backup);
-				await keepLatestNBackups(backup, mongo.serverId);
-			} else if (databaseType === "mariadb" && mariadb) {
-				await runMariadbBackup(mariadb, backup);
-				await keepLatestNBackups(backup, mariadb.serverId);
-			} else if (databaseType === "libsql" && libsql) {
-				await runLibsqlBackup(libsql, backup);
-				await keepLatestNBackups(backup, libsql.serverId);
-			} else if (databaseType === "web-server") {
-				await runWebServerBackup(backup);
-				await keepLatestNBackups(backup);
+		let freshBackup: BackupSchedule;
+		try {
+			freshBackup = await findBackupById(backupId);
+		} catch (error) {
+			if (error instanceof TRPCError && error.code === "NOT_FOUND") {
+				// Deleting a service can cascade the backup row without cancelling this job.
+				removeScheduleBackup(backupId);
+				return;
 			}
-		} else if (backup.backupType === "compose" && compose) {
-			await runComposeBackup(compose, backup);
-			await keepLatestNBackups(backup, compose.serverId);
+			throw error;
+		}
+
+		if (!freshBackup.enabled) {
+			return;
+		}
+
+		if (!isBackupScheduleTargetBound(freshBackup)) {
+			logger.warn(
+				{
+					backupId: freshBackup.backupId,
+					backupType: freshBackup.backupType,
+					databaseType: freshBackup.databaseType,
+				},
+				"Skipping backup schedule with mismatched service binding",
+			);
+			return;
+		}
+
+		const {
+			backupType,
+			databaseType,
+			postgres,
+			mysql,
+			mongo,
+			mariadb,
+			libsql,
+			compose,
+		} = freshBackup;
+
+		if (backupType === "database") {
+			if (databaseType === "postgres" && postgres) {
+				await runPostgresBackup(postgres, freshBackup);
+				await keepLatestNBackups(freshBackup, postgres.serverId);
+			} else if (databaseType === "mysql" && mysql) {
+				await runMySqlBackup(mysql, freshBackup);
+				await keepLatestNBackups(freshBackup, mysql.serverId);
+			} else if (databaseType === "mongo" && mongo) {
+				await runMongoBackup(mongo, freshBackup);
+				await keepLatestNBackups(freshBackup, mongo.serverId);
+			} else if (databaseType === "mariadb" && mariadb) {
+				await runMariadbBackup(mariadb, freshBackup);
+				await keepLatestNBackups(freshBackup, mariadb.serverId);
+			} else if (databaseType === "libsql" && libsql) {
+				await runLibsqlBackup(libsql, freshBackup);
+				await keepLatestNBackups(freshBackup, libsql.serverId);
+			} else if (databaseType === "web-server") {
+				await runWebServerBackup(freshBackup);
+				await keepLatestNBackups(freshBackup);
+			}
+		} else if (backupType === "compose" && compose) {
+			await runComposeBackup(compose, freshBackup);
+			await keepLatestNBackups(freshBackup, compose.serverId);
 		}
 	};
 	scheduleJob(backupId, schedule, guardScheduledRun(backupId, run));
