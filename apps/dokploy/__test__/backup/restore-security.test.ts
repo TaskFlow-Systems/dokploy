@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { REDACTED_SECRET_VALUE } from "@dokploy/server/utils/security/redaction";
 import { TRPCError } from "@trpc/server";
 import { parse } from "shell-quote";
@@ -1222,6 +1224,16 @@ describe("backup restore command safety", () => {
 				};
 			}
 			if (command.startsWith("unzip -Z -l")) {
+				return { stdout: "" };
+			}
+			if (command.includes("&& unzip ")) {
+				const args = parseShellArgs(command);
+				const tempDir = args[0] === "cd" ? args[1] : undefined;
+				if (tempDir) {
+					mkdirSync(path.join(tempDir, "filesystem"), { recursive: true });
+					writeFileSync(path.join(tempDir, "filesystem", "config.json"), "{}");
+					writeFileSync(path.join(tempDir, "database.sql"), "PGDMP-VALID");
+				}
 				return { stdout: "" };
 			}
 			if (command.startsWith("find ")) {

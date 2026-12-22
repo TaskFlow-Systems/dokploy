@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { lstat, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import { IS_CLOUD, paths } from "@dokploy/server/constants";
@@ -22,6 +23,17 @@ const WEB_SERVER_ROOT_SECRET_FILES = new Set([
 	"auth-secret",
 	"encryption-secret",
 ]);
+
+const lstatIfExists = async (targetPath: string) => {
+	try {
+		return await lstat(targetPath);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+			return null;
+		}
+		throw error;
+	}
+};
 
 export const validateWebServerArchiveMemberPath = (memberPath: string) => {
 	if (typeof memberPath !== "string") {
@@ -117,9 +129,12 @@ export const restoreWebServerBackup = async (
 		const localBackupPath = join(tempDir, zipFileName);
 		const databaseGzPath = join(tempDir, "database.sql.gz");
 		const databaseSqlPath = join(tempDir, "database.sql");
+		const filesystemDir = join(tempDir, "filesystem");
 		const filesystemPath = join(tempDir, "filesystem/");
 		const basePath = BASE_PATH.replace(/\/+$/, "");
 		const basePathWithSlash = `${basePath}/`;
+		let containerDumpTarget: { containerId: string; dumpPath: string } | null =
+			null;
 
 		try {
 			emit("Starting restore...");
@@ -186,57 +201,88 @@ export const restoreWebServerBackup = async (
 				);
 			}
 
-			// Restore filesystem first
-			emit("Restoring filesystem...");
-			emit(`Copying from ${tempDir}/filesystem/* to ${BASE_PATH}/`);
-
-			// First clean the target directory
-			emit("Cleaning target directory...");
-			await execAsync(`rm -rf ${quoteRestoreShellArg(basePathWithSlash)}*`);
-
-			// Ensure the target directory exists
-			emit("Setting up target directory...");
-			await execAsync(`mkdir -p ${quoteRestoreShellArg(basePath)}`);
-
-			// Copy files preserving permissions
-			emit("Copying files...");
-			await execAsync(
-				`cp -rp ${quoteRestoreShellArg(filesystemPath)}* ${quoteRestoreShellArg(basePathWithSlash)}`,
-			);
-
-			// Now handle database restore
-			emit("Starting database restore...");
-
-			// Check if database.sql.gz exists and decompress it
-			const { stdout: hasGzFile } = await execAsync(
-				`ls ${quoteRestoreShellArg(databaseGzPath)} || true`,
-			);
-			if (hasGzFile.includes("database.sql.gz")) {
+			const gzStat = await lstatIfExists(databaseGzPath);
+			if (gzStat) {
+				if (!gzStat.isFile()) {
+					throw new Error("Database backup file is not a regular file");
+				}
 				emit("Found compressed database file, decompressing...");
 				await execAsync(
 					`cd ${quoteRestoreShellArg(tempDir)} && gunzip ${quoteRestoreShellArg("database.sql.gz")}`,
 				);
 			}
 
-			// Verify database file exists
-			const { stdout: hasSqlFile } = await execAsync(
-				`ls ${quoteRestoreShellArg(databaseSqlPath)} || true`,
-			);
-			if (!hasSqlFile.includes("database.sql")) {
+			const sqlStat = await lstatIfExists(databaseSqlPath);
+			if (!sqlStat) {
 				throw new Error("Database file not found after extraction");
+			}
+			if (!sqlStat.isFile()) {
+				throw new Error("Database file is not a regular file");
+			}
+			if (sqlStat.size === 0) {
+				throw new Error("Database file is empty");
+			}
+
+			const fsStat = await lstatIfExists(filesystemDir);
+			if (!fsStat) {
+				throw new Error("Filesystem directory not found in backup archive");
+			}
+			if (!fsStat.isDirectory()) {
+				throw new Error("Backup filesystem entry is not a directory");
+			}
+			const fsEntries = await readdir(filesystemDir);
+			// Restore uses `cp -rp filesystem/*`, which skips dotfiles; require at least one matched entry.
+			if (!fsEntries.some((entry) => !entry.startsWith("."))) {
+				throw new Error("Backup filesystem directory is empty");
 			}
 
 			const { stdout: postgresContainer } = await execAsync(
 				`docker ps --filter "name=dokploy-postgres" --filter "status=running" -q | head -n 1`,
 			);
 
-			if (!postgresContainer) {
+			const postgresContainerId = postgresContainer.trim();
+			if (!postgresContainerId) {
 				throw new Error("Dokploy Postgres container not found");
 			}
 
-			const postgresContainerId = postgresContainer.trim();
+			emit("Checking Postgres connection...");
+			await execAsync(
+				`docker exec ${quoteRestoreShellArg(postgresContainerId)} psql -U dokploy postgres -c "SELECT 1"`,
+			);
 
-			// Drop and recreate database
+			const containerDumpPath = `/tmp/dokploy-restore-${randomUUID()}.sql`;
+
+			emit("Copying backup file into container...");
+			containerDumpTarget = {
+				containerId: postgresContainerId,
+				dumpPath: containerDumpPath,
+			};
+			await execAsync(
+				`docker cp ${quoteRestoreShellArg(databaseSqlPath)} ${quoteRestoreShellArg(`${postgresContainerId}:${containerDumpPath}`)}`,
+			);
+
+			// Read the entire dump stream so truncated archives fail before any data is wiped.
+			emit("Validating database dump...");
+			await execAsync(
+				`docker exec ${quoteRestoreShellArg(postgresContainerId)} pg_restore -f /dev/null ${quoteRestoreShellArg(containerDumpPath)}`,
+			);
+
+			emit("Restoring filesystem...");
+			emit(`Copying from ${tempDir}/filesystem/* to ${BASE_PATH}/`);
+
+			emit("Cleaning target directory...");
+			await execAsync(`rm -rf ${quoteRestoreShellArg(basePathWithSlash)}*`);
+
+			emit("Setting up target directory...");
+			await execAsync(`mkdir -p ${quoteRestoreShellArg(basePath)}`);
+
+			emit("Copying files...");
+			await execAsync(
+				`cp -rp ${quoteRestoreShellArg(filesystemPath)}* ${quoteRestoreShellArg(basePathWithSlash)}`,
+			);
+
+			emit("Starting database restore...");
+
 			emit("Disconnecting all users from database...");
 			await execAsync(
 				`docker exec ${quoteRestoreShellArg(postgresContainerId)} psql -U dokploy postgres -c "SELECT pg_terminate_backend(pg_stat_activity.pid) FROM pg_stat_activity WHERE pg_stat_activity.datname = 'dokploy' AND pid <> pg_backend_pid();"`,
@@ -252,28 +298,9 @@ export const restoreWebServerBackup = async (
 				`docker exec ${quoteRestoreShellArg(postgresContainerId)} psql -U dokploy postgres -c "CREATE DATABASE dokploy;"`,
 			);
 
-			// Copy the backup file into the container
-			emit("Copying backup file into container...");
-			await execAsync(
-				`docker cp ${quoteRestoreShellArg(databaseSqlPath)} ${quoteRestoreShellArg(`${postgresContainerId}:/tmp/database.sql`)}`,
-			);
-
-			// Verify file in container
-			emit("Verifying file in container...");
-			await execAsync(
-				`docker exec ${quoteRestoreShellArg(postgresContainerId)} ls -l /tmp/database.sql`,
-			);
-
-			// Restore from the copied file
 			emit("Running database restore...");
 			await execAsync(
-				`docker exec ${quoteRestoreShellArg(postgresContainerId)} pg_restore -v -U dokploy -d dokploy /tmp/database.sql`,
-			);
-
-			// Cleanup the temporary file in the container
-			emit("Cleaning up container temp file...");
-			await execAsync(
-				`docker exec ${quoteRestoreShellArg(postgresContainerId)} rm /tmp/database.sql`,
+				`docker exec ${quoteRestoreShellArg(postgresContainerId)} pg_restore -v -U dokploy -d dokploy ${quoteRestoreShellArg(containerDumpPath)}`,
 			);
 
 			// Docker credentials are not part of the backup, restore them from the DB
@@ -290,9 +317,26 @@ export const restoreWebServerBackup = async (
 
 			emit("Restore completed successfully!");
 		} finally {
-			// Cleanup
+			if (containerDumpTarget) {
+				emit("Cleaning up container temp file...");
+				try {
+					await execAsync(
+						`docker exec ${quoteRestoreShellArg(containerDumpTarget.containerId)} rm -f ${quoteRestoreShellArg(containerDumpTarget.dumpPath)}`,
+					);
+				} catch (cleanupError) {
+					emit(
+						`Warning: could not remove container temp file: ${formatRestoreError(cleanupError)}`,
+					);
+				}
+			}
 			emit("Cleaning up temporary files...");
-			await execAsync(`rm -rf ${quoteRestoreShellArg(tempDir)}`);
+			try {
+				await rm(tempDir, { recursive: true, force: true });
+			} catch (cleanupError) {
+				emit(
+					`Warning: could not clean up temporary files: ${formatRestoreError(cleanupError)}`,
+				);
+			}
 		}
 	} catch (error) {
 		console.error(error);
