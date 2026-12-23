@@ -27,6 +27,7 @@ import {
 	checkServiceAccess,
 	checkServicePermissionAndAccess,
 } from "@dokploy/server/services/permission";
+import { getLibsqlPrimaryUrlProblem } from "@dokploy/server/utils/databases/libsql-primary-url";
 import {
 	keepStoredUrlPassword,
 	preserveSecretPlaceholderFields,
@@ -63,6 +64,36 @@ import {
 	libsql as libsqlTable,
 } from "@/server/db/schema";
 import { cancelJobs } from "@/server/utils/backup";
+
+type PrimaryUrlFields = {
+	sqldNode?: string | null;
+	sqldPrimaryUrl?: string | null;
+};
+
+// Only a change of the role or the URL is judged, so a replica saved with a bad URL
+// before this check can still be renamed. The deploy checks the custom command: it
+// can be fixed after the URL, in its own form.
+const assertPrimaryUrlChange = (
+	current: PrimaryUrlFields,
+	patch: PrimaryUrlFields,
+) => {
+	const sqldNode = patch.sqldNode ?? current.sqldNode;
+	const sqldPrimaryUrl =
+		patch.sqldPrimaryUrl === undefined
+			? current.sqldPrimaryUrl
+			: patch.sqldPrimaryUrl;
+	if (
+		sqldNode !== "replica" ||
+		(sqldNode === current.sqldNode && sqldPrimaryUrl === current.sqldPrimaryUrl)
+	) {
+		return;
+	}
+	const problem = getLibsqlPrimaryUrlProblem(sqldPrimaryUrl, null);
+	if (problem) {
+		throw new TRPCError({ code: "BAD_REQUEST", message: problem });
+	}
+};
+
 export const libsqlRouter = createTRPCRouter({
 	create: protectedProcedure
 		.input(apiCreateLibsql)
@@ -457,15 +488,20 @@ export const libsqlRouter = createTRPCRouter({
 				findLibsqlById(libsqlId),
 			);
 			const currentLibsql = await findLibsqlById(libsqlId);
+			const sqldPrimaryUrl = keepStoredUrlPassword(
+				rest.sqldPrimaryUrl,
+				currentLibsql.sqldPrimaryUrl,
+			);
+			assertPrimaryUrlChange(currentLibsql, {
+				sqldNode: rest.sqldNode,
+				sqldPrimaryUrl,
+			});
 			const libsql = await updateLibsqlById(libsqlId, {
 				...preserveSecretPlaceholderFields(rest, currentLibsql, [
 					"env",
 					"databasePassword",
 				]),
-				sqldPrimaryUrl: keepStoredUrlPassword(
-					rest.sqldPrimaryUrl,
-					currentLibsql.sqldPrimaryUrl,
-				),
+				sqldPrimaryUrl,
 			});
 
 			if (!libsql) {

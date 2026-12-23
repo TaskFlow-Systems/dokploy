@@ -278,7 +278,9 @@ export const apiUpdateBackup = createSchema
 		metadata: apiBackupMetadata,
 		serviceName: safeBackupShellName("Service name").nullable().optional(),
 		includeEncryptionKey: z.boolean().optional(),
-		customName: customNameSchema,
+		// backup.one returns null for a backup without a name, and a client may send the
+		// row back as it was read.
+		customName: customNameSchema.nullable(),
 	});
 
 const AGE_SECRET_KEY_LINE_PATTERN = /^AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]+$/;

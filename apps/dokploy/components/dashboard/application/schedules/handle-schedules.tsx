@@ -262,7 +262,7 @@ export const HandleSchedules = ({ id, scheduleId, scheduleType }: Props) => {
 		{
 			retry: false,
 			refetchOnWindowFocus: false,
-			enabled: !!id && scheduleType === "compose",
+			enabled: isOpen && !!id && scheduleType === "compose",
 		},
 	);
 

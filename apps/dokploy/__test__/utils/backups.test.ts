@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { apiCreateBackup } from "@dokploy/server/db/schema";
+import { apiCreateBackup, apiUpdateBackup } from "@dokploy/server/db/schema";
 import { keepLatestNBackups } from "@dokploy/server/utils/backups";
 import {
 	getBackupFileName,
@@ -94,6 +94,30 @@ describe("customName", () => {
 		expect(
 			apiCreateBackup.safeParse({ ...base, customName: "-rf" }).success,
 		).toBe(false);
+	});
+
+	test.each([[null], [undefined], [""], ["daily"]])(
+		"an update takes the name as backup.one returned it: %j",
+		(customName) => {
+			const result = apiUpdateBackup.safeParse({
+				...base,
+				backupId: "backup-1",
+				enabled: true,
+				keepLatestCount: null,
+				serviceName: null,
+				metadata: {},
+				customName,
+			});
+			expect(result.error?.issues ?? []).toEqual([]);
+			expect(result.data?.customName).toBe(customName);
+		},
+	);
+
+	test("an update still rejects a name that starts with a hyphen", () => {
+		const result = apiUpdateBackup.safeParse({ ...base, customName: "-rf" });
+		expect(result.error?.issues.map((issue) => issue.path[0])).toContain(
+			"customName",
+		);
 	});
 
 	test("accepts dots in the name", () => {

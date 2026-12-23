@@ -1,9 +1,14 @@
 import { formatMb } from "@dokploy/server/monitoring/units";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { AlertBlock } from "@/components/shared/alert-block";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { api } from "@/utils/api";
+import {
+	canReadPanelMonitoring,
+	isPanelMonitoring,
+} from "@/utils/panel-monitoring";
 import { ContainerResourceUsage } from "../../container-resource-usage/container-resource-usage";
 import { DiskUsageCard } from "./disk-usage/disk-usage-card";
 import { DockerBlockChart } from "./docker-block-chart";
@@ -150,9 +155,22 @@ export const ContainerFreeMonitoring = ({
 	appType = "application",
 	serviceId,
 }: Props) => {
+	const isPanel = isPanelMonitoring(appName, serviceId);
+	const { data: currentUser } = api.user.get.useQuery(undefined, {
+		enabled: isPanel,
+	});
+	// A compose page renders this before a container is picked, with an empty name.
+	const canLoadStats =
+		!!appName && (!isPanel || canReadPanelMonitoring(currentUser?.role));
+	const isRefused =
+		isPanel && !!currentUser && !canReadPanelMonitoring(currentUser.role);
+	const canReadDiskHistory =
+		currentUser?.role === "owner" || currentUser?.role === "admin";
+
 	const { data } = api.application.readAppMonitoring.useQuery(
 		{ appName, serviceId },
 		{
+			enabled: canLoadStats,
 			refetchOnWindowFocus: false,
 		},
 	);
@@ -199,7 +217,7 @@ export const ContainerFreeMonitoring = ({
 	}, [data]);
 
 	useEffect(() => {
-		if (!appName) return;
+		if (!canLoadStats) return;
 
 		const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
 		const params = new URLSearchParams({ appName, appType });
@@ -240,7 +258,7 @@ export const ContainerFreeMonitoring = ({
 		};
 
 		return () => ws.close();
-	}, [appName, serviceId]);
+	}, [appName, serviceId, canLoadStats]);
 
 	const memoryValue = currentData.memory.value;
 	const swapValue = memoryValue.swap;
@@ -257,69 +275,82 @@ export const ContainerFreeMonitoring = ({
 				</div>
 			</header>
 
-			{appName === "dokploy" && <ContainerResourceUsage />}
+			{isRefused && (
+				<AlertBlock type="info">
+					Only the owner can see the CPU, memory, block and network stats of the
+					panel's own server. The stats of a service are on its Monitoring tab.
+				</AlertBlock>
+			)}
+
+			{isPanel && <ContainerResourceUsage />}
 
 			<div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-				<Card className="bg-background">
-					<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-						<CardTitle className="text-sm font-medium">CPU Usage</CardTitle>
-					</CardHeader>
-					<CardContent>
-						<div className="flex flex-col gap-2 w-full">
-							<span className="text-sm text-muted-foreground">
-								Used: {String(currentData.cpu.value ?? "0%")}
-							</span>
-							<Progress
-								value={Number.parseInt(
-									String(currentData.cpu.value ?? "0%").replace("%", ""),
-									10,
-								)}
-								className="w-full"
-							/>
-							<DockerCpuChart accumulativeData={accumulativeData.cpu} />
-						</div>
-					</CardContent>
-				</Card>
-				<Card className="bg-background">
-					<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-						<CardTitle className="text-sm font-medium">Memory Usage</CardTitle>
-					</CardHeader>
-					<CardContent>
-						<div className="flex flex-col gap-2 w-full">
-							<span className="text-sm text-muted-foreground">
-								{`Used:  ${memoryValue.used} / Limit: ${memoryValue.total} `}
-							</span>
-							<Progress
-								value={getMemoryUsagePercentage(
-									memoryValue.used,
-									memoryValue.total,
-								)}
-								className="w-full"
-							/>
-							{showSwapUsage && swapValue && (
-								<div className="mt-1 flex flex-col gap-2">
+				{!isRefused && (
+					<>
+						<Card className="bg-background">
+							<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+								<CardTitle className="text-sm font-medium">CPU Usage</CardTitle>
+							</CardHeader>
+							<CardContent>
+								<div className="flex flex-col gap-2 w-full">
 									<span className="text-sm text-muted-foreground">
-										{`Swap:  ${swapValue.used} / Limit: ${swapValue.total} `}
+										Used: {String(currentData.cpu.value ?? "0%")}
 									</span>
 									<Progress
-										value={getMemoryUsagePercentage(
-											swapValue.used,
-											swapValue.total,
+										value={Number.parseInt(
+											String(currentData.cpu.value ?? "0%").replace("%", ""),
+											10,
 										)}
 										className="w-full"
 									/>
+									<DockerCpuChart accumulativeData={accumulativeData.cpu} />
 								</div>
-							)}
-							<DockerMemoryChart
-								accumulativeData={accumulativeData.memory}
-								memoryLimitGB={
-									convertMemoryToBytes(memoryValue.total) / 1024 ** 3
-								}
-							/>
-						</div>
-					</CardContent>
-				</Card>
-				{appName === "dokploy" && (
+							</CardContent>
+						</Card>
+						<Card className="bg-background">
+							<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+								<CardTitle className="text-sm font-medium">
+									Memory Usage
+								</CardTitle>
+							</CardHeader>
+							<CardContent>
+								<div className="flex flex-col gap-2 w-full">
+									<span className="text-sm text-muted-foreground">
+										{`Used:  ${memoryValue.used} / Limit: ${memoryValue.total} `}
+									</span>
+									<Progress
+										value={getMemoryUsagePercentage(
+											memoryValue.used,
+											memoryValue.total,
+										)}
+										className="w-full"
+									/>
+									{showSwapUsage && swapValue && (
+										<div className="mt-1 flex flex-col gap-2">
+											<span className="text-sm text-muted-foreground">
+												{`Swap:  ${swapValue.used} / Limit: ${swapValue.total} `}
+											</span>
+											<Progress
+												value={getMemoryUsagePercentage(
+													swapValue.used,
+													swapValue.total,
+												)}
+												className="w-full"
+											/>
+										</div>
+									)}
+									<DockerMemoryChart
+										accumulativeData={accumulativeData.memory}
+										memoryLimitGB={
+											convertMemoryToBytes(memoryValue.total) / 1024 ** 3
+										}
+									/>
+								</div>
+							</CardContent>
+						</Card>
+					</>
+				)}
+				{isPanel && canReadDiskHistory && (
 					<Card className="bg-background lg:col-span-2">
 						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
 							<CardTitle className="text-sm font-medium">Disk Space</CardTitle>
@@ -329,7 +360,7 @@ export const ContainerFreeMonitoring = ({
 						</CardContent>
 					</Card>
 				)}
-				{appName === "dokploy" && (
+				{isPanel && (
 					<Card
 						className={getDockerDiskUsageCardClassName(
 							isDockerDiskUsageExpanded,
@@ -348,32 +379,40 @@ export const ContainerFreeMonitoring = ({
 					</Card>
 				)}
 
-				<Card className="bg-background">
-					<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-						<CardTitle className="text-sm font-medium">Block I/O</CardTitle>
-					</CardHeader>
-					<CardContent>
-						<div className="flex flex-col gap-2 w-full">
-							<span className="text-sm text-muted-foreground">
-								{`Read: ${formatMb(currentData.block.value.readMb)} / Write: ${formatMb(currentData.block.value.writeMb)}`}
-							</span>
-							<DockerBlockChart accumulativeData={accumulativeData.block} />
-						</div>
-					</CardContent>
-				</Card>
-				<Card className="bg-background">
-					<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-						<CardTitle className="text-sm font-medium">Network I/O</CardTitle>
-					</CardHeader>
-					<CardContent>
-						<div className="flex flex-col gap-2 w-full">
-							<span className="text-sm text-muted-foreground">
-								{`In: ${formatMb(currentData.network.value.inputMb)} / Out: ${formatMb(currentData.network.value.outputMb)}`}
-							</span>
-							<DockerNetworkChart accumulativeData={accumulativeData.network} />
-						</div>
-					</CardContent>
-				</Card>
+				{!isRefused && (
+					<>
+						<Card className="bg-background">
+							<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+								<CardTitle className="text-sm font-medium">Block I/O</CardTitle>
+							</CardHeader>
+							<CardContent>
+								<div className="flex flex-col gap-2 w-full">
+									<span className="text-sm text-muted-foreground">
+										{`Read: ${formatMb(currentData.block.value.readMb)} / Write: ${formatMb(currentData.block.value.writeMb)}`}
+									</span>
+									<DockerBlockChart accumulativeData={accumulativeData.block} />
+								</div>
+							</CardContent>
+						</Card>
+						<Card className="bg-background">
+							<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+								<CardTitle className="text-sm font-medium">
+									Network I/O
+								</CardTitle>
+							</CardHeader>
+							<CardContent>
+								<div className="flex flex-col gap-2 w-full">
+									<span className="text-sm text-muted-foreground">
+										{`In: ${formatMb(currentData.network.value.inputMb)} / Out: ${formatMb(currentData.network.value.outputMb)}`}
+									</span>
+									<DockerNetworkChart
+										accumulativeData={accumulativeData.network}
+									/>
+								</div>
+							</CardContent>
+						</Card>
+					</>
+				)}
 			</div>
 		</div>
 	);

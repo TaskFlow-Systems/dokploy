@@ -1,3 +1,4 @@
+import { getLibsqlPrimaryUrlProblem } from "@dokploy/server/utils/databases/libsql-primary-url";
 import { standardSchemaResolver as zodResolver } from "@hookform/resolvers/standard-schema";
 import { AlertTriangle, Database, HelpCircle } from "lucide-react";
 import { useState } from "react";
@@ -112,7 +113,7 @@ const mySchema = z
 					.default("ghcr.io/tursodatabase/libsql-server:v0.24.32"),
 				databaseUser: z.string().default("libsql"),
 				sqldNode: z.enum(["primary", "replica"]).default("primary"),
-				sqldPrimaryUrl: z.string().optional(),
+				sqldPrimaryUrl: z.string().trim().optional(),
 				enableNamespaces: z.boolean().default(false),
 			})
 			.merge(baseDatabaseSchema),
@@ -180,6 +181,15 @@ const mySchema = z
 					path: ["sqldPrimaryUrl"],
 					message: "sqldPrimaryUrl is required when sqldNode is 'replica'.",
 				});
+			} else if (data.sqldNode === "replica") {
+				const problem = getLibsqlPrimaryUrlProblem(data.sqldPrimaryUrl, null);
+				if (problem) {
+					ctx.addIssue({
+						code: z.ZodIssueCode.custom,
+						path: ["sqldPrimaryUrl"],
+						message: problem,
+					});
+				}
 			}
 			if (data.sqldNode !== "replica" && data.sqldPrimaryUrl) {
 				ctx.addIssue({

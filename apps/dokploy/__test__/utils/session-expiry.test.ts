@@ -10,7 +10,7 @@ import {
 	createNoSessionLink,
 	isNoSessionError,
 	isPublicPath,
-	retryUnlessNoSession,
+	retryUnlessRefused,
 } from "@/utils/session-expiry";
 
 const serverError = (
@@ -50,20 +50,31 @@ describe("isNoSessionError", () => {
 	});
 });
 
-describe("retryUnlessNoSession", () => {
+describe("retryUnlessRefused", () => {
 	it("never retries a request that had no session", () => {
-		expect(retryUnlessNoSession(0, noSession)).toBe(false);
+		expect(retryUnlessRefused(0, noSession)).toBe(false);
 	});
 
 	it.each([
+		["a malformed request", serverError("BAD_REQUEST", 400, false)],
 		["a refusal for the signed-in role", notAllowed],
+		["a forbidden request", serverError("FORBIDDEN", 403, false)],
+		["something that does not exist", serverError("NOT_FOUND", 404, false)],
+	])("never retries %s", (_name, error) => {
+		expect(retryUnlessRefused(0, error)).toBe(false);
+	});
+
+	it.each([
 		["a server failure", serverFailure],
+		["a request timeout", serverError("TIMEOUT", 408, false)],
+		["too many requests", serverError("TOO_MANY_REQUESTS", 429, false)],
+		["an error that is not from tRPC", new Error("boom")],
 		["a network failure", networkFailure],
 	])("keeps the usual three retries for %s", (_name, error) => {
-		expect(retryUnlessNoSession(0, error)).toBe(true);
-		expect(retryUnlessNoSession(1, error)).toBe(true);
-		expect(retryUnlessNoSession(2, error)).toBe(true);
-		expect(retryUnlessNoSession(3, error)).toBe(false);
+		expect(retryUnlessRefused(0, error)).toBe(true);
+		expect(retryUnlessRefused(1, error)).toBe(true);
+		expect(retryUnlessRefused(2, error)).toBe(true);
+		expect(retryUnlessRefused(3, error)).toBe(false);
 	});
 });
 

@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { once } from "node:events";
+import { mkdtempSync, rmSync, type WriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -15,7 +16,20 @@ const mocks = vi.hoisted(() => ({
 	updateDeploymentStatus: vi.fn(),
 	clientEnd: vi.fn(),
 	logDir: "",
+	logFiles: [] as WriteStream[],
 }));
+
+vi.mock("node:fs", async (importOriginal) => {
+	const fs = await importOriginal<typeof import("node:fs")>();
+	const createWriteStream = (
+		...args: Parameters<typeof fs.createWriteStream>
+	) => {
+		const file = fs.createWriteStream(...args);
+		mocks.logFiles.push(file);
+		return file;
+	};
+	return { ...fs, createWriteStream, default: { ...fs, createWriteStream } };
+});
 
 const socketError = (message: string) =>
 	Object.assign(new Error(message), { level: "client-socket" });
@@ -130,7 +144,14 @@ describe("server setup and the exit code of its script", () => {
 		mocks.serverType = "deploy";
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
+		// serverSetup ends its log without waiting for it, and a log still being
+		// written makes the removal fail with ENOTEMPTY.
+		await Promise.all(
+			mocks.logFiles
+				.splice(0)
+				.map((file) => file.closed || once(file, "close")),
+		);
 		rmSync(mocks.logDir, { recursive: true, force: true });
 	});
 

@@ -18,7 +18,7 @@ import {
 	VERIFICATION_CANCELLED_MESSAGE,
 } from "@/lib/sensitive-action";
 import type { AppRouter } from "@/server/api/root";
-import { noSessionLink, retryUnlessNoSession } from "@/utils/session-expiry";
+import { noSessionLink, retryUnlessRefused } from "@/utils/session-expiry";
 
 const getBaseUrl = () => {
 	if (typeof window !== "undefined") return "";
@@ -127,7 +127,7 @@ export const api = createTRPCNext<AppRouter>({
 		return {
 			links,
 			queryClientConfig: {
-				defaultOptions: { queries: { retry: retryUnlessNoSession } },
+				defaultOptions: { queries: { retry: retryUnlessRefused } },
 			},
 		};
 	},

@@ -10,6 +10,10 @@ import {
 import { quote } from "shell-quote";
 import { WebSocketServer } from "ws";
 import { assertContainerMetricsServiceAccess } from "@/server/api/utils/monitoring-access";
+import {
+	canReadPanelMonitoring,
+	isPanelMonitoring,
+} from "@/utils/panel-monitoring";
 import { canAccessDockerOverWss, isServiceContainerName } from "./authorize";
 import {
 	onJsonWebSocketConnection,
@@ -138,8 +142,8 @@ export const setupDockerStatsMonitoringSocketServer = (
 		}
 
 		try {
-			if (appName === "dokploy") {
-				if (user.role !== "owner") {
+			if (isPanelMonitoring(appName, serviceId)) {
+				if (!canReadPanelMonitoring(user.role)) {
 					ws.close();
 					return;
 				}
@@ -190,7 +194,7 @@ export const setupDockerStatsMonitoringSocketServer = (
 			isPolling = true;
 			try {
 				// Special case: when monitoring "dokploy", get host system stats instead of container stats
-				if (appName === "dokploy" && !serviceId) {
+				if (isPanelMonitoring(appName, serviceId)) {
 					const stat = await getHostSystemStats();
 
 					const data = await recordAdvancedStats(stat, appName);
