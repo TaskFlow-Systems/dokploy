@@ -203,7 +203,9 @@ export const apiUpdateServer = createSchema
 	.required()
 	.extend({
 		command: z.string().optional(),
-		enableDockerCleanup: z.boolean().default(true),
+		// No default: it would turn the cleanup back on in every update that does
+		// not send the field.
+		enableDockerCleanup: z.boolean().optional(),
 	});
 
 export const apiUpdateServerBuildsConcurrency = z.object({

@@ -226,6 +226,42 @@ describe("server destination boundary", () => {
 		expect(mocks.assertSshKeyAccess).not.toHaveBeenCalled();
 	});
 
+	it("keeps the stored Docker cleanup setting when an update does not send it", async () => {
+		mocks.assertServerDestinationAllowed.mockResolvedValue(undefined);
+		const { enableDockerCleanup: _, ...withoutCleanup } = serverInput;
+
+		await createCaller().update({ ...withoutCleanup, serverId: "server-1" });
+
+		expect(mocks.updateServerById).toHaveBeenCalledTimes(1);
+		expect(
+			mocks.updateServerById.mock.calls[0]?.[1].enableDockerCleanup,
+		).toBeUndefined();
+		expect(mocks.applyDockerCleanupSchedule).not.toHaveBeenCalled();
+	});
+
+	it.each([true, false])(
+		"applies enableDockerCleanup=%s when an update sends it",
+		async (enableDockerCleanup) => {
+			mocks.assertServerDestinationAllowed.mockResolvedValue(undefined);
+
+			await createCaller().update({
+				...serverInput,
+				enableDockerCleanup,
+				serverId: "server-1",
+			});
+
+			expect(mocks.updateServerById).toHaveBeenCalledWith(
+				"server-1",
+				expect.objectContaining({ enableDockerCleanup }),
+			);
+			expect(mocks.applyDockerCleanupSchedule).toHaveBeenCalledWith(
+				"server-1",
+				"org-1",
+				enableDockerCleanup,
+			);
+		},
+	);
+
 	it("rejects cloud server update destinations before persistence", async () => {
 		mocks.assertServerDestinationAllowed.mockRejectedValue(
 			new Error("Server address is not allowed in cloud deployments"),
