@@ -974,11 +974,13 @@ export const serverRouter = createTRPCRouter({
 						!isRedactedSecretValue(command) && { command }),
 				});
 
-				await applyDockerCleanupSchedule(
-					input.serverId,
-					ctx.session.activeOrganizationId,
-					input.enableDockerCleanup,
-				);
+				if (input.enableDockerCleanup !== undefined) {
+					await applyDockerCleanupSchedule(
+						input.serverId,
+						ctx.session.activeOrganizationId,
+						input.enableDockerCleanup,
+					);
+				}
 
 				await audit(ctx, {
 					action: "update",
