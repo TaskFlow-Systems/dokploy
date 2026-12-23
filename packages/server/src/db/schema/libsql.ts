@@ -10,6 +10,7 @@ import {
 import { createInsertSchema } from "drizzle-zod";
 import { nanoid } from "nanoid";
 import { z } from "zod";
+import { getLibsqlPrimaryUrlProblem } from "../../utils/databases/libsql-primary-url";
 import { backups } from "./backups";
 import { environments } from "./environment";
 import { mounts } from "./mount";
@@ -189,6 +190,15 @@ export const apiCreateLibsql = createSchema
 				path: ["sqldPrimaryUrl"],
 				message: "sqldPrimaryUrl is required when sqldNode is 'replica'.",
 			});
+		} else if (data.sqldNode === "replica") {
+			const problem = getLibsqlPrimaryUrlProblem(data.sqldPrimaryUrl, null);
+			if (problem) {
+				ctx.addIssue({
+					code: z.ZodIssueCode.custom,
+					path: ["sqldPrimaryUrl"],
+					message: problem,
+				});
+			}
 		}
 		if (data.sqldNode !== "replica" && data.sqldPrimaryUrl) {
 			ctx.addIssue({

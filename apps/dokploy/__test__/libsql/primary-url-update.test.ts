@@ -144,6 +144,71 @@ describe("libsql primary URL", () => {
 		expect(saved().command).toBe("");
 	});
 
+	describe("refuses a replica that could not replicate", () => {
+		const withStored = (fields: Record<string, unknown>) =>
+			mocks.findLibsqlById.mockResolvedValue({
+				libsqlId: "libsql-1",
+				appName: "replica",
+				databasePassword: "own",
+				env: null,
+				sqldNode: "replica",
+				sqldPrimaryUrl: STORED,
+				...fields,
+			});
+		const update = (fields: Record<string, unknown>) =>
+			caller().update({ libsqlId: "libsql-1", ...fields });
+
+		it.each([
+			["a URL without a scheme", { sqldPrimaryUrl: "primary:5001" }],
+			["an empty URL", { sqldPrimaryUrl: "" }],
+			["a cleared URL", { sqldPrimaryUrl: null }],
+		])("%s", async (_, fields) => {
+			await expect(update(fields)).rejects.toMatchObject({
+				code: "BAD_REQUEST",
+			});
+			expect(mocks.updateLibsqlById).not.toHaveBeenCalled();
+		});
+
+		it("a primary turned into a replica without a URL", async () => {
+			withStored({ sqldNode: "primary", sqldPrimaryUrl: null });
+
+			await expect(update({ sqldNode: "replica" })).rejects.toMatchObject({
+				code: "BAD_REQUEST",
+			});
+			expect(mocks.updateLibsqlById).not.toHaveBeenCalled();
+		});
+
+		it("but takes the role and the URL in one request", async () => {
+			withStored({ sqldNode: "primary", sqldPrimaryUrl: null });
+
+			await update({
+				sqldNode: "replica",
+				sqldPrimaryUrl: "http://primary:5001",
+			});
+
+			expect(saved().sqldNode).toBe("replica");
+		});
+
+		it("but lets a replica become a primary and drop its URL", async () => {
+			await update({ sqldNode: "primary", sqldPrimaryUrl: null });
+
+			expect(saved().sqldPrimaryUrl).toBeNull();
+		});
+
+		it("but still renames a replica that was saved with a bad URL", async () => {
+			withStored({ sqldPrimaryUrl: "primary:5001" });
+
+			await update({ name: "renamed" });
+			await update({
+				name: "renamed",
+				sqldNode: "replica",
+				sqldPrimaryUrl: "primary:5001",
+			});
+
+			expect(mocks.updateLibsqlById).toHaveBeenCalledTimes(2);
+		});
+	});
+
 	// Both have zod defaults, which .partial() keeps. A save of anything would turn
 	// namespaces off on the next deploy.
 	it.each([

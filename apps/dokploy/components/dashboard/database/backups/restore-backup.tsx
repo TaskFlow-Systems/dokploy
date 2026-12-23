@@ -364,7 +364,7 @@ export const RestoreBackup = ({
 		{
 			retry: false,
 			refetchOnWindowFocus: false,
-			enabled: backupType === "compose",
+			enabled: isOpen && backupType === "compose",
 		},
 	);
 

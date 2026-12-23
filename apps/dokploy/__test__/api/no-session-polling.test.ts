@@ -11,7 +11,7 @@ import { z } from "zod";
 import type { AppRouter } from "@/server/api/root";
 import {
 	createNoSessionLink,
-	retryUnlessNoSession,
+	retryUnlessRefused,
 } from "@/utils/session-expiry";
 
 const mocks = vi.hoisted(() => ({ validateRequest: vi.fn() }));
@@ -87,7 +87,7 @@ const startPolling = (
 		],
 	});
 	const queryClient = new QueryClient({
-		defaultOptions: { queries: { retry: retryUnlessNoSession } },
+		defaultOptions: { queries: { retry: retryUnlessRefused } },
 	});
 	const observer = new QueryObserver(queryClient, {
 		queryKey: [path],
@@ -137,15 +137,15 @@ describe("a query polled with refetchInterval", () => {
 		stop();
 	});
 
-	it("keeps retrying and polling when a signed-in user is refused", async () => {
+	it("keeps polling without retries when a signed-in user is refused", async () => {
 		mocks.validateRequest.mockResolvedValue(signedInAs("member"));
 		const { redirect, requests, stop } = startPolling("application.owned");
 
-		await vi.advanceTimersByTimeAsync(7_500);
-		expect(requests).toHaveBeenCalledTimes(4);
+		await vi.advanceTimersByTimeAsync(POLL_MS - 100);
+		expect(requests).toHaveBeenCalledTimes(1);
 
-		await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
-		expect(requests.mock.calls.length).toBeGreaterThan(4);
+		await vi.advanceTimersByTimeAsync(3 * POLL_MS);
+		expect(requests).toHaveBeenCalledTimes(4);
 		expect(redirect).not.toHaveBeenCalled();
 		stop();
 	});

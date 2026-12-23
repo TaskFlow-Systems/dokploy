@@ -64,3 +64,45 @@ describe("apiCreateLibsql appName", () => {
 		expect(result.success).toBe(true);
 	});
 });
+
+describe("apiCreateLibsql primary URL", () => {
+	const replica = {
+		name: "My replica",
+		appName: "my-replica",
+		dockerImage: "ghcr.io/tursodatabase/libsql-server:v0.24.32",
+		environmentId: "env-1",
+		description: null,
+		databaseUser: "admin",
+		databasePassword: "secretPassword1",
+		sqldNode: "replica" as const,
+		enableNamespaces: false,
+		serverId: null,
+	};
+	const urlIssues = (sqldPrimaryUrl: string | null) =>
+		apiCreateLibsql
+			.safeParse({ ...replica, sqldPrimaryUrl })
+			.error?.issues.map((issue) => [issue.path.join("."), issue.message]) ??
+		[];
+
+	it.each(["http://primary:5001", "https://user:pass@db.example.com"])(
+		"accepts %s",
+		(url) => {
+			expect(urlIssues(url)).toEqual([]);
+		},
+	);
+
+	it.each(["primary:5001", "libsql://primary:5001", "http://pri mary:5001"])(
+		"refuses %s with the reason on the field",
+		(url) => {
+			expect(urlIssues(url)).toEqual([
+				["sqldPrimaryUrl", expect.stringContaining("http:// or https://")],
+			]);
+		},
+	);
+
+	it.each([null, ""])("reports a missing URL once (%j)", (url) => {
+		expect(urlIssues(url)).toEqual([
+			["sqldPrimaryUrl", expect.stringContaining("is required")],
+		]);
+	});
+});

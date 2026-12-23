@@ -169,7 +169,7 @@ export const HandleVolumeBackups = ({
 		{
 			retry: false,
 			refetchOnWindowFocus: false,
-			enabled: !!id && volumeBackupType === "compose",
+			enabled: isOpen && !!id && volumeBackupType === "compose",
 		},
 	);
 
@@ -181,7 +181,8 @@ export const HandleVolumeBackups = ({
 			serviceName,
 		},
 		{
-			enabled: !!id && volumeBackupType === "compose" && !!serviceName,
+			enabled:
+				isOpen && !!id && volumeBackupType === "compose" && !!serviceName,
 		},
 	);
 

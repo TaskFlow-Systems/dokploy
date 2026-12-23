@@ -32,10 +32,17 @@ export const isPublicPath = (pathname: string) => {
 	);
 };
 
-// Same limit as the React Query default, except that a request which failed
-// for lack of a session is never repeated: it would fail the same way.
-export const retryUnlessNoSession = (failureCount: number, error: unknown) =>
-	failureCount < 3 && !isNoSessionError(error);
+// The server answers these the same way however often the request is repeated.
+const REFUSED_STATUSES = new Set([400, 401, 403, 404]);
+
+// Same limit as the React Query default, except that a refused request is never
+// repeated. A poll with refetchInterval still asks again at its next tick.
+export const retryUnlessRefused = (failureCount: number, error: unknown) => {
+	if (failureCount >= 3 || isNoSessionError(error)) return false;
+	const status = (error as TRPCClientErrorLike<AppRouter> | null)?.data
+		?.httpStatus;
+	return status === undefined || !REFUSED_STATUSES.has(status);
+};
 
 type NoSessionLinkOptions = {
 	getPathname: () => string;

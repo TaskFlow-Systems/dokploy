@@ -218,7 +218,7 @@ export const HandleBackup = ({
 			backupId: backupId ?? "",
 		},
 		{
-			enabled: !!backupId,
+			enabled: isOpen && !!backupId,
 		},
 	);
 	const [cacheType, setCacheType] = useState<CacheType>("cache");
@@ -258,6 +258,7 @@ export const HandleBackup = ({
 		selectedDestination?.ageRecipients,
 	);
 
+	const composeId = backup?.composeId ?? id ?? "";
 	const {
 		data: services,
 		isFetching: isLoadingServices,
@@ -265,13 +266,14 @@ export const HandleBackup = ({
 		refetch: refetchServices,
 	} = api.compose.loadServices.useQuery(
 		{
-			composeId: backup?.composeId ?? id ?? "",
+			composeId,
 			type: cacheType,
 		},
 		{
 			retry: false,
 			refetchOnWindowFocus: false,
-			enabled: backupType === "compose" && !!backup?.composeId && !!id,
+			// An edit gets no id, only the stored backup.
+			enabled: isOpen && backupType === "compose" && !!composeId,
 		},
 	);
 
@@ -874,6 +876,8 @@ export const HandleBackup = ({
 						<DialogFooter>
 							<Button
 								isLoading={isCreatingPostgresBackup}
+								// The saved values arrive after the dialog opens and reset the form.
+								disabled={!!backupId && !backup}
 								form="hook-form-add-backup"
 								type="submit"
 							>

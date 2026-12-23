@@ -55,13 +55,17 @@ vi.mock("@dokploy/server/db", () => ({
 	db: { query: mocks.query },
 }));
 vi.mock("@dokploy/server/services/permission", () => ({
+	checkServiceAccess: vi.fn(),
 	checkServicePermissionAndAccess: mocks.checkServicePermissionAndAccess,
 }));
 vi.mock("@dokploy/server/utils/process/execAsync", () => ({
 	execAsync: mocks.execAsync,
 }));
 
-import { assertContainerMetricsServiceAccess } from "@/server/api/utils/monitoring-access";
+import {
+	assertContainerMetricsServiceAccess,
+	assertMonitoringAccess,
+} from "@/server/api/utils/monitoring-access";
 
 const ctx = {
 	user: { id: "user-1" },
@@ -216,5 +220,41 @@ describe("assertContainerMetricsServiceAccess", () => {
 			assertContainerMetricsServiceAccess(ctx, "x; rm -rf /"),
 		).rejects.toMatchObject({ code: "UNAUTHORIZED" });
 		expect(mocks.execAsync).not.toHaveBeenCalled();
+	});
+});
+
+describe("assertMonitoringAccess for the panel's own stats", () => {
+	const as = (role?: string) => ({ ...ctx, user: { id: "user-1", role } });
+
+	it("lets the owner read them without looking for a service", async () => {
+		await assertMonitoringAccess(as("owner"), "dokploy");
+
+		expect(mocks.checkServicePermissionAndAccess).not.toHaveBeenCalled();
+		expect(mocks.execAsync).not.toHaveBeenCalled();
+	});
+
+	it.each(["admin", "member", undefined])(
+		"refuses the role %s",
+		async (role) => {
+			await expect(
+				assertMonitoringAccess(as(role), "dokploy"),
+			).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+		},
+	);
+
+	it("does not take the shortcut when the request names a service", async () => {
+		mocks.execAsync.mockRejectedValue(new Error("No such container"));
+
+		await expect(
+			assertMonitoringAccess(as("owner"), "dokploy", "app-1"),
+		).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+	});
+
+	it("gives no shortcut to any other name", async () => {
+		mocks.execAsync.mockRejectedValue(new Error("No such container"));
+
+		await expect(
+			assertMonitoringAccess(as("owner"), "dokploy-postgres"),
+		).rejects.toMatchObject({ code: "UNAUTHORIZED" });
 	});
 });

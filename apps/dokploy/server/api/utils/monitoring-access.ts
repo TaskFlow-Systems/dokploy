@@ -22,6 +22,10 @@ import {
 	containerBelongsToService,
 	findServiceAppName,
 } from "@/server/wss/container-ownership";
+import {
+	canReadPanelMonitoring,
+	isPanelMonitoring,
+} from "@/utils/panel-monitoring";
 
 type MonitoringAccessCtx = {
 	session: {
@@ -494,6 +498,16 @@ export const assertMonitoringAccess = async (
 	appName: string,
 	serviceId?: string,
 ) => {
+	if (isPanelMonitoring(appName, serviceId)) {
+		if (!canReadPanelMonitoring(ctx.user.role)) {
+			throw new TRPCError({
+				code: "UNAUTHORIZED",
+				message: "Only the owner can see the stats of the panel's own server",
+			});
+		}
+		return;
+	}
+
 	await assertContainerMetricsServiceAccess(ctx, appName);
 	if (!serviceId) {
 		return;
