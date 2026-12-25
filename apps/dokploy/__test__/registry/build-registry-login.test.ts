@@ -303,6 +303,19 @@ const assertNoSecretInAnyCommandOrScript = () => {
 		),
 	];
 
+	const buildExecInputs: string[] = [
+		...mocks.execAsync.mock.calls
+			.filter(([cmd]) => String(cmd).includes(": dokploy-build:"))
+			.map(([, options]) =>
+				String((options as { input?: string } | undefined)?.input ?? ""),
+			),
+		...mocks.execAsyncRemote.mock.calls
+			.filter(([, cmd]) => String(cmd).includes(": dokploy-build:"))
+			.map(([, , , options]) =>
+				String((options as { input?: string } | undefined)?.input ?? ""),
+			),
+	];
+
 	for (const text of commandTexts) {
 		expect(text).not.toContain("DOCKER_CONFIG");
 		for (const secret of ALL_PASSWORDS) {
@@ -314,8 +327,13 @@ const assertNoSecretInAnyCommandOrScript = () => {
 		cmd.includes(": dokploy-build:"),
 	);
 	expect(buildScripts.length).toBeGreaterThan(0);
-	for (const script of buildScripts) {
+	expect(buildExecInputs.length).toBe(buildScripts.length);
+	for (const script of buildExecInputs) {
 		expect(script).not.toContain("docker login");
+		expect(script).not.toContain("DOCKER_CONFIG");
+		for (const secret of ALL_PASSWORDS) {
+			expect(script).not.toContain(secret);
+		}
 	}
 };
 
@@ -362,21 +380,25 @@ beforeEach(() => {
 		});
 		return { stdout: "Login Succeeded", stderr: "" };
 	});
-	mocks.execAsync.mockImplementation(async (command) => {
+	mocks.execAsync.mockImplementation(async (command, options) => {
 		mocks.events.push({
 			kind: "local-exec",
 			command: String(command),
+			input: options?.input ? String(options.input) : undefined,
 		});
 		return { stdout: "", stderr: "" };
 	});
 	mocks.execAsyncRemote.mockImplementation(
 		async (serverId, command, _onData, options) => {
-			if (options?.input !== undefined) {
+			if (
+				options?.input !== undefined &&
+				String(command).includes("docker login")
+			) {
 				mocks.events.push({
 					kind: "remote-login",
 					serverId,
 					command: String(command),
-					input: options.input,
+					input: String(options.input),
 					timeoutMs: options.timeoutMs,
 				});
 			} else {
@@ -384,6 +406,7 @@ beforeEach(() => {
 					kind: "remote-exec",
 					serverId,
 					command: String(command),
+					input: options?.input ? String(options.input) : undefined,
 				});
 			}
 			return { stdout: "", stderr: "" };
@@ -427,23 +450,23 @@ describe("build registry login via stdin", () => {
 
 		expect(relevant[0]?.command).toContain("source.registry.example.com");
 		expect(relevant[0]?.input).toBe(SOURCE_PASSWORD);
-		expect(relevant[1]?.command).toContain("docker pull");
+		expect(relevant[1]?.input).toContain("docker pull");
 
 		expect(relevant[2]?.command).toContain("swarm.registry.example.com");
 		expect(relevant[2]?.input).toBe(SWARM_PASSWORD);
-		expect(relevant[3]?.command).toContain(
+		expect(relevant[3]?.input).toContain(
 			"docker push swarm.registry.example.com/swarm-org/app\\:1.0",
 		);
 
 		expect(relevant[4]?.command).toContain("build.registry.example.com");
 		expect(relevant[4]?.input).toBe(BUILD_PASSWORD);
-		expect(relevant[5]?.command).toContain(
+		expect(relevant[5]?.input).toContain(
 			"docker push build.registry.example.com/build-org/app\\:1.0",
 		);
 
 		expect(relevant[6]?.command).toContain("rollback.registry.example.com");
 		expect(relevant[6]?.input).toBe(ROLLBACK_PASSWORD);
-		expect(relevant[7]?.command).toContain(
+		expect(relevant[7]?.input).toContain(
 			"docker push rollback.registry.example.com/rollback-org/web-app\\:rollback-1",
 		);
 
@@ -628,7 +651,8 @@ describe("build registry login via stdin", () => {
 		expect(loginEvents).toHaveLength(0);
 		expect(mocks.findRegistryFirst).not.toHaveBeenCalled();
 		expect(buildCommands).toHaveLength(1);
-		expect(buildCommands[0]?.command).toContain("echo build;");
+		expect(buildCommands[0]?.command).not.toContain("echo build;");
+		expect(buildCommands[0]?.input).toContain("echo build;");
 	});
 
 	it("calls resolvePushedImageRef strictly after the last docker push", async () => {
@@ -648,7 +672,7 @@ describe("build registry login via stdin", () => {
 
 		const pushIndices = mocks.events
 			.map((e, index) =>
-				e.kind === "remote-exec" && e.command?.includes("docker push")
+				e.kind === "remote-exec" && e.input?.includes("docker push")
 					? index
 					: -1,
 			)

@@ -142,11 +142,13 @@ const createMockDeployment = () => ({
 	logPath: "/tmp/test-deployment.log",
 });
 
-const buildCommand = () =>
+const buildCall = () =>
 	vi
 		.mocked(execProcess.execAsync)
-		.mock.calls.map(([command]) => command)
-		.find((command) => command.includes(": dokploy-build:"));
+		.mock.calls.find(([command]) => command.includes(": dokploy-build:"));
+
+const buildCommand = () => buildCall()?.[0];
+const buildInput = () => buildCall()?.[1]?.input;
 
 describe("deployApplication - Command Generation Tests", () => {
 	beforeEach(() => {
@@ -225,9 +227,13 @@ describe("deployApplication - Command Generation Tests", () => {
 		);
 
 		expect(execProcess.execAsync).toHaveBeenCalledWith(
-			expect.stringContaining("nixpacks build"),
-			{ timeoutMs: expect.any(Number) },
+			expect.stringContaining(": dokploy-build:"),
+			{
+				timeoutMs: expect.any(Number),
+				input: expect.stringContaining("nixpacks build"),
+			},
 		);
+		expect(buildCommand()).not.toContain("nixpacks build");
 	});
 
 	it("should verify railpack command includes correct parameters", async () => {
@@ -255,9 +261,13 @@ describe("deployApplication - Command Generation Tests", () => {
 		);
 
 		expect(execProcess.execAsync).toHaveBeenCalledWith(
-			expect.stringContaining("railpack prepare"),
-			{ timeoutMs: expect.any(Number) },
+			expect.stringContaining(": dokploy-build:"),
+			{
+				timeoutMs: expect.any(Number),
+				input: expect.stringContaining("railpack prepare"),
+			},
 		);
+		expect(buildCommand()).not.toContain("railpack prepare");
 	});
 
 	it("should execute commands in correct order", async () => {
@@ -270,10 +280,11 @@ describe("deployApplication - Command Generation Tests", () => {
 			descriptionLog: "",
 		});
 
-		const fullCommand = buildCommand();
-		expect(fullCommand).toContain("set -e");
-		expect(fullCommand).toMatch(/git .*clone/);
-		expect(fullCommand).toContain("nixpacks build");
+		const fullInput = String(buildInput());
+		expect(buildCommand()).not.toContain("nixpacks build");
+		expect(fullInput).toContain("set -e");
+		expect(fullInput).toMatch(/git .*clone/);
+		expect(fullInput).toContain("nixpacks build");
 	});
 
 	it("should include log redirection in command", async () => {
@@ -286,6 +297,6 @@ describe("deployApplication - Command Generation Tests", () => {
 			descriptionLog: "",
 		});
 
-		expect(buildCommand()).toContain(">> /tmp/test-deployment.log 2>&1");
+		expect(String(buildInput())).toContain(">> /tmp/test-deployment.log 2>&1");
 	});
 });

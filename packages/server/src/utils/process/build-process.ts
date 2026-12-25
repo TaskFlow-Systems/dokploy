@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { db } from "@dokploy/server/db";
 import {
 	DEFAULT_BUILD_TIMEOUT_MINUTES,
@@ -43,19 +44,53 @@ const runOnBuildServer = (serverId: string | null, command: string) =>
 const REMOTE_SHELL = '"${SHELL:-sh}"';
 const LOCAL_SHELL = "/bin/sh";
 
+export const BUILD_SCRIPT_INCOMPLETE_EXIT_CODE = 97;
+export const BUILD_SCRIPT_INCOMPLETE_MESSAGE =
+	"Build script transfer incomplete (missing end marker)";
+
+const isIncompleteScriptTransfer = (error: unknown): error is ExecError =>
+	error instanceof ExecError &&
+	error.exitCode === BUILD_SCRIPT_INCOMPLETE_EXIT_CODE &&
+	Boolean(error.stderr?.includes(BUILD_SCRIPT_INCOMPLETE_MESSAGE));
+
+export type WrappedBuildCommand = {
+	command: string;
+	input: string;
+};
+
+// Buffers all of stdin and checks a random end marker before eval, so a
+// dropped transfer never runs half a script and inner commands see /dev/null.
+const buildStdinReader = (appName: string, endMarker: string) => {
+	const suffix = `"\${_dokploy_nl}${endMarker}"`;
+	return [
+		`: dokploy-build:${appName}`,
+		'_dokploy_nl=$(printf "\\nX")',
+		"_dokploy_nl=${_dokploy_nl%X}",
+		`_dokploy_s=$(cat) && case "$_dokploy_s" in *${suffix}) _dokploy_s=\${_dokploy_s%${suffix}};; *) false;; esac || { printf "%s\\n" "${BUILD_SCRIPT_INCOMPLETE_MESSAGE}" >&2; exit ${BUILD_SCRIPT_INCOMPLETE_EXIT_CODE}; }`,
+		'eval "$_dokploy_s" </dev/null',
+	].join("; ");
+};
+
 // `timeout` runs on the build server, so the build stops there even after the
 // panel lost the connection, and it signals the whole process group. A server
 // without a usable `timeout` still builds and relies on the panel's timer.
+// Only the short marker+reader stays in argv to avoid Linux MAX_ARG_STRLEN and
+// keep secrets out of process listings.
 export const wrapBuildCommand = (
 	command: string,
 	appName: string,
 	timeoutSeconds: number,
 	shell: string = REMOTE_SHELL,
-) =>
-	[
-		`if timeout -k 1 1 true 2>/dev/null; then set -- timeout -k ${TIMEOUT_KILL_AFTER_SECONDS} ${timeoutSeconds}; fi`,
-		`"$@" ${shell} -c ${singleQuote(`: dokploy-build:${appName}; ${command}`)}`,
-	].join("; ");
+): WrappedBuildCommand => {
+	const endMarker = `__DOKPLOY_END_${randomBytes(16).toString("hex")}__`;
+	return {
+		command: [
+			`if timeout -k 1 1 true 2>/dev/null; then set -- timeout -k ${TIMEOUT_KILL_AFTER_SECONDS} ${timeoutSeconds}; fi`,
+			`"$@" ${shell} -c ${singleQuote(buildStdinReader(appName, endMarker))}`,
+		].join("; "),
+		input: `${command}\n${endMarker}\n`,
+	};
+};
 
 export const killDockerBuild = async (
 	type: "application" | "compose",
@@ -136,10 +171,25 @@ export const createBuildRunner = async (
 		const timeoutMs = remainingMs + PANEL_TIMEOUT_GRACE_MS;
 		try {
 			return serverId
-				? await execAsyncRemote(serverId, wrapped, undefined, { timeoutMs })
-				: await execAsync(wrapped, { timeoutMs });
+				? await execAsyncRemote(serverId, wrapped.command, undefined, {
+						timeoutMs,
+						input: wrapped.input,
+					})
+				: await execAsync(wrapped.command, {
+						timeoutMs,
+						input: wrapped.input,
+					});
 		} catch (error) {
 			if (Date.now() < deadline) {
+				if (isIncompleteScriptTransfer(error)) {
+					throw new ExecError(BUILD_SCRIPT_INCOMPLETE_MESSAGE, {
+						command: wrapped.command,
+						stdout: error.stdout,
+						stderr: error.stderr,
+						exitCode: error.exitCode,
+						serverId: error.serverId,
+					});
+				}
 				throw error;
 			}
 			await killDockerBuild(type, serverId, appName);
@@ -191,8 +241,13 @@ export const recordBuildFailure = async ({
 	let command = "";
 
 	// A command that finished wrote its output to the log. After a lost connection
-	// the log may end with a healthy build, so the reason has to go there as well.
-	if (!(error instanceof ExecError) || !error.didCommandFinish()) {
+	// or an incomplete script transfer the log may end with a healthy build, so
+	// the reason has to go there as well.
+	if (
+		!(error instanceof ExecError) ||
+		!error.didCommandFinish() ||
+		isIncompleteScriptTransfer(error)
+	) {
 		command += `echo "${encodeBase64(message)}" | base64 -d >> "${logPath}";`;
 	}
 	command += `echo "\nError occurred ❌, check the logs for details." >> ${logPath};`;

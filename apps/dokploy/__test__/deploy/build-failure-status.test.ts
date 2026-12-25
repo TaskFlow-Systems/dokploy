@@ -558,12 +558,17 @@ describe("a build that succeeds", () => {
 	it("runs the whole application build on the build server under a timeout", async () => {
 		await deployApplication(applicationRequest);
 
-		const buildCall = mocks.execAsyncRemote.mock.calls.find(([, command]) =>
-			String(command).includes("clone;patch;build;"),
+		const buildCall = mocks.execAsyncRemote.mock.calls.find(([, , , options]) =>
+			String((options as { input?: string } | undefined)?.input).includes(
+				"clone;patch;build;",
+			),
 		);
 		expect(buildCall?.[0]).toBe("build-server");
 		expect(buildCall?.[1]).toContain("timeout -k 30 3600;");
-		expect(buildCall?.[1]).toContain(">> /etc/dokploy/logs/app/app.log 2>&1'");
+		expect(buildCall?.[1]).not.toContain("clone;patch;build;");
+		expect((buildCall?.[3] as { input?: string } | undefined)?.input).toContain(
+			">> /etc/dokploy/logs/app/app.log 2>&1",
+		);
 		expect(mocks.updateDeploymentStatus).toHaveBeenCalledWith("dep-1", "done");
 		expect(mocks.mechanizeDockerContainer).toHaveBeenCalled();
 	});

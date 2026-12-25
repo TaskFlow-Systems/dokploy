@@ -1,5 +1,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -31,6 +34,8 @@ vi.mock("@dokploy/server/utils/process/execAsync", () => ({
 }));
 
 import {
+	BUILD_SCRIPT_INCOMPLETE_EXIT_CODE,
+	BUILD_SCRIPT_INCOMPLETE_MESSAGE,
 	BuildTimeoutError,
 	createBuildRunner,
 	killDockerBuild,
@@ -39,8 +44,30 @@ import {
 } from "@dokploy/server/utils/process/build-process";
 import { ExecError } from "@dokploy/server/utils/process/ExecError";
 
-const runInShell = (script: string) =>
-	spawnSync("/bin/sh", ["-c", script], { encoding: "utf8" });
+const runInShell = (script: string, input?: string, shell = "/bin/sh") =>
+	spawnSync(shell, ["-c", script], {
+		encoding: "utf8",
+		input,
+	});
+
+const findShell = (name: string): string | null => {
+	const result = spawnSync("/bin/sh", ["-c", `command -v ${name}`], {
+		encoding: "utf8",
+	});
+	const resolved = result.stdout.trim();
+	return result.status === 0 && resolved ? resolved : null;
+};
+
+const availableShells: Array<readonly [string, string]> = [
+	["/bin/sh", "/bin/sh"] as const,
+	...(findShell("dash") ? ([["dash", findShell("dash")!]] as const) : []),
+	...(findShell("bash") ? ([["bash", findShell("bash")!]] as const) : []),
+	...(findShell("zsh") ? ([["zsh", findShell("zsh")!]] as const) : []),
+	...(findShell("ash") ? ([["ash", findShell("ash")!]] as const) : []),
+].filter(
+	(entry, index, list) =>
+		list.findIndex(([name]) => name === entry[0]) === index,
+);
 
 const hasTimeout = runInShell("timeout -k 1 1 true").status === 0;
 
@@ -69,10 +96,13 @@ describe("wrapBuildCommand", () => {
 		const script = `set -e; if ! false; then echo 'a "b" $HOME \\ c!'; fi
 printf '%s\\n' second-line`;
 
-		const wrapped = runInShell(wrapBuildCommand(script, "app", 60));
+		const wrapped = wrapBuildCommand(script, "app", 60);
+		const result = runInShell(wrapped.command, wrapped.input);
 
-		expect(wrapped.status).toBe(0);
-		expect(wrapped.stdout).toBe(runInShell(script).stdout);
+		expect(wrapped.command.length).toBeLessThan(1024);
+		expect(wrapped.command).not.toContain("second-line");
+		expect(result.status).toBe(0);
+		expect(result.stdout).toBe(runInShell(script).stdout);
 	});
 
 	it("uses the login shell over ssh and /bin/sh locally", async () => {
@@ -94,25 +124,136 @@ printf '%s\\n' second-line`;
 	});
 
 	it("keeps the exit code of the build", () => {
-		expect(runInShell(wrapBuildCommand("exit 7", "app", 60)).status).toBe(7);
+		const wrapped = wrapBuildCommand("exit 7", "app", 60);
+		expect(runInShell(wrapped.command, wrapped.input).status).toBe(7);
 	});
 
 	it("still builds on a server without a usable timeout", () => {
-		const wrapped = runInShell(
-			`timeout() { return 127; }; ${wrapBuildCommand("echo built", "app", 60)}`,
+		const wrapped = wrapBuildCommand("echo built", "app", 60);
+		const result = runInShell(
+			`timeout() { return 127; }; ${wrapped.command}`,
+			wrapped.input,
 		);
 
-		expect(wrapped.status).toBe(0);
-		expect(wrapped.stdout).toBe("built\n");
+		expect(result.status).toBe(0);
+		expect(result.stdout).toBe("built\n");
 	});
 
 	it.skipIf(!hasTimeout)("stops a build that runs too long", () => {
 		const startedAt = Date.now();
+		const wrapped = wrapBuildCommand("sleep 30", "app", 1);
 
-		const wrapped = runInShell(wrapBuildCommand("sleep 30", "app", 1));
+		const result = runInShell(wrapped.command, wrapped.input);
 
-		expect(wrapped.status).toBe(124);
+		expect(result.status).toBe(124);
 		expect(Date.now() - startedAt).toBeLessThan(15_000);
+	});
+
+	describe.each(availableShells)("in real shell %s", (_name, shellPath) => {
+		it.each([
+			["200 KB", 200 * 1024],
+			["2 MB", 2 * 1024 * 1024],
+		])("runs a %s script through stdin", (_label, size) => {
+			const script = `# ${"a".repeat(size)}\nprintf '%s\\n' ok-after-${size}\n`;
+			const wrapped = wrapBuildCommand(script, "app", 60, shellPath);
+
+			expect(wrapped.command.length).toBeLessThan(1024);
+			expect(wrapped.command).not.toContain(`ok-after-${size}`);
+
+			const result = runInShell(wrapped.command, wrapped.input, shellPath);
+
+			expect(result.error).toBeUndefined();
+			expect(result.status).toBe(0);
+			expect(result.stdout).toBe(`ok-after-${size}\n`);
+		});
+
+		it("preserves quotes, $, backticks, backslashes, !, newlines and Cyrillic", () => {
+			const script = [
+				"set -e",
+				"val='single '\"'\"'double\" $HOME `echo no` \\\\ bang! привет мир",
+				"строка2'",
+				'printf "%s\\n" "$val"',
+				"if ! false; then printf '%s\\n' 'bang-ok'; fi",
+			].join("\n");
+			const wrapped = wrapBuildCommand(script, "app", 60, shellPath);
+
+			expect(wrapped.command).not.toContain("привет");
+			expect(wrapped.command).not.toContain("bang!");
+
+			const result = runInShell(wrapped.command, wrapped.input, shellPath);
+
+			expect(result.status).toBe(0);
+			expect(result.stdout).toBe(
+				runInShell(script, undefined, shellPath).stdout,
+			);
+		});
+
+		it("keeps exit code and stops on a failing command in the middle", () => {
+			const script = "set -e; echo before; (exit 42); echo after";
+			const wrapped = wrapBuildCommand(script, "app", 60, shellPath);
+
+			const result = runInShell(wrapped.command, wrapped.input, shellPath);
+
+			expect(result.status).toBe(42);
+			expect(result.stdout).toBe("before\n");
+			expect(result.stdout).not.toContain("after");
+		});
+
+		it("does not let commands reading stdin consume the rest of the script", () => {
+			const script = [
+				"set -e",
+				"echo start",
+				"stdin_data=$(cat)",
+				'printf "cat=[%s]\\n" "$stdin_data"',
+				'if read -r line; then printf "read=[%s]\\n" "$line"; else echo read=eof; fi',
+				"echo end",
+			].join("\n");
+			const wrapped = wrapBuildCommand(script, "app", 60, shellPath);
+
+			const result = runInShell(wrapped.command, wrapped.input, shellPath);
+
+			expect(result.status).toBe(0);
+			expect(result.stdout).toBe("start\ncat=[]\nread=eof\nend\n");
+		});
+
+		it("runs nothing when stdin is cut before the end marker", () => {
+			const markerFile = path.join(
+				os.tmpdir(),
+				`dk-cut-${randomBytes(4).toString("hex")}`,
+			);
+			try {
+				const script = `echo ran > '${markerFile}'\necho should-not-run\n`;
+				const wrapped = wrapBuildCommand(script, "app", 60, shellPath);
+				const truncated = wrapped.input.slice(0, script.length);
+
+				const result = runInShell(wrapped.command, truncated, shellPath);
+
+				expect(result.status).toBe(BUILD_SCRIPT_INCOMPLETE_EXIT_CODE);
+				expect(result.stdout).toBe("");
+				expect(result.stderr).toContain(BUILD_SCRIPT_INCOMPLETE_MESSAGE);
+				expect(fs.existsSync(markerFile)).toBe(false);
+			} finally {
+				fs.rmSync(markerFile, { force: true });
+			}
+		});
+
+		it("keeps log redirection and exit code with ( ... ) >> log 2>&1", () => {
+			const logFile = path.join(
+				os.tmpdir(),
+				`dk-log-${randomBytes(4).toString("hex")}`,
+			);
+			try {
+				const script = `(set -e; echo out; echo err >&2; exit 13) >> '${logFile}' 2>&1`;
+				const wrapped = wrapBuildCommand(script, "app", 60, shellPath);
+
+				const result = runInShell(wrapped.command, wrapped.input, shellPath);
+
+				expect(result.status).toBe(13);
+				expect(fs.readFileSync(logFile, "utf8")).toBe("out\nerr\n");
+			} finally {
+				fs.rmSync(logFile, { force: true });
+			}
+		});
 	});
 });
 
@@ -124,12 +265,15 @@ describe("createBuildRunner", () => {
 		await run("(docker build .) >> /log 2>&1");
 
 		const [[serverId, command, onData, options]] = buildCalls() as [
-			[string, string, undefined, { timeoutMs: number }],
+			[string, string, undefined, { timeoutMs: number; input: string }],
 		];
 		expect(serverId).toBe("build-server");
 		expect(onData).toBeUndefined();
 		expect(command).toContain("timeout -k 30 1800;");
-		expect(command).toContain(": dokploy-build:app; (docker build .)");
+		expect(command).toContain(": dokploy-build:app;");
+		expect(command).not.toContain("docker build");
+		expect(options.input).toContain("(docker build .) >> /log 2>&1");
+		expect(options.input).toMatch(/\n__DOKPLOY_END_[0-9a-f]{32}__\n$/);
 		expect(options.timeoutMs).toBe(30 * 60_000 + 60_000);
 		expect(mocks.execAsync).not.toHaveBeenCalled();
 	});
@@ -222,15 +366,34 @@ describe("createBuildRunner", () => {
 
 		await expect(run("build")).rejects.toBe(lost);
 	});
+
+	it("reports an incomplete script transfer with its own exit code and message", async () => {
+		const run = await createBuildRunner("application", "build-server", "app");
+		mocks.execAsyncRemote.mockRejectedValueOnce(
+			new ExecError("Remote command failed with exit code 97", {
+				command: "wrapped",
+				stderr: `${BUILD_SCRIPT_INCOMPLETE_MESSAGE}\n`,
+				exitCode: BUILD_SCRIPT_INCOMPLETE_EXIT_CODE,
+				serverId: "build-server",
+			}),
+		);
+
+		const error = await run("echo SECRET_VALUE").catch((err) => err);
+
+		expect(error).toBeInstanceOf(ExecError);
+		expect(error.message).toBe(BUILD_SCRIPT_INCOMPLETE_MESSAGE);
+		expect(error.exitCode).toBe(BUILD_SCRIPT_INCOMPLETE_EXIT_CODE);
+		expect(error.command).not.toContain("SECRET_VALUE");
+	});
 });
 
 describe("killDockerBuild", () => {
 	const startBuild = (appName: string, sleepSeconds: string) => {
-		const child = spawn(
-			"/bin/sh",
-			["-c", wrapBuildCommand(`sleep ${sleepSeconds}`, appName, 60)],
-			{ stdio: "ignore" },
-		);
+		const wrapped = wrapBuildCommand(`sleep ${sleepSeconds}`, appName, 60);
+		const child = spawn("/bin/sh", ["-c", wrapped.command], {
+			stdio: ["pipe", "ignore", "ignore"],
+		});
+		child.stdin?.end(wrapped.input);
 		const exited = new Promise<void>((resolve) =>
 			child.once("close", () => resolve()),
 		);
@@ -297,6 +460,42 @@ describe("killDockerBuild", () => {
 			await neighbour.exited;
 		},
 	);
+	it.skipIf(!hasTimeout)(
+		"stops an orphaned 200 KB build before starting a new one",
+		async () => {
+			const appName = uniqueAppName();
+			const orphanSleep = `3${randomBytes(2).readUInt16BE()}.3`;
+			const wrapped = wrapBuildCommand(
+				`# ${"x".repeat(200 * 1024)}\nsleep ${orphanSleep}`,
+				appName,
+				60,
+			);
+			const orphan = spawn("/bin/sh", ["-c", wrapped.command], {
+				stdio: ["pipe", "ignore", "ignore"],
+			});
+			orphan.stdin?.end(wrapped.input);
+			const exited = new Promise<void>((resolve) =>
+				orphan.once("close", () => resolve()),
+			);
+			await vi.waitFor(() => {
+				expect(isRunning(`^sleep ${orphanSleep}`)).toBe(true);
+			});
+
+			mocks.execAsync.mockImplementationOnce(async (command: string) => {
+				runInShell(command);
+				return { stdout: "", stderr: "" };
+			});
+			mocks.execAsync.mockResolvedValueOnce({ stdout: "", stderr: "" });
+
+			const run = await createBuildRunner("application", null, appName);
+			await run("echo fresh");
+			await exited;
+
+			await vi.waitFor(() => {
+				expect(isRunning(`^sleep ${orphanSleep}`)).toBe(false);
+			});
+		},
+	);
 });
 
 describe("recordBuildFailure", () => {
@@ -346,6 +545,21 @@ describe("recordBuildFailure", () => {
 		expect(command).toContain(`echo "${encoded}" | base64 -d`);
 		expect(command).toContain("Error occurred");
 		expect(mocks.updateSet).not.toHaveBeenCalled();
+	});
+
+	it("writes the reason of an incomplete script transfer to the build log", async () => {
+		const error = new ExecError(BUILD_SCRIPT_INCOMPLETE_MESSAGE, {
+			command: "wrapped",
+			stderr: `${BUILD_SCRIPT_INCOMPLETE_MESSAGE}\n`,
+			exitCode: BUILD_SCRIPT_INCOMPLETE_EXIT_CODE,
+		});
+
+		await recordBuildFailure({ ...failure, error });
+
+		const command = String(mocks.execAsyncRemote.mock.calls[0]?.[1]);
+		const encoded = Buffer.from(error.message).toString("base64");
+		expect(command).toContain(`echo "${encoded}" | base64 -d`);
+		expect(command).toContain("Error occurred");
 	});
 
 	it("keeps the reason on the deployment when the server is out of reach", async () => {
