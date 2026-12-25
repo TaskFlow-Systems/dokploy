@@ -57,8 +57,11 @@ import {
 	BUILD_SCRIPT_INCOMPLETE_EXIT_CODE,
 	BUILD_SCRIPT_INCOMPLETE_MESSAGE,
 	createBuildRunner,
+	IncompleteBuildScriptError,
+	wrapBuildCommand,
 } from "@dokploy/server/utils/process/build-process";
 import { ExecError } from "@dokploy/server/utils/process/ExecError";
+import { execAsync } from "@dokploy/server/utils/process/execAsync";
 
 let server: ssh2.Server;
 
@@ -204,12 +207,68 @@ describe("createBuildRunner over real SSH2 transport", () => {
 
 			const error = await run(script).catch((err) => err);
 
+			expect(error).toBeInstanceOf(IncompleteBuildScriptError);
 			expect(error).toBeInstanceOf(ExecError);
 			expect(error.exitCode).toBe(BUILD_SCRIPT_INCOMPLETE_EXIT_CODE);
+			expect(error.didCommandFinish()).toBe(false);
 			expect(error.message).toBe(BUILD_SCRIPT_INCOMPLETE_MESSAGE);
 			expect(fs.existsSync(markerFile)).toBe(false);
 		} finally {
 			fs.rmSync(markerFile, { force: true });
 		}
+	});
+});
+
+describe("createBuildRunner local execution (unmocked execAsync)", () => {
+	it.each([
+		["200 KB", 200 * 1024],
+		["2 MB", 2 * 1024 * 1024],
+	])("runs a %s script locally through execWithSpawn", async (_label, size) => {
+		const run = await createBuildRunner("application", null, "local-app");
+		const secret = `LOCAL_SECRET_${size}`;
+		const script = `set -e; # ${"y".repeat(size)}\nprintf '%s\\n' '${secret}'\n`;
+
+		const result = await run(script);
+
+		expect(result.stdout).toBe(`${secret}\n`);
+	});
+
+	it("returns exit 97 and runs nothing when local stdin is cut", async () => {
+		const markerFile = path.join(os.tmpdir(), `dk-local-cut-${Date.now()}`);
+		try {
+			const script = `echo ran > '${markerFile}'\necho after\n`;
+			const wrapped = wrapBuildCommand(script, "local-app", 30, "/bin/sh");
+			const error = await execAsync(wrapped.command, {
+				timeoutMs: 30_000,
+				input: wrapped.input.slice(0, script.length),
+			}).catch((err) => err);
+
+			expect(error).toBeInstanceOf(ExecError);
+			expect(error.exitCode).toBe(BUILD_SCRIPT_INCOMPLETE_EXIT_CODE);
+			expect(error.stderr).toContain(BUILD_SCRIPT_INCOMPLETE_MESSAGE);
+			expect(fs.existsSync(markerFile)).toBe(false);
+		} finally {
+			fs.rmSync(markerFile, { force: true });
+		}
+	});
+
+	it("keeps the child exit code on early exit despite a 2 MB stdin pipe", async () => {
+		const error = await execAsync("exit 7", {
+			timeoutMs: 30_000,
+			input: "z".repeat(2 * 1024 * 1024),
+		}).catch((err) => err);
+
+		expect(error).toBeInstanceOf(ExecError);
+		expect(error.exitCode).toBe(7);
+	});
+
+	it("does not leak reader variables or script text in local set output", async () => {
+		const run = await createBuildRunner("compose", null, "local-app");
+		const secret = "LOCAL_SET_LEAK_GUARD";
+		const result = await run(`# ${secret}\nset\n`);
+
+		expect(result.stdout).not.toContain("_dokploy_s");
+		expect(result.stdout).not.toContain("_dokploy_nl");
+		expect(result.stdout).not.toContain(secret);
 	});
 });

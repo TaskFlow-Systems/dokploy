@@ -38,6 +38,7 @@ import {
 	BUILD_SCRIPT_INCOMPLETE_MESSAGE,
 	BuildTimeoutError,
 	createBuildRunner,
+	IncompleteBuildScriptError,
 	killDockerBuild,
 	recordBuildFailure,
 	wrapBuildCommand,
@@ -254,6 +255,43 @@ printf '%s\\n' second-line`;
 				fs.rmSync(logFile, { force: true });
 			}
 		});
+
+		it("unsets the reader variables so set shows no script text", () => {
+			const secret = "LEAK_CHECK_SECRET_VALUE";
+			const script = `# ${secret}\nset\n`;
+			const wrapped = wrapBuildCommand(script, "app", 60, shellPath);
+
+			const result = runInShell(wrapped.command, wrapped.input, shellPath);
+
+			expect(result.status).toBe(0);
+			// In bash, BASH_EXECUTION_STRING still names the short reader, and `_`
+			// holds the last arg of `unset`, so assert the variables themselves are
+			// gone and the script text is absent.
+			expect(result.stdout).not.toMatch(/^_dokploy_s=/m);
+			expect(result.stdout).not.toMatch(/^_dokploy_nl=/m);
+			expect(result.stdout).not.toContain(secret);
+		});
+
+		it("runs a script that starts with a hyphen", () => {
+			const binDir = fs.mkdtempSync(path.join(os.tmpdir(), "dk-dash-"));
+			const cmdPath = path.join(binDir, "-dkdash");
+			try {
+				fs.writeFileSync(cmdPath, "#!/bin/sh\nprintf '%s\\n' dash-ok\n", {
+					mode: 0o755,
+				});
+				const dashWrapped = wrapBuildCommand("-dkdash\n", "app", 60, shellPath);
+				const result = spawnSync(shellPath, ["-c", dashWrapped.command], {
+					encoding: "utf8",
+					input: dashWrapped.input,
+					env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+				});
+
+				expect(result.status).toBe(0);
+				expect(result.stdout).toBe("dash-ok\n");
+			} finally {
+				fs.rmSync(binDir, { recursive: true, force: true });
+			}
+		});
 	});
 });
 
@@ -380,9 +418,11 @@ describe("createBuildRunner", () => {
 
 		const error = await run("echo SECRET_VALUE").catch((err) => err);
 
+		expect(error).toBeInstanceOf(IncompleteBuildScriptError);
 		expect(error).toBeInstanceOf(ExecError);
 		expect(error.message).toBe(BUILD_SCRIPT_INCOMPLETE_MESSAGE);
 		expect(error.exitCode).toBe(BUILD_SCRIPT_INCOMPLETE_EXIT_CODE);
+		expect(error.didCommandFinish()).toBe(false);
 		expect(error.command).not.toContain("SECRET_VALUE");
 	});
 });
@@ -548,10 +588,9 @@ describe("recordBuildFailure", () => {
 	});
 
 	it("writes the reason of an incomplete script transfer to the build log", async () => {
-		const error = new ExecError(BUILD_SCRIPT_INCOMPLETE_MESSAGE, {
+		const error = new IncompleteBuildScriptError({
 			command: "wrapped",
 			stderr: `${BUILD_SCRIPT_INCOMPLETE_MESSAGE}\n`,
-			exitCode: BUILD_SCRIPT_INCOMPLETE_EXIT_CODE,
 		});
 
 		await recordBuildFailure({ ...failure, error });

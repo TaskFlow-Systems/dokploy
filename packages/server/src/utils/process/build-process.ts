@@ -9,7 +9,7 @@ import { getWebServerSettings } from "@dokploy/server/services/web-server-settin
 import { quoteShellArgument } from "@dokploy/server/utils/shell";
 import { eq } from "drizzle-orm";
 import { encodeBase64 } from "../docker/utils";
-import { ExecError } from "./ExecError";
+import { ExecError, type ExecErrorDetails } from "./ExecError";
 import { execAsync, execAsyncRemote } from "./execAsync";
 
 const TIMEOUT_KILL_AFTER_SECONDS = 30;
@@ -48,6 +48,22 @@ export const BUILD_SCRIPT_INCOMPLETE_EXIT_CODE = 97;
 export const BUILD_SCRIPT_INCOMPLETE_MESSAGE =
 	"Build script transfer incomplete (missing end marker)";
 
+export class IncompleteBuildScriptError extends ExecError {
+	constructor(details: Omit<ExecErrorDetails, "exitCode">) {
+		super(BUILD_SCRIPT_INCOMPLETE_MESSAGE, {
+			...details,
+			exitCode: BUILD_SCRIPT_INCOMPLETE_EXIT_CODE,
+		});
+		this.name = "IncompleteBuildScriptError";
+	}
+
+	// The script never ran, so callers must report this message instead of
+	// tailing a build log left by an earlier step or deployment.
+	override didCommandFinish(): boolean {
+		return false;
+	}
+}
+
 const isIncompleteScriptTransfer = (error: unknown): error is ExecError =>
 	error instanceof ExecError &&
 	error.exitCode === BUILD_SCRIPT_INCOMPLETE_EXIT_CODE &&
@@ -60,6 +76,8 @@ export type WrappedBuildCommand = {
 
 // Buffers all of stdin and checks a random end marker before eval, so a
 // dropped transfer never runs half a script and inner commands see /dev/null.
+// Unsetting the temp vars before the script avoids leaking it via `set`,
+// frees its memory in the shell, and keeps a leading `-` off `eval` options.
 const buildStdinReader = (appName: string, endMarker: string) => {
 	const suffix = `"\${_dokploy_nl}${endMarker}"`;
 	return [
@@ -67,7 +85,7 @@ const buildStdinReader = (appName: string, endMarker: string) => {
 		'_dokploy_nl=$(printf "\\nX")',
 		"_dokploy_nl=${_dokploy_nl%X}",
 		`_dokploy_s=$(cat) && case "$_dokploy_s" in *${suffix}) _dokploy_s=\${_dokploy_s%${suffix}};; *) false;; esac || { printf "%s\\n" "${BUILD_SCRIPT_INCOMPLETE_MESSAGE}" >&2; exit ${BUILD_SCRIPT_INCOMPLETE_EXIT_CODE}; }`,
-		'eval "$_dokploy_s" </dev/null',
+		'eval "unset _dokploy_s _dokploy_nl${_dokploy_nl}$_dokploy_s" </dev/null',
 	].join("; ");
 };
 
@@ -162,7 +180,7 @@ export const createBuildRunner = async (
 		if (remainingMs <= 0) {
 			throw new BuildTimeoutError(timeoutMinutes);
 		}
-		const wrapped = wrapBuildCommand(
+		const { command: wrappedCommand, input } = wrapBuildCommand(
 			command,
 			appName,
 			Math.ceil(remainingMs / 1000),
@@ -171,22 +189,21 @@ export const createBuildRunner = async (
 		const timeoutMs = remainingMs + PANEL_TIMEOUT_GRACE_MS;
 		try {
 			return serverId
-				? await execAsyncRemote(serverId, wrapped.command, undefined, {
+				? await execAsyncRemote(serverId, wrappedCommand, undefined, {
 						timeoutMs,
-						input: wrapped.input,
+						input,
 					})
-				: await execAsync(wrapped.command, {
+				: await execAsync(wrappedCommand, {
 						timeoutMs,
-						input: wrapped.input,
+						input,
 					});
 		} catch (error) {
 			if (Date.now() < deadline) {
 				if (isIncompleteScriptTransfer(error)) {
-					throw new ExecError(BUILD_SCRIPT_INCOMPLETE_MESSAGE, {
-						command: wrapped.command,
+					throw new IncompleteBuildScriptError({
+						command: wrappedCommand,
 						stdout: error.stdout,
 						stderr: error.stderr,
-						exitCode: error.exitCode,
 						serverId: error.serverId,
 					});
 				}
@@ -243,11 +260,7 @@ export const recordBuildFailure = async ({
 	// A command that finished wrote its output to the log. After a lost connection
 	// or an incomplete script transfer the log may end with a healthy build, so
 	// the reason has to go there as well.
-	if (
-		!(error instanceof ExecError) ||
-		!error.didCommandFinish() ||
-		isIncompleteScriptTransfer(error)
-	) {
+	if (!(error instanceof ExecError) || !error.didCommandFinish()) {
 		command += `echo "${encodeBase64(message)}" | base64 -d >> "${logPath}";`;
 	}
 	command += `echo "\nError occurred ❌, check the logs for details." >> ${logPath};`;
