@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { db } from "@dokploy/server/db";
 import {
 	DEFAULT_BUILD_TIMEOUT_MINUTES,
@@ -8,7 +9,7 @@ import { getWebServerSettings } from "@dokploy/server/services/web-server-settin
 import { quoteShellArgument } from "@dokploy/server/utils/shell";
 import { eq } from "drizzle-orm";
 import { encodeBase64 } from "../docker/utils";
-import { ExecError } from "./ExecError";
+import { ExecError, type ExecErrorDetails } from "./ExecError";
 import { execAsync, execAsyncRemote } from "./execAsync";
 
 const TIMEOUT_KILL_AFTER_SECONDS = 30;
@@ -43,19 +44,71 @@ const runOnBuildServer = (serverId: string | null, command: string) =>
 const REMOTE_SHELL = '"${SHELL:-sh}"';
 const LOCAL_SHELL = "/bin/sh";
 
+export const BUILD_SCRIPT_INCOMPLETE_EXIT_CODE = 97;
+export const BUILD_SCRIPT_INCOMPLETE_MESSAGE =
+	"Build script transfer incomplete (missing end marker)";
+
+export class IncompleteBuildScriptError extends ExecError {
+	constructor(details: Omit<ExecErrorDetails, "exitCode">) {
+		super(BUILD_SCRIPT_INCOMPLETE_MESSAGE, {
+			...details,
+			exitCode: BUILD_SCRIPT_INCOMPLETE_EXIT_CODE,
+		});
+		this.name = "IncompleteBuildScriptError";
+	}
+
+	// The script never ran, so callers must report this message instead of
+	// tailing a build log left by an earlier step or deployment.
+	override didCommandFinish(): boolean {
+		return false;
+	}
+}
+
+const isIncompleteScriptTransfer = (error: unknown): error is ExecError =>
+	error instanceof ExecError &&
+	error.exitCode === BUILD_SCRIPT_INCOMPLETE_EXIT_CODE &&
+	Boolean(error.stderr?.includes(BUILD_SCRIPT_INCOMPLETE_MESSAGE));
+
+export type WrappedBuildCommand = {
+	command: string;
+	input: string;
+};
+
+// Buffers all of stdin and checks a random end marker before eval, so a
+// dropped transfer never runs half a script and inner commands see /dev/null.
+// Unsetting the temp vars before the script avoids leaking it via `set`,
+// frees its memory in the shell, and keeps a leading `-` off `eval` options.
+const buildStdinReader = (appName: string, endMarker: string) => {
+	const suffix = `"\${_dokploy_nl}${endMarker}"`;
+	return [
+		`: dokploy-build:${appName}`,
+		'_dokploy_nl=$(printf "\\nX")',
+		"_dokploy_nl=${_dokploy_nl%X}",
+		`_dokploy_s=$(cat) && case "$_dokploy_s" in *${suffix}) _dokploy_s=\${_dokploy_s%${suffix}};; *) false;; esac || { printf "%s\\n" "${BUILD_SCRIPT_INCOMPLETE_MESSAGE}" >&2; exit ${BUILD_SCRIPT_INCOMPLETE_EXIT_CODE}; }`,
+		'eval "unset _dokploy_s _dokploy_nl${_dokploy_nl}$_dokploy_s" </dev/null',
+	].join("; ");
+};
+
 // `timeout` runs on the build server, so the build stops there even after the
 // panel lost the connection, and it signals the whole process group. A server
 // without a usable `timeout` still builds and relies on the panel's timer.
+// Only the short marker+reader stays in argv to avoid Linux MAX_ARG_STRLEN and
+// keep secrets out of process listings.
 export const wrapBuildCommand = (
 	command: string,
 	appName: string,
 	timeoutSeconds: number,
 	shell: string = REMOTE_SHELL,
-) =>
-	[
-		`if timeout -k 1 1 true 2>/dev/null; then set -- timeout -k ${TIMEOUT_KILL_AFTER_SECONDS} ${timeoutSeconds}; fi`,
-		`"$@" ${shell} -c ${singleQuote(`: dokploy-build:${appName}; ${command}`)}`,
-	].join("; ");
+): WrappedBuildCommand => {
+	const endMarker = `__DOKPLOY_END_${randomBytes(16).toString("hex")}__`;
+	return {
+		command: [
+			`if timeout -k 1 1 true 2>/dev/null; then set -- timeout -k ${TIMEOUT_KILL_AFTER_SECONDS} ${timeoutSeconds}; fi`,
+			`"$@" ${shell} -c ${singleQuote(buildStdinReader(appName, endMarker))}`,
+		].join("; "),
+		input: `${command}\n${endMarker}\n`,
+	};
+};
 
 export const killDockerBuild = async (
 	type: "application" | "compose",
@@ -127,7 +180,7 @@ export const createBuildRunner = async (
 		if (remainingMs <= 0) {
 			throw new BuildTimeoutError(timeoutMinutes);
 		}
-		const wrapped = wrapBuildCommand(
+		const { command: wrappedCommand, input } = wrapBuildCommand(
 			command,
 			appName,
 			Math.ceil(remainingMs / 1000),
@@ -136,10 +189,24 @@ export const createBuildRunner = async (
 		const timeoutMs = remainingMs + PANEL_TIMEOUT_GRACE_MS;
 		try {
 			return serverId
-				? await execAsyncRemote(serverId, wrapped, undefined, { timeoutMs })
-				: await execAsync(wrapped, { timeoutMs });
+				? await execAsyncRemote(serverId, wrappedCommand, undefined, {
+						timeoutMs,
+						input,
+					})
+				: await execAsync(wrappedCommand, {
+						timeoutMs,
+						input,
+					});
 		} catch (error) {
 			if (Date.now() < deadline) {
+				if (isIncompleteScriptTransfer(error)) {
+					throw new IncompleteBuildScriptError({
+						command: wrappedCommand,
+						stdout: error.stdout,
+						stderr: error.stderr,
+						serverId: error.serverId,
+					});
+				}
 				throw error;
 			}
 			await killDockerBuild(type, serverId, appName);
@@ -191,7 +258,8 @@ export const recordBuildFailure = async ({
 	let command = "";
 
 	// A command that finished wrote its output to the log. After a lost connection
-	// the log may end with a healthy build, so the reason has to go there as well.
+	// or an incomplete script transfer the log may end with a healthy build, so
+	// the reason has to go there as well.
 	if (!(error instanceof ExecError) || !error.didCommandFinish()) {
 		command += `echo "${encodeBase64(message)}" | base64 -d >> "${logPath}";`;
 	}

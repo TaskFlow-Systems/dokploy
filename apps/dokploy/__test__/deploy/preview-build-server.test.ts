@@ -194,6 +194,14 @@ const remoteCalls = () =>
 		command,
 	}));
 
+const remoteBuildCalls = () =>
+	vi
+		.mocked(execAsyncRemote)
+		.mock.calls.filter(([, , , options]) =>
+			String(options?.input ?? "").includes("build;"),
+		)
+		.map(([serverId, command]) => ({ serverId, command }));
+
 const insertedDeployment = () => {
 	const chain = vi.mocked(db.insert).mock.results[0]?.value;
 	return chain.values.mock.calls[0][0];
@@ -211,8 +219,11 @@ describe("preview teardown during a build", () => {
 		async (deploy) => {
 			setup();
 			vi.mocked(execAsyncRemote).mockImplementation(
-				async (serverId, command) => {
-					if (serverId === "build-server" && command.includes("build;")) {
+				async (serverId, _command, _onData, options) => {
+					if (
+						serverId === "build-server" &&
+						String(options?.input ?? "").includes("build;")
+					) {
 						await removePreviewDeployment("preview-1");
 						lockPreview.mockResolvedValue([]);
 					}
@@ -267,11 +278,10 @@ describe("preview deployments with a build server", () => {
 			branch: "feature",
 		});
 
-		const buildCalls = remoteCalls().filter(({ command }) =>
-			command.includes("build;"),
-		);
+		const buildCalls = remoteBuildCalls();
 		expect(buildCalls).toHaveLength(1);
 		expect(buildCalls[0]?.serverId).toBe("build-server");
+		expect(buildCalls[0]?.command).not.toContain("build;");
 
 		const built = vi.mocked(getBuildCommand).mock.calls[0]?.[0];
 		expect(built).toMatchObject({
@@ -339,12 +349,11 @@ describe("preview deployments with a build server", () => {
 			previewDeploymentId: "preview-1",
 		});
 
-		const buildCalls = remoteCalls().filter(({ command }) =>
-			command.includes("build;"),
-		);
+		const buildCalls = remoteBuildCalls();
 		expect(buildCalls.map(({ serverId }) => serverId)).toEqual([
 			"build-server",
 		]);
+		expect(buildCalls[0]?.command).not.toContain("build;");
 		expect(
 			vi.mocked(mechanizeDockerContainer).mock.calls[0]?.[0],
 		).toMatchObject({ serverId: "deploy-server", buildRegistry });
@@ -405,12 +414,11 @@ describe("preview deployments without a build server", () => {
 		expect(vi.mocked(cloneGithubRepository).mock.calls[0]?.[0]).toMatchObject({
 			serverId: "deploy-server",
 		});
-		const buildCalls = remoteCalls().filter(({ command }) =>
-			command.includes("build;"),
-		);
+		const buildCalls = remoteBuildCalls();
 		expect(buildCalls.map(({ serverId }) => serverId)).toEqual([
 			"deploy-server",
 		]);
+		expect(buildCalls[0]?.command).not.toContain("build;");
 	});
 
 	it("builds locally when the app runs on the Dokploy server", async () => {
@@ -427,7 +435,11 @@ describe("preview deployments without a build server", () => {
 		expect(
 			vi
 				.mocked(execAsync)
-				.mock.calls.some(([command]) => command.includes("build;")),
+				.mock.calls.some(
+					([command, options]) =>
+						!command.includes("build;") &&
+						String(options?.input ?? "").includes("build;"),
+				),
 		).toBe(true);
 	});
 

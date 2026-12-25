@@ -2,6 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockExecAsync = vi.hoisted(() => vi.fn());
 const mockExecAsyncRemote = vi.hoisted(() => vi.fn());
+vi.mock("@dokploy/server/db", () => ({
+	db: {},
+}));
+vi.mock("@dokploy/server/services/web-server-settings", () => ({
+	getWebServerSettings: vi.fn(),
+}));
 vi.mock("@dokploy/server/utils/process/execAsync", () => ({
 	execAsync: mockExecAsync,
 	execAsyncRemote: mockExecAsyncRemote,
@@ -11,6 +17,11 @@ import {
 	formatBuildLogTail,
 	getBuildErrorMessage,
 } from "@dokploy/server/utils/notifications/build-error-message";
+import {
+	BUILD_SCRIPT_INCOMPLETE_EXIT_CODE,
+	BUILD_SCRIPT_INCOMPLETE_MESSAGE,
+	IncompleteBuildScriptError,
+} from "@dokploy/server/utils/process/build-process";
 import { ExecError } from "@dokploy/server/utils/process/ExecError";
 
 // Synthetic key material, not a real key.
@@ -141,6 +152,23 @@ describe("getBuildErrorMessage", () => {
 		);
 
 		expect(message).toBe("Repository not found");
+		expect(mockExecAsync).not.toHaveBeenCalled();
+	});
+
+	it("reports an incomplete script transfer instead of tailing the build log", async () => {
+		const error = new IncompleteBuildScriptError({
+			command: "wrapped",
+			stderr: `${BUILD_SCRIPT_INCOMPLETE_MESSAGE}\n`,
+			serverId: "server-1",
+		});
+
+		expect(error.exitCode).toBe(BUILD_SCRIPT_INCOMPLETE_EXIT_CODE);
+		expect(error.didCommandFinish()).toBe(false);
+
+		const message = await getBuildErrorMessage(error, LOG_PATH, "server-1");
+
+		expect(message).toBe(BUILD_SCRIPT_INCOMPLETE_MESSAGE);
+		expect(mockExecAsyncRemote).not.toHaveBeenCalled();
 		expect(mockExecAsync).not.toHaveBeenCalled();
 	});
 });
