@@ -9,7 +9,7 @@ export const PINNED_VERSIONS = {
 	postgres: "18.7",
 	redis: "8.10.5",
 	nixpacks: "1.41.0",
-	railpack: "0.44.0",
+	railpack: "0.46.2",
 	buildpacks: "0.41.0",
 	rclone: "1.76.1",
 	age: "1.4.0",
