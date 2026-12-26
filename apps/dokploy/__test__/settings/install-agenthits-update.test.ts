@@ -2123,7 +2123,7 @@ exit 0
 			sudo: fakeSudo,
 			curl: FAKE_CURL,
 			nixpacks: "#!/bin/sh\necho 1.41.0\n",
-			railpack: "#!/bin/sh\necho 0.44.0\n",
+			railpack: "#!/bin/sh\necho 0.46.2\n",
 			pack: "#!/bin/sh\necho 0.41.0\n",
 			rclone: "#!/bin/sh\necho v1.76.1\n",
 		};
