@@ -241,7 +241,7 @@ ${pipeToRestore}
 	let cmd = `CONTAINER_ID=$(${containerSearch})`;
 
 	if (type === "mysql" || type === "mariadb") {
-		cmd += ` && ${rcloneCommand} | ${stripDatabaseSwitchCommand} | ${restoreCommand}`;
+		cmd = `bash -c ${quoteRestoreShellArg(`set -o pipefail; ${cmd} && ${rcloneCommand} | ${stripDatabaseSwitchCommand} | ${restoreCommand}`)}`;
 	} else if (type !== "mongo") {
 		cmd += ` && ${rcloneCommand} | ${restoreCommand}`;
 	} else {

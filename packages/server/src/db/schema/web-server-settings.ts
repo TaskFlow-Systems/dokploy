@@ -13,9 +13,12 @@ import { z } from "zod";
 import { domainHostSchema } from "../validations/domain";
 import { organization } from "./account";
 import {
+	type AgentConfig,
+	agentConfigSchema,
 	buildTimeoutMinutesSchema,
 	certificateType,
 	DEFAULT_BUILD_TIMEOUT_MINUTES,
+	defaultAgentConfig,
 } from "./shared";
 import { user } from "./user";
 
@@ -41,7 +44,7 @@ export const webServerSettings = pgTable("webServerSettings", {
 		() => organization.id,
 		{ onDelete: "set null" },
 	),
-	// Metrics Configuration
+	// legacy-v032-drop-in-pr2c
 	metricsConfig: jsonb("metricsConfig")
 		.$type<{
 			server: {
@@ -88,6 +91,10 @@ export const webServerSettings = pgTable("webServerSettings", {
 				},
 			},
 		}),
+	agentConfig: jsonb("agentConfig")
+		.$type<AgentConfig>()
+		.notNull()
+		.default(defaultAgentConfig),
 	// Whitelabeling Configuration (Enterprise / Proprietary)
 	whitelabelingConfig: jsonb("whitelabelingConfig")
 		.$type<{
@@ -132,6 +139,10 @@ export const webServerSettings = pgTable("webServerSettings", {
 		}),
 	// Deployment Configuration (self-hosted only)
 	remoteServersOnly: boolean("remoteServersOnly").notNull().default(false),
+	s3EnvAuthOrganizationId: text("s3EnvAuthOrganizationId").references(
+		() => organization.id,
+		{ onDelete: "set null" },
+	),
 	// Concurrent builds on the local web server
 	buildsConcurrency: integer("buildsConcurrency").notNull().default(1),
 	buildTimeoutMinutes: integer("buildTimeoutMinutes")
@@ -139,6 +150,7 @@ export const webServerSettings = pgTable("webServerSettings", {
 		.default(DEFAULT_BUILD_TIMEOUT_MINUTES),
 	// Auth Configuration (self-hosted only)
 	enforceSSO: boolean("enforceSSO").notNull().default(false),
+	mcpEnabled: boolean("mcpEnabled").notNull().default(false),
 	instanceOwnerId: text("instanceOwnerId").references(() => user.id, {
 		onDelete: "set null",
 	}),
@@ -146,13 +158,15 @@ export const webServerSettings = pgTable("webServerSettings", {
 		onDelete: "set null",
 	}),
 	pendingOwnerExpiresAt: timestamp("pendingOwnerExpiresAt"),
-	// Cache Cleanup Configuration
+	// legacy-v032-drop-in-pr2c
 	cleanupCacheApplications: boolean("cleanupCacheApplications")
 		.notNull()
 		.default(false),
+	// legacy-v032-drop-in-pr2c
 	cleanupCacheOnPreviews: boolean("cleanupCacheOnPreviews")
 		.notNull()
 		.default(false),
+	// legacy-v032-drop-in-pr2c
 	cleanupCacheOnCompose: boolean("cleanupCacheOnCompose")
 		.notNull()
 		.default(false),
@@ -180,33 +194,7 @@ export const apiUpdateWebServerSettings = createSchema
 		sshPrivateKey: z.string().optional(),
 		enableDockerCleanup: z.boolean().optional(),
 		logCleanupCron: z.string().optional().nullable(),
-		metricsConfig: z
-			.object({
-				server: z.object({
-					type: z.enum(["Dokploy", "Remote"]),
-					refreshRate: z.number(),
-					port: z.number(),
-					token: z.string(),
-					urlCallback: z.string(),
-					retentionDays: z.number(),
-					cronJob: z.string(),
-					thresholds: z.object({
-						cpu: z.number(),
-						memory: z.number(),
-					}),
-				}),
-				containers: z.object({
-					refreshRate: z.number(),
-					services: z.object({
-						include: z.array(z.string()),
-						exclude: z.array(z.string()),
-					}),
-				}),
-			})
-			.optional(),
-		cleanupCacheApplications: z.boolean().optional(),
-		cleanupCacheOnPreviews: z.boolean().optional(),
-		cleanupCacheOnCompose: z.boolean().optional(),
+		agentConfig: agentConfigSchema.optional(),
 		remoteServersOnly: z.boolean().optional(),
 		enforceSSO: z.boolean().optional(),
 		buildsConcurrency: z.number().int().min(1).max(100).optional(),
@@ -215,6 +203,8 @@ export const apiUpdateWebServerSettings = createSchema
 	.omit({
 		telemetryProviderIds: true,
 		vectorAgentOrganizationId: true,
+		s3EnvAuthOrganizationId: true,
+		mcpEnabled: true,
 		instanceOwnerId: true,
 		pendingOwnerId: true,
 		pendingOwnerExpiresAt: true,
@@ -284,32 +274,12 @@ export const whitelabelingConfigSchema = z.object({
 	dualModeBranding: z.boolean(),
 });
 
+export const apiUpdateWebServerMonitoring = z
+	.object({
+		agentConfig: agentConfigSchema.optional(),
+	})
+	.optional();
+
 export const apiUpdateWhitelabeling = z.object({
 	whitelabelingConfig: whitelabelingConfigSchema,
-});
-
-export const apiUpdateWebServerMonitoring = z.object({
-	metricsConfig: z
-		.object({
-			server: z.object({
-				refreshRate: z.number().min(2),
-				port: z.number().min(1),
-				token: z.string(),
-				urlCallback: z.string().url(),
-				retentionDays: z.number().min(1),
-				cronJob: z.string().min(1),
-				thresholds: z.object({
-					cpu: z.number().min(0),
-					memory: z.number().min(0),
-				}),
-			}),
-			containers: z.object({
-				refreshRate: z.number().min(2),
-				services: z.object({
-					include: z.array(z.string()).optional(),
-					exclude: z.array(z.string()).optional(),
-				}),
-			}),
-		})
-		.required(),
 });

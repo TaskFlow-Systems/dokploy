@@ -14,6 +14,7 @@ import {
 import { createInsertSchema } from "drizzle-zod";
 import { nanoid } from "nanoid";
 import { z } from "zod";
+import { azureDevops } from "./azure-devops";
 import { bitbucket } from "./bitbucket";
 import { deployments } from "./deployment";
 import { domains } from "./domain";
@@ -122,6 +123,7 @@ export const sourceType = pgEnum("sourceType", [
 	"gitlab",
 	"bitbucket",
 	"gitea",
+	"azure-devops",
 	"drop",
 ]);
 
@@ -173,16 +175,25 @@ export const applications = pgTable("application", {
 	previewRequireCollaboratorPermissions: boolean(
 		"previewRequireCollaboratorPermissions",
 	).default(true),
+	previewIsolatedVolumes: boolean("previewIsolatedVolumes")
+		.notNull()
+		.default(true),
 	rollbackActive: boolean("rollbackActive").default(false),
 	buildArgs: encryptedText("buildArgs"),
 	buildSecrets: encryptedText("buildSecrets"),
 	memoryReservation: text("memoryReservation"),
 	memoryLimit: text("memoryLimit"),
 	cpuReservation: text("cpuReservation"),
+	resourceLimitsOverride: boolean("resourceLimitsOverride")
+		.notNull()
+		.default(false),
 	cpuLimit: text("cpuLimit"),
 	shmSize: text("shmSize"),
+	// legacy-v032-drop-in-pr2c
 	title: text("title"),
+	// legacy-v032-drop-in-pr2c
 	enabled: boolean("enabled"),
+	// legacy-v032-drop-in-pr2c
 	subtitle: text("subtitle"),
 	command: text("command"),
 	args: text("args").array(),
@@ -218,6 +229,11 @@ export const applications = pgTable("application", {
 	bitbucketOwner: text("bitbucketOwner"),
 	bitbucketBranch: text("bitbucketBranch"),
 	bitbucketBuildPath: text("bitbucketBuildPath").default("/"),
+	// Azure DevOps
+	azureDevopsProject: text("azureDevopsProject"),
+	azureDevopsRepository: text("azureDevopsRepository"),
+	azureDevopsBranch: text("azureDevopsBranch"),
+	azureDevopsBuildPath: text("azureDevopsBuildPath").default("/"),
 	// Docker
 	username: text("username"),
 	password: text("password"),
@@ -291,6 +307,10 @@ export const applications = pgTable("application", {
 	bitbucketId: text("bitbucketId").references(() => bitbucket.bitbucketId, {
 		onDelete: "set null",
 	}),
+	azureDevopsId: text("azureDevopsId").references(
+		() => azureDevops.azureDevopsId,
+		{ onDelete: "set null" },
+	),
 	serverId: text("serverId").references(() => server.serverId, {
 		onDelete: "cascade",
 	}),
@@ -346,6 +366,10 @@ export const applicationsRelations = relations(
 		bitbucket: one(bitbucket, {
 			fields: [applications.bitbucketId],
 			references: [bitbucket.bitbucketId],
+		}),
+		azureDevops: one(azureDevops, {
+			fields: [applications.azureDevopsId],
+			references: [azureDevops.azureDevopsId],
 		}),
 		server: one(server, {
 			fields: [applications.serverId],
@@ -405,6 +429,7 @@ const createSchema = createInsertSchema(applications, {
 	repository: z.string().nullable().optional(),
 	dockerfile: nullableRelativeFilePathSchema,
 	dockerContextPath: nullableBuildDirectorySchema,
+	azureDevopsBuildPath: buildDirectorySchema.nullable(),
 	dockerBuildStage: buildToken.nullable().optional(),
 	branch: z.string().nullable().optional(),
 	customGitBranch: z.string().nullable().optional(),
@@ -417,7 +442,16 @@ const createSchema = createInsertSchema(applications, {
 	dropBuildPath: buildDirectorySchema.nullable(),
 	environmentId: z.string(),
 	sourceType: z
-		.enum(["github", "docker", "git", "gitlab", "bitbucket", "gitea", "drop"])
+		.enum([
+			"github",
+			"docker",
+			"git",
+			"gitlab",
+			"bitbucket",
+			"gitea",
+			"azure-devops",
+			"drop",
+		])
 		.optional(),
 	triggerType: z.enum(["push", "tag"]).nullable().optional(),
 	applicationStatus: z.enum(["idle", "running", "done", "error"]).optional(),
@@ -592,6 +626,18 @@ export const apiSaveGiteaProvider = createSchema
 	.extend({ giteaBranch: branchField })
 	.merge(createSchema.pick({ enableSubmodules: true, watchPaths: true }));
 
+export const apiSaveAzureDevopsProvider = createSchema
+	.pick({
+		applicationId: true,
+		azureDevopsBuildPath: true,
+		azureDevopsProject: true,
+		azureDevopsRepository: true,
+		azureDevopsId: true,
+	})
+	.required()
+	.extend({ azureDevopsBranch: branchField })
+	.merge(createSchema.pick({ enableSubmodules: true }));
+
 export const apiSaveDockerProvider = createSchema
 	.pick({
 		dockerImage: true,
@@ -681,6 +727,7 @@ export const apiUpdateApplication = createSchema
 		refreshToken: true,
 		webhookSecret: true,
 		assignedTo: true,
+		resourceLimitsOverride: true,
 		previewForwardAuthEnabled: true,
 		ssoAllowedEmails: true,
 		ssoAllowedGroups: true,

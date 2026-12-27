@@ -1,7 +1,5 @@
 import { db } from "@dokploy/server/db";
 import { notifications } from "@dokploy/server/db/schema";
-import DokployRestartEmail from "@dokploy/server/emails/emails/dokploy-restart";
-import { render } from "@react-email/components";
 import { format } from "date-fns";
 import { eq } from "drizzle-orm";
 import type { StartupStepResult } from "../startup/steps";
@@ -81,6 +79,10 @@ export const sendDokployRestartNotifications = async (
 
 				try {
 					if (email || resend) {
+						const { render } = await import("@react-email/components");
+						const { default: DokployRestartEmail } = await import(
+							"@dokploy/server/emails/emails/dokploy-restart"
+						);
 						const template = await render(
 							DokployRestartEmail({
 								date: date.toLocaleString(),

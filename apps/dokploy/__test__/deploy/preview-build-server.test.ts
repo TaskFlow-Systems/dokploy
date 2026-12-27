@@ -54,11 +54,7 @@ vi.mock("@dokploy/server/services/server", () => ({
 }));
 
 vi.mock("@dokploy/server/services/github", () => ({
-	issueCommentExists: vi.fn().mockResolvedValue(true),
-	createPreviewDeploymentComment: vi.fn(),
-	getIssueComment: vi.fn().mockReturnValue(""),
-	updateIssueComment: vi.fn(),
-	findGithubById: vi.fn(),
+	commentPreviewStatus: vi.fn(),
 }));
 
 vi.mock("@dokploy/server/utils/providers/github", async () => {
@@ -155,6 +151,7 @@ const mockApplication = (overrides: Record<string, unknown> = {}) => ({
 	registry,
 	rollbackRegistry,
 	rollbackActive: true,
+	mounts: [],
 	previewEnv: "",
 	previewBuildArgs: "",
 	previewBuildSecrets: "",
@@ -209,7 +206,9 @@ const insertedDeployment = () => {
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	vi.mocked(execAsyncRemote).mockReset();
+	vi.mocked(execAsyncRemote)
+		.mockReset()
+		.mockResolvedValue({ stdout: "", stderr: "" });
 	lockPreview.mockResolvedValue([{ id: "preview-1" }]);
 });
 

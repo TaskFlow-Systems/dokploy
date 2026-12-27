@@ -27,6 +27,7 @@ import {
 import { getActiveDeploymentFreezesByIds } from "./deployment-freeze";
 import type {
 	OverviewBackup,
+	OverviewBackupSchedule,
 	OverviewDomain,
 	OverviewDomainOwnerType,
 	OverviewService,
@@ -454,6 +455,70 @@ const ownerServiceColumns = {
 	},
 } as const;
 
+const backupRelations = {
+	destination: { columns: { destinationId: true, name: true } },
+	postgres: {
+		columns: { postgresId: true, ...ownerServiceColumns.columns },
+		with: ownerServiceColumns.with,
+	},
+	mariadb: {
+		columns: { mariadbId: true, ...ownerServiceColumns.columns },
+		with: ownerServiceColumns.with,
+	},
+	mysql: {
+		columns: { mysqlId: true, ...ownerServiceColumns.columns },
+		with: ownerServiceColumns.with,
+	},
+	mongo: {
+		columns: { mongoId: true, ...ownerServiceColumns.columns },
+		with: ownerServiceColumns.with,
+	},
+	libsql: {
+		columns: { libsqlId: true, ...ownerServiceColumns.columns },
+		with: ownerServiceColumns.with,
+	},
+	compose: {
+		columns: { composeId: true, ...ownerServiceColumns.columns },
+		with: ownerServiceColumns.with,
+	},
+} as const;
+
+const volumeBackupRelations = {
+	destination: { columns: { destinationId: true, name: true } },
+	application: {
+		columns: { applicationId: true, ...ownerServiceColumns.columns },
+		with: ownerServiceColumns.with,
+	},
+	postgres: {
+		columns: { postgresId: true, ...ownerServiceColumns.columns },
+		with: ownerServiceColumns.with,
+	},
+	mariadb: {
+		columns: { mariadbId: true, ...ownerServiceColumns.columns },
+		with: ownerServiceColumns.with,
+	},
+	mysql: {
+		columns: { mysqlId: true, ...ownerServiceColumns.columns },
+		with: ownerServiceColumns.with,
+	},
+	mongo: {
+		columns: { mongoId: true, ...ownerServiceColumns.columns },
+		with: ownerServiceColumns.with,
+	},
+	redis: {
+		columns: { redisId: true, ...ownerServiceColumns.columns },
+		with: ownerServiceColumns.with,
+	},
+	libsql: {
+		columns: { libsqlId: true, ...ownerServiceColumns.columns },
+		with: ownerServiceColumns.with,
+	},
+	compose: {
+		columns: { composeId: true, ...ownerServiceColumns.columns },
+		with: ownerServiceColumns.with,
+	},
+} as const;
+
 // "Backups" here = run history (deployments with backupId/volumeBackupId), not the schedule configs.
 export const getAllBackupsForOrganization = async (
 	orgId: string,
@@ -491,72 +556,8 @@ export const getAllBackupsForOrganization = async (
 		orderBy: desc(deployments.createdAt),
 		limit: 500,
 		with: {
-			backup: {
-				with: {
-					destination: { columns: { destinationId: true, name: true } },
-					postgres: {
-						columns: { postgresId: true, ...ownerServiceColumns.columns },
-						with: ownerServiceColumns.with,
-					},
-					mariadb: {
-						columns: { mariadbId: true, ...ownerServiceColumns.columns },
-						with: ownerServiceColumns.with,
-					},
-					mysql: {
-						columns: { mysqlId: true, ...ownerServiceColumns.columns },
-						with: ownerServiceColumns.with,
-					},
-					mongo: {
-						columns: { mongoId: true, ...ownerServiceColumns.columns },
-						with: ownerServiceColumns.with,
-					},
-					libsql: {
-						columns: { libsqlId: true, ...ownerServiceColumns.columns },
-						with: ownerServiceColumns.with,
-					},
-					compose: {
-						columns: { composeId: true, ...ownerServiceColumns.columns },
-						with: ownerServiceColumns.with,
-					},
-				},
-			},
-			volumeBackup: {
-				with: {
-					destination: { columns: { destinationId: true, name: true } },
-					application: {
-						columns: { applicationId: true, ...ownerServiceColumns.columns },
-						with: ownerServiceColumns.with,
-					},
-					postgres: {
-						columns: { postgresId: true, ...ownerServiceColumns.columns },
-						with: ownerServiceColumns.with,
-					},
-					mariadb: {
-						columns: { mariadbId: true, ...ownerServiceColumns.columns },
-						with: ownerServiceColumns.with,
-					},
-					mysql: {
-						columns: { mysqlId: true, ...ownerServiceColumns.columns },
-						with: ownerServiceColumns.with,
-					},
-					mongo: {
-						columns: { mongoId: true, ...ownerServiceColumns.columns },
-						with: ownerServiceColumns.with,
-					},
-					redis: {
-						columns: { redisId: true, ...ownerServiceColumns.columns },
-						with: ownerServiceColumns.with,
-					},
-					libsql: {
-						columns: { libsqlId: true, ...ownerServiceColumns.columns },
-						with: ownerServiceColumns.with,
-					},
-					compose: {
-						columns: { composeId: true, ...ownerServiceColumns.columns },
-						with: ownerServiceColumns.with,
-					},
-				},
-			},
+			backup: { with: backupRelations },
+			volumeBackup: { with: volumeBackupRelations },
 		},
 	});
 
@@ -565,6 +566,7 @@ export const getAllBackupsForOrganization = async (
 		if (deployment.backup) {
 			const owner = pickBackupOwner(deployment.backup);
 			result.push({
+				id: deployment.backup.backupId,
 				deploymentId: deployment.deploymentId,
 				kind: "backup",
 				status: deployment.status,
@@ -574,6 +576,9 @@ export const getAllBackupsForOrganization = async (
 				databaseType: deployment.backup.databaseType,
 				serviceType: null,
 				backupType: deployment.backup.backupType,
+				target: deployment.backup.database,
+				startedAt: deployment.startedAt,
+				finishedAt: deployment.finishedAt,
 				serviceName: owner?.name ?? "Dokploy Server",
 				serviceOwnerId: owner?.id ?? null,
 				serviceOwnerType: owner?.type ?? "web-server",
@@ -584,6 +589,7 @@ export const getAllBackupsForOrganization = async (
 		} else if (deployment.volumeBackup) {
 			const owner = pickVolumeBackupOwner(deployment.volumeBackup);
 			result.push({
+				id: deployment.volumeBackup.volumeBackupId,
 				deploymentId: deployment.deploymentId,
 				kind: "volumeBackup",
 				status: deployment.status,
@@ -593,6 +599,9 @@ export const getAllBackupsForOrganization = async (
 				databaseType: null,
 				serviceType: deployment.volumeBackup.serviceType,
 				backupType: null,
+				target: deployment.volumeBackup.volumeName,
+				startedAt: deployment.startedAt,
+				finishedAt: deployment.finishedAt,
 				serviceName:
 					owner?.name ?? deployment.volumeBackup.serviceName ?? "Unknown",
 				serviceOwnerId: owner?.id ?? null,
@@ -606,6 +615,89 @@ export const getAllBackupsForOrganization = async (
 		}
 	}
 	return result;
+};
+
+const lastRun = {
+	columns: { status: true, createdAt: true },
+	orderBy: desc(deployments.createdAt),
+	limit: 1,
+} as const;
+
+export const getAllBackupSchedulesForOrganization = async (
+	orgId: string,
+	accessedServices: string[] | null,
+	permissions: { backup: boolean; volumeBackup: boolean },
+): Promise<OverviewBackupSchedule[]> => {
+	if (accessedServices !== null && accessedServices.length === 0) {
+		return [];
+	}
+
+	const [backupIds, volumeBackupIds] = await Promise.all([
+		permissions.backup ? getBackupIdsInOrg(orgId, accessedServices) : [],
+		permissions.volumeBackup
+			? getVolumeBackupIdsInOrg(orgId, accessedServices)
+			: [],
+	]);
+	const [databaseRows, volumeRows] = await Promise.all([
+		backupIds.length > 0
+			? db.query.backups.findMany({
+					where: inArray(backups.backupId, backupIds),
+					with: { ...backupRelations, deployments: lastRun },
+				})
+			: [],
+		volumeBackupIds.length > 0
+			? db.query.volumeBackups.findMany({
+					where: inArray(volumeBackups.volumeBackupId, volumeBackupIds),
+					with: { ...volumeBackupRelations, deployments: lastRun },
+				})
+			: [],
+	]);
+
+	return [
+		...databaseRows.map((row): OverviewBackupSchedule => {
+			const owner = pickBackupOwner(row);
+			return {
+				id: row.backupId,
+				kind: "backup",
+				enabled: !!row.enabled,
+				schedule: row.schedule,
+				target: row.database,
+				keepLatestCount: row.keepLatestCount,
+				lastRun: row.deployments[0] ?? null,
+				destinationId: row.destination.destinationId,
+				destinationName: row.destination.name,
+				databaseType: row.databaseType,
+				serviceName: owner?.name ?? "Dokploy Server",
+				serviceOwnerId: owner?.id ?? null,
+				serviceOwnerType: owner?.type ?? "web-server",
+				serverId: owner?.serverId ?? null,
+				projectId: owner?.projectId ?? null,
+				environmentId: owner?.environmentId ?? null,
+			};
+		}),
+		...volumeRows.map((row): OverviewBackupSchedule => {
+			const owner = pickVolumeBackupOwner(row);
+			return {
+				id: row.volumeBackupId,
+				kind: "volumeBackup",
+				enabled: !!row.enabled,
+				schedule: row.cronExpression,
+				target: row.volumeName,
+				keepLatestCount: row.keepLatestCount,
+				lastRun: row.deployments[0] ?? null,
+				destinationId: row.destination.destinationId,
+				destinationName: row.destination.name,
+				databaseType: null,
+				serviceName: owner?.name ?? row.serviceName ?? "Unknown",
+				serviceOwnerId: owner?.id ?? null,
+				serviceOwnerType:
+					owner?.type ?? (row.serviceType as OverviewServiceType),
+				serverId: owner?.serverId ?? null,
+				projectId: owner?.projectId ?? null,
+				environmentId: owner?.environmentId ?? null,
+			};
+		}),
+	];
 };
 
 type DomainOwnerRow = {

@@ -72,6 +72,9 @@ export const libsql = pgTable("libsql", {
 	memoryReservation: text("memoryReservation"),
 	memoryLimit: text("memoryLimit"),
 	cpuReservation: text("cpuReservation"),
+	resourceLimitsOverride: boolean("resourceLimitsOverride")
+		.notNull()
+		.default(false),
 	cpuLimit: text("cpuLimit"),
 	//
 	externalPort: integer("externalPort"),
@@ -183,6 +186,7 @@ export const apiCreateLibsql = createSchema
 		serverId: true,
 	})
 	.required()
+	.partial({ description: true })
 	.superRefine((data, ctx) => {
 		if (data.sqldNode === "replica" && !data.sqldPrimaryUrl) {
 			ctx.addIssue({
@@ -278,7 +282,12 @@ export const apiUpdateLibsql = createSchema
 		enableNamespaces: z.boolean().optional(),
 		dockerImage: z.string().optional(),
 	})
-	.omit({ serverId: true, environmentId: true, assignedTo: true });
+	.omit({
+		serverId: true,
+		environmentId: true,
+		assignedTo: true,
+		resourceLimitsOverride: true,
+	});
 
 export const apiRebuildLibsql = createSchema
 	.pick({

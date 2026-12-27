@@ -545,6 +545,10 @@ export const extractCommitMessage = (headers: any, body: any) => {
 			: "NEW COMMIT";
 	}
 
+	if (body?.eventType === "git.push") {
+		return body.resource?.commits?.[0]?.comment || "NEW COMMIT";
+	}
+
 	if (headers["user-agent"]?.includes("Go-http-client")) {
 		if (body.push_data && body.repository) {
 			return `DockerHub image pushed: ${body.repository.repo_name}:${body.push_data.tag} by ${body.push_data.pusher}`;
@@ -589,6 +593,10 @@ export const extractHash = (headers: any, body: any) => {
 		return body.after || "NEW COMMIT";
 	}
 
+	if (body?.eventType === "git.push") {
+		return body.resource?.refUpdates?.[0]?.newObjectId || "NEW COMMIT";
+	}
+
 	return "";
 };
 
@@ -614,6 +622,10 @@ export const extractBranchName = (headers: any, body: any) => {
 		if (change?.ref?.type === "BRANCH" && change.type !== "DELETE") {
 			return change.ref.displayId;
 		}
+	}
+
+	if (body?.eventType === "git.push") {
+		return body.resource?.refUpdates?.[0]?.name?.replace("refs/heads/", "");
 	}
 
 	return null;

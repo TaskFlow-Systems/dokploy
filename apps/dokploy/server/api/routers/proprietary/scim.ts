@@ -7,6 +7,7 @@ import {
 	enterpriseProcedure,
 	requireSensitiveVerification,
 } from "@/server/api/trpc";
+import { audit } from "@/server/api/utils/audit";
 
 const SCIM_SCOPES = [
 	"scim.users.read",
@@ -95,6 +96,7 @@ export const scimRouter = createTRPCRouter({
 			} catch (error) {
 				throw toTRPCError(error);
 			}
+
 		}),
 	rotateCredential: enterpriseProcedure
 		.use(requireSensitiveVerification)
@@ -179,5 +181,6 @@ export const scimRouter = createTRPCRouter({
 			} catch (error) {
 				throw toTRPCError(error);
 			}
+
 		}),
 });

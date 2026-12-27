@@ -1,4 +1,5 @@
 import {
+	assertResourceLimitsWrite,
 	checkPortInUse,
 	createMount,
 	createMysql,
@@ -28,6 +29,7 @@ import {
 	assertNoTraefikLabels,
 	checkEnvironmentAccess,
 	checkServiceAccess,
+	checkServiceCreationAccess,
 	checkServicePermissionAndAccess,
 	findMemberByUserId,
 } from "@dokploy/server/services/permission";
@@ -86,7 +88,7 @@ export const mysqlRouter = createTRPCRouter({
 				);
 				const project = environment.project;
 
-				await checkServiceAccess(ctx, project.projectId, "create");
+				await checkServiceCreationAccess(ctx, environment);
 
 				const webServerSettings = await getWebServerSettings();
 				if (
@@ -449,6 +451,7 @@ export const mysqlRouter = createTRPCRouter({
 				findMySqlById(mysqlId),
 			);
 			const currentMysql = await findMySqlById(mysqlId);
+			await assertResourceLimitsWrite(ctx, "mysql", currentMysql, rest);
 			const service = await updateMySqlById(
 				mysqlId,
 				preserveSecretPlaceholderFields(rest, currentMysql, [

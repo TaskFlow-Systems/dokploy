@@ -2,11 +2,13 @@ import {
 	assertGitProviderAccess,
 	assertGitProviderManagementAccess,
 	createBitbucket,
+	filterExcludedRepositories,
 	findBitbucketById,
 	findBitbucketGitProviderId,
 	getAccessibleGitProviderIds,
 	getBitbucketBranches,
 	getBitbucketRepositories,
+	omitRepositoryExclusions,
 	redactBitbucketProvider,
 	testBitbucketConnection,
 	updateBitbucket,
@@ -61,16 +63,25 @@ export const bitbucketRouter = createTRPCRouter({
 			const gitProviderId = await findBitbucketGitProviderId(input.bitbucketId);
 			await assertGitProviderAccess(gitProviderId, ctx.session);
 
-			return redactBitbucketProvider(
-				await findBitbucketById(input.bitbucketId),
-			);
+			const bitbucket = await findBitbucketById(input.bitbucketId);
+			const redacted = redactBitbucketProvider(bitbucket);
+			if (
+				!(await canViewGitProviderSecrets(ctx.session, bitbucket.gitProvider))
+			) {
+				return {
+					...redacted,
+					gitProvider: omitRepositoryExclusions(redacted.gitProvider),
+				};
+			}
+
+			return redacted;
 		}),
 	bitbucketProviders: protectedProcedure.query(async ({ ctx }) => {
 		const accessibleIds = await getAccessibleGitProviderIds(ctx.session);
 
 		let result = await db.query.bitbucket.findMany({
 			with: {
-				gitProvider: true,
+				gitProvider: { columns: { excludedRepositories: false } },
 			},
 			columns: {
 				bitbucketId: true,
@@ -90,10 +101,13 @@ export const bitbucketRouter = createTRPCRouter({
 	getBitbucketRepositories: protectedProcedure
 		.input(apiFindOneBitbucket)
 		.query(async ({ input, ctx }) => {
-			const gitProviderId = await findBitbucketGitProviderId(input.bitbucketId);
-			await assertGitProviderAccess(gitProviderId, ctx.session);
-
-			return await getBitbucketRepositories(input.bitbucketId);
+			const bitbucket = await findBitbucketById(input.bitbucketId);
+			await assertGitProviderAccess(ctx.session, bitbucket.gitProvider);
+			return await filterExcludedRepositories(
+				bitbucket.gitProvider,
+				await getBitbucketRepositories(input.bitbucketId),
+				(repo) => repo.uuid,
+			);
 		}),
 	getBitbucketBranches: protectedProcedure
 		.input(apiFindBitbucketBranches)

@@ -8,6 +8,7 @@ import { and, eq, isNull, or } from "drizzle-orm";
 
 type WebServerSettings = typeof webServerSettings.$inferSelect;
 type WebServerMetricsConfig = WebServerSettings["metricsConfig"];
+type WebServerAgentConfig = WebServerSettings["agentConfig"];
 type WebServerMetricsConfigUpdate = {
 	server: Omit<WebServerMetricsConfig["server"], "type"> & {
 		type?: WebServerMetricsConfig["server"]["type"];
@@ -41,6 +42,12 @@ export const redactWebServerSettings = <
 					},
 				}
 			: settings.metricsConfig,
+		agentConfig: settings.agentConfig
+			? {
+					...settings.agentConfig,
+					token: redactSecretValue(settings.agentConfig.token),
+				}
+			: settings.agentConfig,
 	} as T;
 };
 
@@ -57,6 +64,16 @@ export const resolveWebServerMetricsConfigUpdate = <
 			? (currentMetricsConfig?.server?.token ?? "")
 			: metricsConfig.server.token,
 	},
+});
+
+export const resolveWebServerAgentConfigUpdate = (
+	agentConfig: WebServerAgentConfig,
+	currentAgentConfig: WebServerAgentConfig | null | undefined,
+): WebServerAgentConfig => ({
+	...agentConfig,
+	token: isRedactedSecretValue(agentConfig.token)
+		? (currentAgentConfig?.token ?? "")
+		: agentConfig.token,
 });
 
 /**

@@ -45,6 +45,9 @@ export const notifications = pgTable("notification", {
 		.default(false),
 	dockerCleanup: boolean("dockerCleanup").notNull().default(false),
 	serverThreshold: boolean("serverThreshold").notNull().default(false),
+	// null = every project. Ids of deleted projects are kept on purpose, so the
+	// notification never widens to every project.
+	projectIds: text("projectIds").array(),
 	notificationType: notificationType("notificationType").notNull(),
 	createdAt: text("createdAt")
 		.notNull()
@@ -273,6 +276,8 @@ const notificationUpdateSecret = z.string().optional();
 // keep working, and leaving it out of an update keeps the stored value.
 const dokployBackupErrorsOnly = z.boolean().optional();
 
+const projectIdsSchema = z.array(z.string().min(1)).min(1).nullish();
+
 // Lets Test on a saved channel use its stored secrets, which the form only
 // has as a placeholder.
 const testNotificationIdShape = {
@@ -296,7 +301,7 @@ export const apiCreateSlack = notificationsSchema
 		channel: z.string(),
 	})
 	.required()
-	.extend({ dokployBackupErrorsOnly });
+	.extend({ dokployBackupErrorsOnly, projectIds: projectIdsSchema });
 
 export const apiUpdateSlack = apiCreateSlack.partial().extend({
 	notificationId: z.string().min(1),
@@ -330,7 +335,7 @@ export const apiCreateTelegram = notificationsSchema
 		messageThreadId: z.string(),
 	})
 	.required()
-	.extend({ dokployBackupErrorsOnly });
+	.extend({ dokployBackupErrorsOnly, projectIds: projectIdsSchema });
 
 export const apiUpdateTelegram = apiCreateTelegram.partial().extend({
 	notificationId: z.string().min(1),
@@ -364,7 +369,7 @@ export const apiCreateDiscord = notificationsSchema
 		decoration: z.boolean(),
 	})
 	.required()
-	.extend({ dokployBackupErrorsOnly });
+	.extend({ dokployBackupErrorsOnly, projectIds: projectIdsSchema });
 
 export const apiUpdateDiscord = apiCreateDiscord.partial().extend({
 	notificationId: z.string().min(1),
@@ -403,7 +408,7 @@ export const apiCreateEmail = notificationsSchema
 		toAddresses: z.array(z.string()).min(1),
 	})
 	.required()
-	.extend({ dokployBackupErrorsOnly });
+	.extend({ dokployBackupErrorsOnly, projectIds: projectIdsSchema });
 
 export const apiUpdateEmail = apiCreateEmail.partial().extend({
 	notificationId: z.string().min(1),
@@ -441,7 +446,7 @@ export const apiCreateResend = notificationsSchema
 		toAddresses: z.array(z.string()).min(1),
 	})
 	.required()
-	.extend({ dokployBackupErrorsOnly });
+	.extend({ dokployBackupErrorsOnly, projectIds: projectIdsSchema });
 
 export const apiUpdateResend = apiCreateResend.partial().extend({
 	notificationId: z.string().min(1),
@@ -477,7 +482,7 @@ export const apiCreateGotify = notificationsSchema
 		decoration: z.boolean(),
 	})
 	.required()
-	.extend({ dokployBackupErrorsOnly });
+	.extend({ dokployBackupErrorsOnly, projectIds: projectIdsSchema });
 
 export const apiUpdateGotify = apiCreateGotify.partial().extend({
 	notificationId: z.string().min(1),
@@ -516,7 +521,7 @@ export const apiCreateNtfy = notificationsSchema
 		priority: z.number().min(1),
 	})
 	.required()
-	.extend({ dokployBackupErrorsOnly });
+	.extend({ dokployBackupErrorsOnly, projectIds: projectIdsSchema });
 
 export const apiUpdateNtfy = apiCreateNtfy.partial().extend({
 	notificationId: z.string().min(1),
@@ -546,6 +551,7 @@ export const apiCreateMattermost = notificationsSchema
 		serverThreshold: true,
 	})
 	.extend({
+		projectIds: projectIdsSchema,
 		webhookUrl: z.string().url(),
 		channel: z.string().optional(),
 		username: z.string().optional(),
@@ -600,6 +606,7 @@ export const apiCreateCustom = notificationsSchema
 		serverThreshold: true,
 	})
 	.extend({
+		projectIds: projectIdsSchema,
 		endpoint: z.string().min(1),
 		headers: z.record(z.string(), z.string()).optional(),
 		dokployBackupErrorsOnly,
@@ -635,7 +642,7 @@ export const apiCreateLark = notificationsSchema
 		webhookUrl: z.string().min(1),
 	})
 	.required()
-	.extend({ dokployBackupErrorsOnly });
+	.extend({ dokployBackupErrorsOnly, projectIds: projectIdsSchema });
 
 export const apiUpdateLark = apiCreateLark.partial().extend({
 	notificationId: z.string().min(1),
@@ -666,7 +673,7 @@ export const apiCreateTeams = notificationsSchema
 		webhookUrl: z.string().min(1),
 	})
 	.required()
-	.extend({ dokployBackupErrorsOnly });
+	.extend({ dokployBackupErrorsOnly, projectIds: projectIdsSchema });
 
 export const apiUpdateTeams = apiCreateTeams.partial().extend({
 	notificationId: z.string().min(1),
@@ -694,6 +701,7 @@ export const apiCreatePushover = notificationsSchema
 		serverThreshold: true,
 	})
 	.extend({
+		projectIds: projectIdsSchema,
 		userKey: z.string().min(1),
 		apiToken: z.string().min(1),
 		priority: z.number().min(-2).max(2).default(0),
@@ -729,6 +737,7 @@ export const apiUpdatePushover = z.object({
 	appDeploy: z.boolean().optional(),
 	dockerCleanup: z.boolean().optional(),
 	serverThreshold: z.boolean().optional(),
+	projectIds: projectIdsSchema,
 });
 
 export const apiTestPushoverConnection = z

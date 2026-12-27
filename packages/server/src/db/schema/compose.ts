@@ -12,6 +12,7 @@ import {
 import { createInsertSchema } from "drizzle-zod";
 import { nanoid } from "nanoid";
 import { z } from "zod";
+import { azureDevops } from "./azure-devops";
 import { backups } from "./backups";
 import { bitbucket } from "./bitbucket";
 import { deploymentOperations, deployments } from "./deployment";
@@ -39,6 +40,7 @@ export const sourceTypeCompose = pgEnum("sourceTypeCompose", [
 	"gitlab",
 	"bitbucket",
 	"gitea",
+	"azure-devops",
 	"raw",
 ]);
 
@@ -82,6 +84,10 @@ export const compose = pgTable("compose", {
 	giteaRepository: text("giteaRepository"),
 	giteaOwner: text("giteaOwner"),
 	giteaBranch: text("giteaBranch"),
+	// Azure DevOps
+	azureDevopsProject: text("azureDevopsProject"),
+	azureDevopsRepository: text("azureDevopsRepository"),
+	azureDevopsBranch: text("azureDevopsBranch"),
 	// Git
 	customGitUrl: text("customGitUrl"),
 	customGitBranch: text("customGitBranch"),
@@ -106,6 +112,11 @@ export const compose = pgTable("compose", {
 	pullImages: boolean("pullImages").notNull().default(false),
 	triggerType: triggerType("triggerType").default("push"),
 	composeStatus: applicationStatus("composeStatus").notNull().default("idle"),
+	resourceLimitsOverride: boolean("resourceLimitsOverride")
+		.notNull()
+		.default(false),
+	overrideMemoryLimit: text("overrideMemoryLimit"),
+	overrideCpuLimit: text("overrideCpuLimit"),
 	icon: text("icon"),
 	environmentId: text("environmentId")
 		.notNull()
@@ -127,6 +138,10 @@ export const compose = pgTable("compose", {
 	giteaId: text("giteaId").references(() => gitea.giteaId, {
 		onDelete: "set null",
 	}),
+	azureDevopsId: text("azureDevopsId").references(
+		() => azureDevops.azureDevopsId,
+		{ onDelete: "set null" },
+	),
 	serverId: text("serverId").references(() => server.serverId, {
 		onDelete: "cascade",
 	}),
@@ -171,6 +186,10 @@ export const composeRelations = relations(compose, ({ one, many }) => ({
 		fields: [compose.giteaId],
 		references: [gitea.giteaId],
 	}),
+	azureDevops: one(azureDevops, {
+		fields: [compose.azureDevopsId],
+		references: [azureDevops.azureDevopsId],
+	}),
 	server: one(server, {
 		fields: [compose.serverId],
 		references: [server.serverId],
@@ -193,6 +212,7 @@ const createSchema = createInsertSchema(compose, {
 	gitlabBranch: branchField,
 	bitbucketBranch: branchField,
 	giteaBranch: branchField,
+	azureDevopsBranch: branchField,
 	customGitBranch: branchField,
 	appName: z
 		.string()
@@ -216,7 +236,15 @@ const createSchema = createInsertSchema(compose, {
 	composeType: z.enum(["docker-compose", "stack"]).optional(),
 	watchPaths: watchPathsSchema.nullable().optional(),
 	sourceType: z
-		.enum(["git", "github", "gitlab", "bitbucket", "gitea", "raw"])
+		.enum([
+			"git",
+			"github",
+			"gitlab",
+			"bitbucket",
+			"gitea",
+			"azure-devops",
+			"raw",
+		])
 		.optional(),
 	triggerType: z.enum(["push", "tag"]).nullable().optional(),
 	composeStatus: z.enum(["idle", "running", "done", "error"]).optional(),
@@ -336,6 +364,9 @@ export const apiUpdateCompose = createSchema
 		refreshToken: true,
 		webhookSecret: true,
 		assignedTo: true,
+		resourceLimitsOverride: true,
+		overrideMemoryLimit: true,
+		overrideCpuLimit: true,
 	});
 
 export const apiSaveEnvironmentVariablesCompose = createSchema

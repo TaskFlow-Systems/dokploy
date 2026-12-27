@@ -2,12 +2,14 @@ import {
 	assertGitProviderAccess,
 	assertGitProviderManagementAccess,
 	createGitea,
+	filterExcludedRepositories,
 	findGiteaById,
 	findGiteaGitProviderId,
 	getAccessibleGitProviderIds,
 	getGiteaBranches,
 	getGiteaRepositories,
 	haveGiteaRequirements,
+	omitRepositoryExclusions,
 	redactGiteaProvider,
 	testGiteaConnection,
 	updateGitea,
@@ -65,7 +67,16 @@ export const giteaRouter = createTRPCRouter({
 			const gitProviderId = await findGiteaGitProviderId(input.giteaId);
 			await assertGitProviderAccess(gitProviderId, ctx.session);
 
-			return redactGiteaProvider(await findGiteaById(input.giteaId));
+			const gitea = await findGiteaById(input.giteaId);
+			const redacted = redactGiteaProvider(gitea);
+			if (!(await canViewGitProviderSecrets(ctx.session, gitea.gitProvider))) {
+				return {
+					...redacted,
+					gitProvider: omitRepositoryExclusions(redacted.gitProvider),
+				};
+			}
+
+			return redacted;
 		}),
 
 	giteaProviders: protectedProcedure.query(async ({ ctx }) => {
@@ -73,7 +84,7 @@ export const giteaRouter = createTRPCRouter({
 
 		let result = await db.query.gitea.findMany({
 			with: {
-				gitProvider: true,
+				gitProvider: { columns: { excludedRepositories: false } },
 			},
 		});
 
@@ -115,8 +126,11 @@ export const giteaRouter = createTRPCRouter({
 			await assertGitProviderManagementAccess(gitProviderId, ctx.session);
 
 			try {
-				const repositories = await getGiteaRepositories(giteaId);
-				return repositories;
+				return await filterExcludedRepositories(
+					gitea.gitProvider,
+					await getGiteaRepositories(giteaId),
+					(repo) => repo.id,
+				);
 			} catch (error) {
 				console.error("Error fetching Gitea repositories:", error);
 				throw new TRPCError({

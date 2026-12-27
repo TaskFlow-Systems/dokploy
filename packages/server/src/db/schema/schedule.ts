@@ -3,6 +3,7 @@ import { boolean, pgEnum, pgTable, text } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { nanoid } from "nanoid";
 import { z } from "zod";
+import { cronExpressionSchema, timezoneSchema } from "../validations/cron";
 import { organization } from "./account";
 import { applications } from "./application";
 import { compose } from "./compose";
@@ -24,6 +25,7 @@ export const schedules = pgTable("schedule", {
 		.primaryKey()
 		.$defaultFn(() => nanoid()),
 	name: text("name").notNull(),
+	// legacy-v032-drop-in-pr2c
 	description: text("description"),
 	cronExpression: text("cronExpression").notNull(),
 	appName: text("appName")
@@ -83,6 +85,8 @@ export const createScheduleSchema = createInsertSchema(schedules, {
 	scheduleType: z
 		.enum(["application", "compose", "server", "dokploy-server"])
 		.optional(),
+	cronExpression: cronExpressionSchema,
+	timezone: timezoneSchema.nullish(),
 }).omit({ appName: true, organizationId: true });
 
 export const updateScheduleSchema = createScheduleSchema.extend({

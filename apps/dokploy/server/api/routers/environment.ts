@@ -351,6 +351,14 @@ export const environmentRouter = createTRPCRouter({
 		.input(apiFindOneEnvironment)
 		.query(async ({ input, ctx }) => {
 			const environment = await findEnvironmentById(input.environmentId);
+			if (!(await hasPermission(ctx, { domain: ["read"] }))) {
+				for (const service of [
+					...environment.applications,
+					...environment.compose,
+				]) {
+					service.domains = [];
+				}
+			}
 			if (
 				environment.project.organizationId !== ctx.session.activeOrganizationId
 			) {
@@ -709,10 +717,13 @@ export const environmentRouter = createTRPCRouter({
 					}
 				}
 
+				await checkEnvironmentCreationPermission(ctx, environment.projectId);
+
 				const duplicatedEnvironment = await duplicateEnvironment(
 					input,
 					ctx.user.id,
 				);
+				await addNewEnvironment(ctx, duplicatedEnvironment.environmentId);
 				await audit(ctx, {
 					action: "create",
 					resourceType: "environment",

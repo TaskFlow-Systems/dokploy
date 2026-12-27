@@ -12,7 +12,9 @@
 			"!!**/.docker",
 			"!!**/.next",
 			"!!**/dist",
+			"!!**/dist-server",
 			"!!**/node_modules",
+			"!**/routeTree.gen.ts",
 			"!**/drizzle",
 			"!packages/server/package.json",
 			"!packages/server/src/utils/digitalocean-api.ts"

@@ -1,4 +1,5 @@
 import {
+	assertServerAccess,
 	createBackup,
 	findBackupById,
 	findBackupsByDbId,
@@ -46,6 +47,7 @@ import { listRcloneBackupObjects } from "@dokploy/server/utils/backups/files";
 import {
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
+	getBackupShortId,
 	getRcloneS3Destination,
 	normalizeS3Path,
 } from "@dokploy/server/utils/backups/utils";
@@ -1338,9 +1340,28 @@ export const backupRouter = createTRPCRouter({
 				filePath: string,
 				...folders: string[]
 			) => {
+				const name = filePath.split("/").at(-1) ?? "";
+				const parentFolder = filePath.split("/").at(-2) ?? "";
+				const shortId =
+					/Z-([a-z0-9]{6})\.(sql|bson)\.gz(\.age|\.bin)?$/.exec(name)?.[1];
 				if (
 					filePath.split("/").includes("..") ||
-					!folders.some((folder) => filePath.startsWith(`${folder}/`))
+					!(
+						backups.some(
+							(b) =>
+								name.startsWith(`${b.appName}-`) ||
+								(shortId === getBackupShortId(b.appName) &&
+									(folders.includes(parentFolder) ||
+										(input.backupType === "compose" &&
+											parentFolder.startsWith(`${folders[0]}_`)))),
+						) ||
+						folders.some(
+							(folder) =>
+								filePath.startsWith(`${folder}/`) &&
+								(filePath === `${folder}/${name}` ||
+									(!name.startsWith("backup-") && !shortId)),
+						)
+					)
 				) {
 					throw new TRPCError({
 						code: "UNAUTHORIZED",

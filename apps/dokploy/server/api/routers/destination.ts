@@ -3,6 +3,7 @@ import {
 	execAsync,
 	execAsyncRemote,
 	findDestinationById,
+	findDestinationOptionsByOrganization,
 	getAccessibleServerIds,
 	IS_CLOUD,
 	removeDestinationById,
@@ -91,17 +92,64 @@ const normalizeDestinationEndpointInput = async <
 	}),
 });
 
+const assertEnvAuthAllowed = (
+	accessKey: string,
+	secretAccessKey: string,
+	role: string,
+) => {
+	if (accessKey.trim() || secretAccessKey.trim()) {
+		return;
+	}
+	if (IS_CLOUD) {
+		throw new TRPCError({
+			code: "BAD_REQUEST",
+			message:
+				"Access Key ID and Secret Access Key are required on Dokploy Cloud",
+		});
+	}
+	if (role !== "owner") {
+		throw new TRPCError({
+			code: "FORBIDDEN",
+			message:
+				"Only the organization owner can use IAM role / environment authentication",
+		});
+	}
+};
+
+const normalizeCredentials = <
+	T extends { accessKey?: string; secretAccessKey?: string },
+>(
+	input: T,
+): T => ({
+	...input,
+	...(input.accessKey !== undefined
+		? { accessKey: input.accessKey.trim() ? input.accessKey : "" }
+		: {}),
+	...(input.secretAccessKey !== undefined
+		? {
+				secretAccessKey: input.secretAccessKey.trim()
+					? input.secretAccessKey
+					: "",
+			}
+		: {}),
+});
+
 export const destinationRouter = createTRPCRouter({
 	create: withPermission("destination", "create")
 		.use(requireSensitiveVerification)
 		.input(apiCreateDestination)
 		.mutation(async ({ input, ctx }) => {
 			const plainInput = withoutBackupEncryption(input);
+			assertEnvAuthAllowed(
+				plainInput.accessKey,
+				plainInput.secretAccessKey,
+				ctx.user.role,
+			);
 			try {
 				const destinationInput =
 					await normalizeDestinationEndpointInput(plainInput);
 				const result = await createDestination(
-					destinationInput,
+					normalizeCredentials(destinationInput),
 					ctx.session.activeOrganizationId,
 				);
 				await audit(ctx, {
@@ -153,6 +201,11 @@ export const destinationRouter = createTRPCRouter({
 				}
 				connectionInput.secretAccessKey = destination.secretAccessKey;
 			}
+			assertEnvAuthAllowed(
+				connectionInput.accessKey,
+				connectionInput.secretAccessKey,
+				ctx.user.role,
+			);
 
 			let report: DestinationConnectionTestReport;
 			try {
@@ -203,6 +256,12 @@ export const destinationRouter = createTRPCRouter({
 		});
 		return redactSecretFieldsList(destinationList, DESTINATION_SECRET_FIELDS);
 	}),
+	backupOptions: withPermission("backup", "read").query(({ ctx }) =>
+		findDestinationOptionsByOrganization(ctx.session.activeOrganizationId),
+	),
+	volumeBackupOptions: withPermission("volumeBackup", "read").query(({ ctx }) =>
+		findDestinationOptionsByOrganization(ctx.session.activeOrganizationId),
+	),
 	remove: withPermission("destination", "delete")
 		.use(requireSensitiveVerification)
 		.input(apiRemoveDestination)
@@ -244,12 +303,23 @@ export const destinationRouter = createTRPCRouter({
 						message: "You are not allowed to update this destination",
 					});
 				}
+				const nextAccessKey =
+					input.accessKey !== undefined
+						? input.accessKey.trim()
+							? input.accessKey
+							: ""
+						: destination.accessKey;
 				const secretAccessKey = isRedactedSecretValue(input.secretAccessKey)
 					? destination.secretAccessKey
-					: input.secretAccessKey;
+					: input.secretAccessKey !== undefined
+						? input.secretAccessKey.trim()
+							? input.secretAccessKey
+							: ""
+						: destination.secretAccessKey;
+				assertEnvAuthAllowed(nextAccessKey, secretAccessKey, ctx.user.role);
 				const destinationInput = await normalizeDestinationEndpointInput(input);
 				const result = await updateDestinationById(input.destinationId, {
-					...destinationInput,
+					...normalizeCredentials(destinationInput),
 					secretAccessKey,
 					organizationId: ctx.session.activeOrganizationId,
 				});

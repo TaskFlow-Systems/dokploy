@@ -1,5 +1,8 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import "./env";
+import { AsyncLocalStorage } from "node:async_hooks";
 import http from "node:http";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import {
 	cleanupOldDokployImages,
 	createDefaultMiddlewares,
@@ -8,7 +11,12 @@ import {
 	createDefaultTraefikConfig,
 	encryptStoredNotificationSecrets,
 	getFailedStartupSteps,
+	getMcpOAuthMetadata,
+	getMcpResourceMetadata,
+	getPublicWhitelabelingConfig,
 	IS_CLOUD,
+	IS_DEMO,
+	initAgentMetricsJob,
 	initCancelDeployments,
 	initDatabaseBackupCrons,
 	initEnterpriseBackupCronJobs,
@@ -19,12 +27,15 @@ import {
 	initServerDockerCleanupCrons,
 	initVolumeBackupsCronJobs,
 	keepTraefikServiceConnected,
+	listenAgentSocket,
 	reloadTraefikDynamicConfig,
 	restoreInterruptedTraefikOnStartup,
 	runEncryptionCheck,
 	runStartupStep,
+	SANDBOXES_ENABLED,
 	sendDokployRestartNotifications,
 	setupDirectories,
+	startAgentTunnels,
 	startDiskHistorySampler,
 	startTraefikAfterFailedBoot,
 } from "@dokploy/server";
@@ -34,31 +45,39 @@ import {
 } from "@dokploy/server/constants/panel-port";
 import { warnAboutInterruptedTraefikDeletion } from "@dokploy/server/services/domain-overview";
 import { notifyInBackground } from "@dokploy/server/utils/notifications/background";
-import { config } from "dotenv";
-import type { NextApiRequest, NextApiResponse } from "next";
-import next from "next";
+import type { ViteDevServer } from "vite";
+import { auditHttpRequest } from "@/server/utils/http-audit";
+import { initInactiveAccountsJob } from "@/server/utils/inactive-accounts";
+import { initOnboardingEmailJobs } from "@/server/utils/onboarding-emails";
+import { closeUnknownUpgradePaths } from "@/server/wss/connection";
+import { setupDockerContainerLogsWebSocketServer } from "@/server/wss/docker-container-logs";
+import { setupDockerContainerTerminalWebSocketServer } from "@/server/wss/docker-container-terminal";
+import { setupDrawerLogsWebSocketServer } from "@/server/wss/drawer-logs";
+import { setupDeploymentLogsWebSocketServer } from "@/server/wss/listen-deployment";
+import { setupSandboxExecWebSocketServer } from "@/server/wss/sandbox-exec";
+import { setupTerminalWebSocketServer } from "@/server/wss/terminal";
 import packageInfo from "../package.json";
-import { handleApplicationEnvUpsert } from "../pages/api/application.env.upsert";
-import { isApplicationEnvUpsertRequest } from "./request-url";
-import { auditHttpRequest } from "./utils/http-audit";
-import { initInactiveAccountsJob } from "./utils/inactive-accounts";
-import { initOnboardingEmailJobs } from "./utils/onboarding-emails";
-import { closeUnknownUpgradePaths } from "./wss/connection";
-import { setupDockerContainerLogsWebSocketServer } from "./wss/docker-container-logs";
-import { setupDockerContainerTerminalWebSocketServer } from "./wss/docker-container-terminal";
-import { setupDockerStatsMonitoringSocketServer } from "./wss/docker-stats";
-import { setupDrawerLogsWebSocketServer } from "./wss/drawer-logs";
-import { setupDeploymentLogsWebSocketServer } from "./wss/listen-deployment";
-import { setupSandboxExecWebSocketServer } from "./wss/sandbox-exec";
-import { setupTerminalWebSocketServer } from "./wss/terminal";
+import { DEMO_READ_ONLY_MESSAGE } from "../src/lib/demo";
+import {
+	DOCUMENT_PROPS_ENDPOINT,
+	type DocumentProps,
+} from "../src/lib/endpoints";
+import { sendJson } from "./http";
+import {
+	applyDevLoopbackForwardedHost,
+	handleRequestError,
+	isMcpRequestBlocked,
+} from "./request-guards";
+import { createStartBridge } from "./start-bridge";
+import { createStaticHandler } from "./static";
 
-config({ path: ".env", quiet: true });
-const dev = process.env.NODE_ENV !== "production";
+const isProd = process.env.NODE_ENV === "production";
 const PORT = resolvePanelPort({
 	NODE_ENV: process.env.NODE_ENV,
 	PORT: process.env.PORT,
 });
 const HOST = process.env.HOST || "0.0.0.0";
+const isHeadless = process.env.DOKPLOY_HEADLESS === "true";
 
 const ignoredPortWarning = getIgnoredPanelPortWarning({
 	NODE_ENV: process.env.NODE_ENV,
@@ -68,199 +87,447 @@ if (ignoredPortWarning) {
 	console.warn(ignoredPortWarning);
 }
 
-// Initialize critical directories and Traefik config BEFORE Next.js starts
-// This prevents race conditions with the install script
-if (process.env.NODE_ENV === "production" && !IS_CLOUD) {
+const SECURITY_HEADERS: Record<string, string> = {
+	"X-Frame-Options": "DENY",
+	"Content-Security-Policy":
+		"frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+	"Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+	"X-Permitted-Cross-Domain-Policies": "none",
+	"Cross-Origin-Opener-Policy": "same-origin",
+	"X-Content-Type-Options": "nosniff",
+	"Referrer-Policy": "strict-origin-when-cross-origin",
+};
+
+if (isProd && !IS_CLOUD) {
 	setupDirectories();
 	createDefaultTraefikConfig();
 	createDefaultServerTraefikConfig();
 	console.log("✅ initialization complete");
 }
 
-const app = next({ dev, turbopack: process.env.TURBOPACK === "1" });
-const handle = app.getRequestHandler();
+type ApiRoute = () => Promise<{
+	default: (
+		req: http.IncomingMessage,
+		res: http.ServerResponse,
+		param: string,
+	) => unknown;
+}>;
 
-type NodeNextApiResponse = ServerResponse & {
-	status: (code: number) => NodeNextApiResponse;
-	json: (body: unknown) => NodeNextApiResponse;
+const staticApiRoutes: Record<string, ApiRoute> = {
+	"/api/mcp": () => import("./routes/mcp"),
+	"/api/health": () => import("./routes/health"),
+	"/api/agent/metrics": () => import("./routes/agent/metrics"),
+	"/api/application.env.upsert": () => import("./routes/application-env-upsert"),
+	"/api/application/env/upsert": () => import("./routes/application-env-upsert"),
+	"/api/deploy/github": () => import("./routes/deploy/github"),
+	"/api/stripe/webhook": () => import("./routes/stripe/webhook"),
+	"/api/providers/github/setup": () =>
+		import("./routes/providers/github/setup"),
+	"/api/providers/github/webhook": () =>
+		import("./routes/providers/github/webhook"),
+	"/api/providers/gitlab/authorize": () =>
+		import("./routes/providers/gitlab/authorize"),
+	"/api/providers/gitlab/callback": () =>
+		import("./routes/providers/gitlab/callback"),
+	"/api/providers/gitea/authorize": () =>
+		import("./routes/providers/gitea/authorize"),
+	"/api/providers/gitea/callback": () =>
+		import("./routes/providers/gitea/callback"),
 };
 
-const readJsonBody = async (req: IncomingMessage) =>
-	new Promise((resolve, reject) => {
-		let body = "";
-		req.on("data", (chunk) => {
-			body += chunk;
-		});
-		req.on("end", () => {
-			if (!body) {
-				resolve({});
-				return;
-			}
+const DEMO_AUTH_REQUESTS = new Set([
+	"GET /api/auth/get-session",
+	"POST /api/auth/sign-in/email",
+	"POST /api/auth/sign-out",
+]);
 
-			try {
-				resolve(JSON.parse(body));
-			} catch (error) {
-				reject(error);
-			}
-		});
-		req.on("error", reject);
-	});
+const toSegments = (pathname: string) =>
+	pathname.split("/").filter(Boolean).map(decodeURIComponent);
 
-const handleApplicationEnvUpsertRequest = async (
-	req: IncomingMessage,
-	res: ServerResponse,
+const isBlockedInDemo = (method: string, pathname: string) => {
+	const segments = toSegments(pathname);
+	const routePath = `/${segments.join("/")}`;
+	const [, first] = segments;
+	if (first === "auth") {
+		return !DEMO_AUTH_REQUESTS.has(`${method} ${routePath}`);
+	}
+	if (
+		first === "trpc" ||
+		routePath === "/api/health" ||
+		routePath === "/api/agent/metrics"
+	) {
+		return false;
+	}
+	return (
+		method !== "GET" ||
+		["deploy", "stripe", "providers", "connect"].includes(first ?? "")
+	);
+};
+
+const findApiRoute = (pathname: string): [ApiRoute, string] | null => {
+	const segments = toSegments(pathname);
+	const [, first, second, third] = segments;
+	const staticRoute = staticApiRoutes[`/${segments.join("/")}`];
+	if (staticRoute) return [staticRoute, ""];
+	if (first === "auth" && segments.length >= 3) {
+		return [() => import("./routes/auth"), ""];
+	}
+	if (first === "trpc" && second && segments.length === 3) {
+		return [() => import("./routes/trpc"), second];
+	}
+	if (
+		first === "deploy" &&
+		second === "compose" &&
+		third &&
+		segments.length === 4
+	) {
+		return [() => import("./routes/deploy/compose"), third];
+	}
+	if (first === "deploy" && second && segments.length === 3) {
+		return [() => import("./routes/deploy/refresh-token"), second];
+	}
+	if (
+		first === "mcp-oauth" &&
+		(second === "login" || second === "consent") &&
+		segments.length === 3
+	) {
+		return [() => import("./routes/mcp-oauth"), second];
+	}
+	if (first === "connect" && second && segments.length === 3) {
+		return [() => import("./routes/connect"), second];
+	}
+	// Everything else under /api is the OpenAPI REST surface.
+	if (segments.length >= 2) {
+		return [() => import("./routes/openapi"), segments.slice(1).join("/")];
+	}
+	return null;
+};
+
+// RFC 8414 and RFC 9728 put the path after the well-known segment, outside /api.
+const oauthMetadataRoutes: Record<string, () => Promise<object | null>> = {
+	"/.well-known/oauth-authorization-server/api/auth": getMcpOAuthMetadata,
+	"/api/auth/.well-known/oauth-authorization-server": getMcpOAuthMetadata,
+	"/.well-known/oauth-protected-resource/api/mcp": getMcpResourceMetadata,
+};
+
+type DocumentData = Omit<DocumentProps, "baseUrl">;
+
+declare global {
+	// Shared with the whitelabeling router, which clears it when branding changes.
+	var __SETTINGS_CACHE: { data: DocumentData; expiresAt: number } | null;
+	// Set by server/dev.mjs, which loads this file through Vite.
+	var __DOKPLOY_DEV: { server: http.Server; vite: ViteDevServer } | undefined;
+}
+
+const getDevServer = () => {
+	if (!globalThis.__DOKPLOY_DEV) {
+		throw new Error(
+			"In development start Dokploy with `bun dev` (server/dev.mjs).",
+		);
+	}
+	return globalThis.__DOKPLOY_DEV;
+};
+
+const getDocumentProps = async (
+	req: http.IncomingMessage,
+): Promise<DocumentProps> => {
+	const host = req.headers.host || "localhost:3000";
+	const protocol = req.headers["x-forwarded-proto"] || "http";
+	const baseUrl = `${protocol}://${host}`;
+
+	const cache = globalThis.__SETTINGS_CACHE;
+	if (cache && cache.expiresAt > Date.now() && cache.data) {
+		return { ...cache.data, baseUrl };
+	}
+
+	const data: DocumentData = {
+		appName: null,
+		appDescription: null,
+		ogImageUrl: null,
+		faviconHref: null,
+		faviconLightHref: null,
+		customCss: null,
+	};
+	try {
+		const config = await getPublicWhitelabelingConfig();
+		if (config) {
+			data.appName = config.appName;
+			data.appDescription = config.appDescription;
+			data.ogImageUrl = config.ogImageUrl;
+			// A raw "<" could close the <style> block; "\3C " is the same character to CSS.
+			data.customCss = config.customCss
+				? config.customCss.replace(/</g, "\\3C ")
+				: null;
+			data.faviconHref = config.faviconUrl || null;
+			data.faviconLightHref = config.faviconLightUrl || null;
+		}
+	} catch {}
+	globalThis.__SETTINGS_CACHE = { data, expiresAt: Date.now() + 60 * 1000 };
+	return { ...data, baseUrl };
+};
+
+const handleApi = async (
+	req: http.IncomingMessage,
+	res: http.ServerResponse,
+	url: URL,
 ) => {
-	try {
-		(req as IncomingMessage & { body: unknown }).body = await readJsonBody(req);
-		const nextResponse = res as NodeNextApiResponse;
+	applyDevLoopbackForwardedHost(req, isProd);
+	if (isMcpRequestBlocked(url.pathname)) {
+		return sendJson(res, 404, { error: "Not Found" });
+	}
+	if (url.pathname === DOCUMENT_PROPS_ENDPOINT) {
+		return sendJson(res, 200, await getDocumentProps(req));
+	}
+	if (IS_DEMO && isBlockedInDemo(req.method ?? "GET", url.pathname)) {
+		return sendJson(res, 403, { message: DEMO_READ_ONLY_MESSAGE });
+	}
+	const route = findApiRoute(url.pathname);
+	if (!route) {
+		return sendJson(res, 404, { error: "Not Found" });
+	}
+	const [load, param] = route;
+	await (await load()).default(req, res, param);
+};
 
-		nextResponse.status = (code: number) => {
-			res.statusCode = code;
-			return nextResponse;
-		};
-		nextResponse.json = (body: unknown) => {
-			if (!res.headersSent) {
-				res.setHeader("Content-Type", "application/json");
+const createUiHandler = async () => {
+	const { appRouter } = await import("@/server/api/root");
+	const { createTRPCContext } = await import("@/server/api/trpc");
+	const ssrRequest = new AsyncLocalStorage<{
+		req: http.IncomingMessage;
+		res: http.ServerResponse;
+	}>();
+	const currentRequest = () => {
+		const store = ssrRequest.getStore();
+		if (!store) throw new Error("No request is being rendered");
+		return store;
+	};
+	globalThis.__DOKPLOY_SSR_API = {
+		router: appRouter,
+		createContext: () => createTRPCContext(currentRequest() as never),
+		documentProps: () => getDocumentProps(currentRequest().req),
+	};
+	if (!isProd) {
+		const { vite } = getDevServer();
+		return (req: http.IncomingMessage, res: http.ServerResponse) =>
+			ssrRequest.run({ req, res }, () => vite.middlewares(req, res));
+	}
+	const clientDir = path.resolve(import.meta.dirname, "../dist/client");
+	const serverEntry = path.resolve(
+		import.meta.dirname,
+		"../dist/server/server.js",
+	);
+	const serveStatic = createStaticHandler(clientDir);
+	const entry = await import(
+		/* @vite-ignore */ pathToFileURL(serverEntry).href
+	);
+	const bridge = createStartBridge(entry.default);
+	return async (
+		req: http.IncomingMessage,
+		res: http.ServerResponse,
+		url: URL,
+	) => {
+		if (url.pathname !== "/" && serveStatic.tryServe(req, res, url)) {
+			return;
+		}
+		await ssrRequest.run({ req, res }, () => bridge(req, res));
+	};
+};
+
+const main = async () => {
+	console.log("Running DokployVersion: ", packageInfo.version);
+	let handleUi: Awaited<ReturnType<typeof createUiHandler>>;
+
+	const server = isProd ? http.createServer() : getDevServer().server;
+	server.on(
+		"request",
+		async (req: http.IncomingMessage, res: http.ServerResponse) => {
+			auditHttpRequest(req, res);
+			for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
+				res.setHeader(key, value);
 			}
-			res.end(JSON.stringify(body));
-			return nextResponse;
-		};
+			try {
+				const url = new URL(req.url ?? "/", "http://localhost");
+				if (isMcpRequestBlocked(url.pathname)) {
+					sendJson(res, 404, { error: "Not Found" });
+					return;
+				}
+				const getMetadata = oauthMetadataRoutes[url.pathname];
+				if (getMetadata) {
+					const metadata = await getMetadata();
+					sendJson(
+						res,
+						metadata ? 200 : 404,
+						metadata ?? { error: "Not Found" },
+					);
+					return;
+				}
+				if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+					await handleApi(req, res, url);
+					return;
+				}
+				await handleUi(req, res, url);
+			} catch (error) {
+				if (error instanceof URIError) {
+					if (!res.headersSent) {
+						res.writeHead(400, { "content-type": "text/plain" });
+						res.end("Bad Request");
+					}
+					return;
+				}
+				handleRequestError(res, "Request error", error);
+			}
+		},
+	);
 
-		await handleApplicationEnvUpsert(
-			req as NextApiRequest,
-			nextResponse as unknown as NextApiResponse,
+	setupDrawerLogsWebSocketServer(server);
+	setupDeploymentLogsWebSocketServer(server);
+	setupDockerContainerLogsWebSocketServer(server);
+	setupDockerContainerTerminalWebSocketServer(server);
+	setupTerminalWebSocketServer(server);
+	if (SANDBOXES_ENABLED) {
+		setupSandboxExecWebSocketServer(server);
+	}
+	closeUnknownUpgradePaths(server, { dev: !isProd });
+
+	handleUi = isHeadless
+		? (_req: http.IncomingMessage, res: http.ServerResponse) =>
+				sendJson(res, 404, {
+					error: "Not Found",
+					message: "Dokploy is running headless: only /api is served.",
+				})
+		: await createUiHandler();
+
+	if (isProd && !IS_CLOUD) {
+		// Run before listening so newly accepted deployments are never cancelled as stale.
+		await runStartupStep("initCancelDeployments", () =>
+			initCancelDeployments(),
 		);
-	} catch {
-		res.statusCode = 400;
-		res.setHeader("Content-Type", "application/json");
-		res.end(JSON.stringify({ message: "Invalid request body" }));
+	}
+
+	server.on("error", (error) => {
+		console.error("Dokploy server error", error);
+		process.exit(1);
+	});
+	server.listen(PORT, HOST);
+	console.log(`Server Started on: http://${HOST}:${PORT}`);
+
+	if (!IS_CLOUD) {
+		const handleAgent: http.RequestListener = async (req, res) => {
+			if (req.url !== "/api/agent/metrics") {
+				return sendJson(res, 404, { error: "Not Found" });
+			}
+			try {
+				const { default: handler } = await import("./routes/agent/metrics");
+				await handler(req, res);
+			} catch (error) {
+				handleRequestError(res, "Agent report error", error);
+			}
+		};
+		if (isProd) {
+			await runStartupStep("listenAgentSocket", () => {
+				listenAgentSocket(handleAgent);
+			});
+		}
+		void runStartupStep("startAgentTunnels", () => {
+			startAgentTunnels(handleAgent);
+		});
+	}
+
+	if (isProd && !IS_CLOUD) {
+		await runStartupStep("createDefaultMiddlewares", () =>
+			createDefaultMiddlewares(),
+		);
+		await runStartupStep("createDefaultProbeShield", () =>
+			createDefaultProbeShield(),
+		);
+		await runStartupStep("initializeNetwork", () => initializeNetwork());
+		await runStartupStep("restoreInterruptedTraefik", () =>
+			restoreInterruptedTraefikOnStartup(),
+		);
+		await runStartupStep("startTraefikAfterFailedBoot", () =>
+			startTraefikAfterFailedBoot(),
+		);
+		await runStartupStep("reloadTraefikDynamicConfig", () =>
+			reloadTraefikDynamicConfig(),
+		);
+		void runStartupStep("keepTraefikServiceConnected", () =>
+			keepTraefikServiceConnected(),
+		);
+		await runStartupStep("initPanelDockerCleanupCron", () =>
+			initPanelDockerCleanupCron(),
+		);
+		await runStartupStep("initServerDockerCleanupCrons", () =>
+			initServerDockerCleanupCrons(),
+		);
+		await runStartupStep("initDatabaseBackupCrons", () =>
+			initDatabaseBackupCrons(),
+		);
+		await runStartupStep("initLogCleanupCron", () => initLogCleanupCron());
+		await runStartupStep("initSchedules", () => initSchedules());
+		await runStartupStep("initVolumeBackupsCronJobs", () =>
+			initVolumeBackupsCronJobs(),
+		);
+		await runStartupStep("encryptStoredNotificationSecrets", () =>
+			encryptStoredNotificationSecrets(),
+		);
+		await runStartupStep("encryptionCheck", () => runEncryptionCheck());
+		void runStartupStep("cleanupOldDokployImages", () =>
+			cleanupOldDokployImages(),
+		);
+		await runStartupStep("startDiskHistorySampler", () =>
+			startDiskHistorySampler(),
+		);
+		void runStartupStep("warnAboutInterruptedTraefikDeletion", () =>
+			warnAboutInterruptedTraefikDeletion(),
+		);
+	}
+	await runStartupStep("initEnterpriseBackupCronJobs", () =>
+		initEnterpriseBackupCronJobs(),
+	);
+	await runStartupStep("initAgentMetricsJob", () => {
+		initAgentMetricsJob();
+	});
+	if (IS_CLOUD) {
+		await runStartupStep("initOnboardingEmailJobs", () =>
+			initOnboardingEmailJobs(),
+		);
+		await runStartupStep("initInactiveAccountsJob", () =>
+			initInactiveAccountsJob(),
+		);
+		await runStartupStep("initCloudServerCrons", async () => {
+			const { initCloudServerCrons } = await import(
+				"@/server/utils/cloud-server-billing"
+			);
+			initCloudServerCrons();
+		});
+	}
+	if (!IS_CLOUD) {
+		await runStartupStep("startDeploymentWorker", async () => {
+			console.log("Starting Deployment Worker");
+			const { startDeploymentWorker } = await import(
+				"@/server/queues/queueSetup"
+			);
+			await startDeploymentWorker();
+		});
+	}
+
+	if (isProd && !IS_CLOUD) {
+		// Sent after all awaited startup steps finish so the failure list is complete.
+		notifyInBackground("restart", () =>
+			sendDokployRestartNotifications(getFailedStartupSteps()),
+		);
 	}
 };
 
-const started = app.prepare().then(async () => {
-	try {
-		console.log("Running DokployVersion: ", packageInfo.version);
-		const server = http.createServer((req, res) => {
-			auditHttpRequest(req, res);
-			if (isApplicationEnvUpsertRequest(req)) {
-				void handleApplicationEnvUpsertRequest(req, res);
-				return;
-			}
-
-			handle(req, res);
-		});
-
-		// WEBSOCKET
-		setupDrawerLogsWebSocketServer(server);
-		setupDeploymentLogsWebSocketServer(server);
-		setupDockerContainerLogsWebSocketServer(server);
-		setupDockerContainerTerminalWebSocketServer(server);
-		setupTerminalWebSocketServer(server);
-		setupSandboxExecWebSocketServer(server);
-		if (!IS_CLOUD) {
-			setupDockerStatsMonitoringSocketServer(server);
-		}
-		closeUnknownUpgradePaths(server, { dev });
-
-		if (process.env.NODE_ENV === "production" && !IS_CLOUD) {
-			// Run before listening so newly accepted deployments are never cancelled as stale.
-			await runStartupStep("initCancelDeployments", () =>
-				initCancelDeployments(),
-			);
-		}
-
-		server.on("error", (error) => {
-			console.error("Dokploy server error", error);
-			process.exit(1);
-		});
-		server.listen(PORT, HOST);
-		console.log(`Server Started on: http://${HOST}:${PORT}`);
-		if (process.env.NODE_ENV === "production" && !IS_CLOUD) {
-			await runStartupStep("createDefaultMiddlewares", () =>
-				createDefaultMiddlewares(),
-			);
-			await runStartupStep("createDefaultProbeShield", () =>
-				createDefaultProbeShield(),
-			);
-			await runStartupStep("initializeNetwork", () => initializeNetwork());
-			await runStartupStep("restoreInterruptedTraefik", () =>
-				restoreInterruptedTraefikOnStartup(),
-			);
-			await runStartupStep("startTraefikAfterFailedBoot", () =>
-				startTraefikAfterFailedBoot(),
-			);
-			await runStartupStep("reloadTraefikDynamicConfig", () =>
-				reloadTraefikDynamicConfig(),
-			);
-			void runStartupStep("keepTraefikServiceConnected", () =>
-				keepTraefikServiceConnected(),
-			);
-			await runStartupStep("initPanelDockerCleanupCron", () =>
-				initPanelDockerCleanupCron(),
-			);
-			await runStartupStep("initServerDockerCleanupCrons", () =>
-				initServerDockerCleanupCrons(),
-			);
-			await runStartupStep("initDatabaseBackupCrons", () =>
-				initDatabaseBackupCrons(),
-			);
-			await runStartupStep("initLogCleanupCron", () => initLogCleanupCron());
-			await runStartupStep("initSchedules", () => initSchedules());
-			await runStartupStep("initVolumeBackupsCronJobs", () =>
-				initVolumeBackupsCronJobs(),
-			);
-			await runStartupStep("encryptStoredNotificationSecrets", () =>
-				encryptStoredNotificationSecrets(),
-			);
-			await runStartupStep("encryptionCheck", () => runEncryptionCheck());
-			void runStartupStep("cleanupOldDokployImages", () =>
-				cleanupOldDokployImages(),
-			);
-			await runStartupStep("startDiskHistorySampler", () =>
-				startDiskHistorySampler(),
-			);
-			void runStartupStep("warnAboutInterruptedTraefikDeletion", () =>
-				warnAboutInterruptedTraefikDeletion(),
-			);
-		}
-		await runStartupStep("initEnterpriseBackupCronJobs", () =>
-			initEnterpriseBackupCronJobs(),
-		);
-		if (IS_CLOUD) {
-			await runStartupStep("initOnboardingEmailJobs", () =>
-				initOnboardingEmailJobs(),
-			);
-			await runStartupStep("initInactiveAccountsJob", () =>
-				initInactiveAccountsJob(),
-			);
-			await runStartupStep("initCloudServerCrons", async () => {
-				const { initCloudServerCrons } = await import(
-					"./utils/cloud-server-billing"
-				);
-				initCloudServerCrons();
-			});
-		}
-
-		if (!IS_CLOUD) {
-			await runStartupStep("startDeploymentWorker", async () => {
-				console.log("Starting Deployment Worker");
-				const { startDeploymentWorker } = await import("./queues/queueSetup");
-				await startDeploymentWorker();
-			});
-		}
-
-		if (process.env.NODE_ENV === "production" && !IS_CLOUD) {
-			// Sent after all awaited startup steps finish so the failure list is complete.
-			notifyInBackground("restart", () =>
-				sendDokployRestartNotifications(getFailedStartupSteps()),
-			);
-		}
-	} catch (e) {
-		console.error("Main Server Error", e);
-	}
+process.on("unhandledRejection", (reason) => {
+	console.error("Unhandled rejection", reason);
 });
 
-started.catch((error) => {
+process.on("uncaughtException", (error) => {
+	console.error("Uncaught exception", error);
+});
+
+main().catch((error) => {
 	console.error("Failed to start the Dokploy server", error);
 	process.exit(1);
 });

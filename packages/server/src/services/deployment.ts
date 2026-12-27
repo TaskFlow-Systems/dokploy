@@ -24,9 +24,11 @@ import {
 	toDeployFreezeState,
 } from "@dokploy/server/utils/deployments/deploy-freeze-shared";
 import { getDeploymentLogServerId } from "@dokploy/server/utils/deployments/log-server";
+import { encodeBase64 } from "@dokploy/server/utils/docker/utils";
 import { removeDirectoryIfExistsContent } from "@dokploy/server/utils/filesystem/directory";
 import { quoteShellArg } from "@dokploy/server/utils/filesystem/safe-path";
 import {
+	ExecError,
 	execAsync,
 	execAsyncRemote,
 } from "@dokploy/server/utils/process/execAsync";
@@ -78,7 +80,7 @@ export async function resolveServicePath(
 				return { href: null, label: "Application" };
 			}
 			return {
-				href: `/dashboard/project/${app.environment.project.projectId}/environment/${app.environment.environmentId}/services/application/${app.applicationId}`,
+				href: `/project/${app.environment.project.projectId}?environmentId=${app.environment.environmentId}&service=${app.applicationId}`,
 				label: "Application",
 			};
 		}
@@ -88,7 +90,7 @@ export async function resolveServicePath(
 				return { href: null, label: "Compose" };
 			}
 			return {
-				href: `/dashboard/project/${comp.environment.project.projectId}/environment/${comp.environment.environmentId}/services/compose/${comp.composeId}`,
+				href: `/project/${comp.environment.project.projectId}?environmentId=${comp.environment.environmentId}&service=${comp.composeId}`,
 				label: "Compose",
 			};
 		}
@@ -577,7 +579,7 @@ export const createDeploymentPreview = async (
 			await fsPromises.mkdir(path.join(LOGS_PATH, appName), {
 				recursive: true,
 			});
-			await fsPromises.writeFile(logFilePath, "Initializing deployment");
+			await fsPromises.writeFile(logFilePath, "Initializing deployment\n");
 		}
 
 		const deploymentCreate = await db
@@ -1358,6 +1360,43 @@ export const updateDeploymentStatus = async (
 	return application;
 };
 
+export const writeDeploymentErrorLog = async (
+	deployment: Pick<Deployment, "deploymentId" | "logPath">,
+	serverId: string | null | undefined,
+	error: unknown,
+) => {
+	const message = error instanceof Error ? error.message : String(error);
+	let command = "";
+	if (!(error instanceof ExecError)) {
+		command += `echo "${encodeBase64(message)}" | base64 -d >> "${deployment.logPath}";`;
+	}
+
+	command += `echo "\nError occurred ❌, check the logs for details." >> ${deployment.logPath};`;
+	try {
+		if (serverId) {
+			await execAsyncRemote(serverId, command);
+		} else {
+			await execAsync(command);
+		}
+	} catch (logError) {
+		console.error("Failed to write the deployment error log", logError);
+		await updateDeployment(deployment.deploymentId, { errorMessage: message });
+	}
+};
+
+export const appendDeploymentLog = async (
+	deployment: Pick<Deployment, "logPath">,
+	serverId: string | null | undefined,
+	lines: string[],
+) => {
+	if (lines.length === 0) return;
+	const command = `echo "${encodeBase64(`${lines.join("\n")}\n`)}" | base64 -d >> "${deployment.logPath}";`;
+	if (serverId) {
+		await execAsyncRemote(serverId, command);
+	} else {
+		await execAsync(command);
+	}
+};
 export const createServerDeployment = async (
 	deployment: Omit<
 		z.infer<typeof apiCreateDeploymentServer>,

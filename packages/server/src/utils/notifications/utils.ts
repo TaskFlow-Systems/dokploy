@@ -15,8 +15,6 @@ import type {
 import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { providerEgressFetch } from "@dokploy/server/services/logs-and-metrics/provider-fetch";
 import { Agent, fetch as undiciFetch } from "@dokploy/server/utils/undici";
-import nodemailer from "nodemailer";
-import { Resend } from "resend";
 import {
 	assertNotificationBaseUrlAllowed,
 	assertNotificationHttpUrlAllowed,
@@ -40,6 +38,7 @@ export const sendEmailNotification = async (
 			toAddresses,
 		} = connection;
 		const smtpTarget = await resolveNotificationSmtpTarget(smtpServer);
+		const { default: nodemailer } = await import("nodemailer");
 		const transporter = nodemailer.createTransport({
 			host: smtpTarget.host,
 			port: smtpPort,
@@ -72,6 +71,7 @@ export const sendResendNotification = async (
 ) => {
 	assertDecrypted(connection.apiKey, "Resend API key");
 	try {
+		const { Resend } = await import("resend");
 		const client = new Resend(connection.apiKey);
 
 		const result = await client.emails.send({

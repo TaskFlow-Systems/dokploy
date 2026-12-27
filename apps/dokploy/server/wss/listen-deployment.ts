@@ -7,11 +7,13 @@ import {
 	IS_CLOUD,
 	validateRequest,
 } from "@dokploy/server";
+import { IS_DEMO } from "@dokploy/server/constants";
 import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { checkDeploymentLogOwnerAccess } from "@dokploy/server/services/deployment-log-access";
 import { checkPermission } from "@dokploy/server/services/permission";
 import { getDeploymentLogServerId } from "@dokploy/server/utils/deployments/log-server";
 import { encodeBase64 } from "@dokploy/server/utils/docker/utils";
+import { SSH_KEEPALIVE } from "@dokploy/server/utils/process/ssh-keepalive";
 import { resolveServerDestinationHost } from "@dokploy/server/utils/servers/destination";
 import {
 	type DeploymentLogPathRoot,
@@ -19,10 +21,11 @@ import {
 } from "@dokploy/server/wss/utils";
 import { Client } from "ssh2";
 import { WebSocketServer } from "ws";
+import { hideServerDetailsInSocket } from "@/server/api/utils/demo-privacy";
 import { rejectApiKeySession } from "./api-key";
 import { onWebSocketConnection, readUpgradePathname } from "./connection";
 import { verifyWebSocketOrigin } from "./origin";
-import { hasPlanOverWss } from "./plan";
+import { hasPlanOverWss, isSignInBlockedOverWss } from "./plan";
 import { auditWssConnection } from "./utils";
 
 const getDeploymentLogPathRoot = (
@@ -102,10 +105,6 @@ export const setupDeploymentLogsWebSocketServer = (
 
 	server.on("upgrade", (req, socket, head) => {
 		const pathname = readUpgradePathname(req, socket);
-
-		if (pathname === "/_next/webpack-hmr") {
-			return;
-		}
 		if (pathname === "/listen-deployment") {
 			wssTerm.handleUpgrade(req, socket, head, function done(ws) {
 				wssTerm.emit("connection", ws, req);
@@ -114,6 +113,7 @@ export const setupDeploymentLogsWebSocketServer = (
 	});
 
 	onWebSocketConnection(wssTerm, async (ws, req) => {
+		if (IS_DEMO) await hideServerDetailsInSocket(ws);
 		const url = new URL(req.url || "", `http://${req.headers.host}`);
 		const logPath = url.searchParams.get("logPath");
 		const deploymentId = url.searchParams.get("deploymentId");
@@ -121,6 +121,10 @@ export const setupDeploymentLogsWebSocketServer = (
 		auditWssConnection(ws, req, { user, session });
 		if (!(await hasPlanOverWss(user, session))) {
 			ws.close(4003, "Subscribe to a plan to use Dokploy");
+			return;
+		}
+		if (isSignInBlockedOverWss(session)) {
+			ws.close(4003, "This organization requires a stronger sign-in method");
 			return;
 		}
 
@@ -279,6 +283,7 @@ export const setupDeploymentLogsWebSocketServer = (
 						port: server.port,
 						username: server.username,
 						privateKey,
+						...SSH_KEEPALIVE,
 					});
 
 				ws.on("close", () => {

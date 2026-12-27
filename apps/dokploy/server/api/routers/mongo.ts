@@ -1,4 +1,5 @@
 import {
+	assertResourceLimitsWrite,
 	checkPortInUse,
 	createMongo,
 	createMount,
@@ -26,6 +27,7 @@ import {
 	assertNoTraefikLabels,
 	checkEnvironmentAccess,
 	checkServiceAccess,
+	checkServiceCreationAccess,
 	checkServicePermissionAndAccess,
 	findMemberByUserId,
 } from "@dokploy/server/services/permission";
@@ -83,7 +85,7 @@ export const mongoRouter = createTRPCRouter({
 				);
 				const project = environment.project;
 
-				await checkServiceAccess(ctx, project.projectId, "create");
+				await checkServiceCreationAccess(ctx, environment);
 
 				const webServerSettings = await getWebServerSettings();
 				if (
@@ -448,6 +450,7 @@ export const mongoRouter = createTRPCRouter({
 				findMongoById(mongoId),
 			);
 			const currentMongo = await findMongoById(mongoId);
+			await assertResourceLimitsWrite(ctx, "mongo", currentMongo, rest);
 			const service = await updateMongoById(
 				mongoId,
 				preserveSecretPlaceholderFields(rest, currentMongo, [

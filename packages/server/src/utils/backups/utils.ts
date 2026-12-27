@@ -1,5 +1,6 @@
 import { createCipheriv, randomBytes } from "node:crypto";
 import { appendFile } from "node:fs/promises";
+import { IS_CLOUD } from "@dokploy/server/constants";
 import { assertRcloneAdditionalFlagsAllowed } from "@dokploy/server/db/validations/destination";
 import { isEncrypted } from "@dokploy/server/lib/encryption";
 import { logger } from "@dokploy/server/lib/logger";
@@ -8,6 +9,7 @@ import {
 	findBackupById,
 } from "@dokploy/server/services/backup";
 import type { Destination } from "@dokploy/server/services/destination";
+import { getWebServerSettings } from "@dokploy/server/services/web-server-settings";
 import { guardScheduledRun } from "@dokploy/server/utils/crons/guard";
 import {
 	assertDestinationEndpointAllowed,
@@ -146,6 +148,9 @@ export const getBackupFileName = (
 ) =>
 	`${[fixedPrefix, customName, getBackupTimestamp()].filter(Boolean).join("-")}.${extension}`;
 
+export const getBackupShortId = (appName: string) =>
+	appName.slice(appName.lastIndexOf("-") + 1);
+
 // files start with the backup's appName; older ones only with the timestamp or custom name
 export const getBackupFilesInclude = (backup: BackupSchedule) => {
 	if (backup.databaseType === "web-server")
@@ -176,32 +181,79 @@ export type RcloneS3Destination = Pick<
 	| "provider"
 	| "additionalFlags"
 	| "bucket"
->;
+> & { organizationId?: string | null };
+
+export interface S3CredentialsOptions {
+	serverId?: string | null;
+	hostEnvAuthOrganizationId?: string | null;
+}
+
+export const getS3CredentialsOptions = async (
+	serverId?: string | null,
+): Promise<S3CredentialsOptions> => {
+	if (IS_CLOUD || serverId?.trim()) {
+		return { serverId };
+	}
+	const settings = await getWebServerSettings();
+	return {
+		serverId,
+		hostEnvAuthOrganizationId: settings?.s3EnvAuthOrganizationId ?? null,
+	};
+};
 
 const RCLONE_S3_REMOTE_NAME = "dokploys3";
 
-export const getS3CredentialArgs = (destination: RcloneS3Destination) => {
+export const getS3CredentialArgs = (
+	destination: RcloneS3Destination,
+	options?: S3CredentialsOptions,
+) => {
 	const { accessKey, secretAccessKey, region, endpoint, provider } =
 		destination;
+	const hasAccessKey = Boolean(accessKey?.trim());
+	const hasSecretAccessKey = Boolean(secretAccessKey?.trim());
+	if (hasAccessKey !== hasSecretAccessKey) {
+		throw new Error(
+			"Both Access Key ID and Secret Access Key must be provided together, or both left empty to use IAM role / environment credentials",
+		);
+	}
 	const normalizedEndpoint = normalizeDestinationEndpointUrl(endpoint, {
 		fieldName: "S3 endpoint",
 	});
-	const rcloneArgs = [
-		"--s3-access-key-id",
-		accessKey,
-		"--s3-secret-access-key",
-		secretAccessKey,
+	const rcloneArgs: string[] = [];
+	if (provider) {
+		rcloneArgs.push("--s3-provider", provider);
+	}
+	if (hasAccessKey && hasSecretAccessKey) {
+		rcloneArgs.push(
+			"--s3-access-key-id",
+			accessKey,
+			"--s3-secret-access-key",
+			secretAccessKey,
+		);
+	} else {
+		if (IS_CLOUD) {
+			throw new Error(
+				"IAM role / environment authentication is not supported on Dokploy Cloud",
+			);
+		}
+		const allowedOnHost =
+			!!destination.organizationId &&
+			destination.organizationId === options?.hostEnvAuthOrganizationId;
+		if (!options?.serverId?.trim() && !allowedOnHost) {
+			throw new Error(
+				"IAM role / environment authentication on the Dokploy server must be enabled by the instance owner in S3 Destinations settings",
+			);
+		}
+		rcloneArgs.push("--s3-env-auth=true");
+	}
+	rcloneArgs.push(
 		"--s3-region",
 		region,
 		"--s3-endpoint",
 		normalizedEndpoint,
 		"--s3-no-check-bucket",
 		"--s3-force-path-style",
-	];
-
-	if (provider) {
-		rcloneArgs.unshift("--s3-provider", provider);
-	}
+	);
 
 	if (destination.additionalFlags?.length) {
 		assertRcloneAdditionalFlagsAllowed(destination.additionalFlags);
@@ -211,8 +263,13 @@ export const getS3CredentialArgs = (destination: RcloneS3Destination) => {
 	return rcloneArgs;
 };
 
-export const getS3Credentials = (destination: RcloneS3Destination) =>
-	getS3CredentialArgs(destination).map((arg) => quoteShellArgument(arg));
+export const getS3Credentials = (
+	destination: RcloneS3Destination,
+	options?: S3CredentialsOptions,
+) =>
+	getS3CredentialArgs(destination, options).map((arg) =>
+		quoteShellArgument(arg),
+	);
 
 export const getRcloneS3Destination = (
 	destination: Pick<RcloneS3Destination, "bucket">,

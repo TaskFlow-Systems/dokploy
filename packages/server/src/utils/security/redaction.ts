@@ -100,6 +100,12 @@ const redactNestedServerSecrets = <T>(server: T): T => {
 		}
 		redacted.metricsConfig = metricsConfig;
 	}
+	if (redacted.agentConfig && typeof redacted.agentConfig === "object") {
+		redacted.agentConfig = redactSecretFields(
+			redacted.agentConfig as SecretRecord,
+			["token"],
+		);
+	}
 	if (redacted.sshKey && typeof redacted.sshKey === "object") {
 		redacted.sshKey = redactSecretFields(redacted.sshKey as SecretRecord, [
 			"privateKey",

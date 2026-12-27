@@ -22,11 +22,15 @@ import { mysql } from "./mysql";
 import { network } from "./network";
 import { postgres } from "./postgres";
 import { redis } from "./redis";
+import { resourceLimitProfile } from "./resource-limit-profile";
 import { sandboxes } from "./sandbox";
 import { schedules } from "./schedule";
 import {
+	type AgentConfig,
+	agentConfigSchema,
 	buildTimeoutMinutesSchema,
 	DEFAULT_BUILD_TIMEOUT_MINUTES,
+	defaultAgentConfig,
 } from "./shared";
 import { sshKeys } from "./ssh-key";
 import { generateAppName } from "./utils";
@@ -39,6 +43,7 @@ export const server = pgTable("server", {
 		.primaryKey()
 		.$defaultFn(() => nanoid()),
 	name: text("name").notNull(),
+	// legacy-v032-drop-in-pr2c
 	description: text("description"),
 	ipAddress: text("ipAddress").notNull(),
 	port: integer("port").notNull(),
@@ -65,6 +70,7 @@ export const server = pgTable("server", {
 	sshKeyId: text("sshKeyId").references(() => sshKeys.sshKeyId, {
 		onDelete: "set null",
 	}),
+	// legacy-v032-drop-in-pr2c
 	metricsConfig: jsonb("metricsConfig")
 		.$type<{
 			server: {
@@ -111,6 +117,14 @@ export const server = pgTable("server", {
 				},
 			},
 		}),
+	agentConfig: jsonb("agentConfig")
+		.$type<AgentConfig>()
+		.notNull()
+		.default(defaultAgentConfig),
+	resourceLimitProfileId: text("resourceLimitProfileId").references(
+		() => resourceLimitProfile.resourceLimitProfileId,
+		{ onDelete: "set null" },
+	),
 });
 
 export const serverRelations = relations(server, ({ one, many }) => ({
@@ -145,6 +159,10 @@ export const serverRelations = relations(server, ({ one, many }) => ({
 		references: [organization.id],
 	}),
 	schedules: many(schedules),
+	resourceLimitProfile: one(resourceLimitProfile, {
+		fields: [server.resourceLimitProfileId],
+		references: [resourceLimitProfile.resourceLimitProfileId],
+	}),
 }));
 
 const createSchema = createInsertSchema(server, {
@@ -157,7 +175,6 @@ const createSchema = createInsertSchema(server, {
 export const apiCreateServer = createSchema
 	.pick({
 		name: true,
-		description: true,
 		ipAddress: true,
 		port: true,
 		username: true,
@@ -172,7 +189,6 @@ export const apiCreateServer = createSchema
 
 export const apiGenerateConnectCommand = z.object({
 	name: z.string().trim().min(1).max(100),
-	description: z.string().max(200).optional(),
 	serverType: z.enum(["deploy", "build"]).default("deploy"),
 	enableDockerCleanup: z.boolean().default(true),
 	onboarding: z.boolean().default(false),
@@ -191,7 +207,6 @@ export const apiRemoveServer = createSchema
 export const apiUpdateServer = createSchema
 	.pick({
 		name: true,
-		description: true,
 		serverId: true,
 		ipAddress: true,
 		port: true,
@@ -224,27 +239,9 @@ export const apiUpdateServerMonitoring = createSchema
 	})
 	.required()
 	.extend({
-		metricsConfig: z
-			.object({
-				server: z.object({
-					refreshRate: z.number().min(2),
-					port: z.number().min(1),
-					token: z.string(),
-					urlCallback: z.string().url(),
-					retentionDays: z.number().min(1),
-					cronJob: z.string().min(1),
-					thresholds: z.object({
-						cpu: z.number().min(0),
-						memory: z.number().min(0),
-					}),
-				}),
-				containers: z.object({
-					refreshRate: z.number().min(2),
-					services: z.object({
-						include: z.array(z.string()).optional(),
-						exclude: z.array(z.string()).optional(),
-					}),
-				}),
-			})
-			.required(),
+		agentConfig: agentConfigSchema.optional(),
 	});
+
+export const apiFindServerAgentConfig = z.object({
+	serverId: z.string().min(1),
+});

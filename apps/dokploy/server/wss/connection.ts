@@ -51,9 +51,14 @@ export const closeUnknownUpgradePaths = (
 		if (pathname === null || servedUpgradePaths.has(pathname)) {
 			return;
 		}
-		// Next serves its hot reload socket from a listener of its own, and the
-		// path changes between its versions.
-		if (dev && pathname.startsWith("/_next/")) {
+		// Vite serves its hot reload socket in dev; allow Vite HMR upgrades without
+		// leaving unrelated unknown paths open.
+		const wsProtocol = req.headers["sec-websocket-protocol"] ?? "";
+		const isViteHmr =
+			pathname.startsWith("/@vite/") ||
+			pathname.startsWith("/__vite") ||
+			(typeof wsProtocol === "string" && wsProtocol.includes("vite-hmr"));
+		if (dev && isViteHmr) {
 			return;
 		}
 		// Node removes its own error listener on upgrade, so a client resetting

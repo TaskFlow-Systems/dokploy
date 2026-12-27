@@ -289,6 +289,30 @@ const normalizeUpdateMountInput = async (
 	};
 };
 
+// The duplicate gets a new appName, but a volume named after the old one (a
+// database's default `<appName>-data`, for example) would still point both
+// services at the same data. Other volumes keep their name: sharing them may be intended.
+export const renameVolumeForDuplicate = <
+	T extends { type: string; volumeName: string | null },
+>(
+	mount: T,
+	oldAppName: string,
+	newAppName: string,
+): T => {
+	const { type, volumeName } = mount;
+	if (
+		type !== "volume" ||
+		!volumeName ||
+		(volumeName !== oldAppName && !volumeName.startsWith(`${oldAppName}-`))
+	) {
+		return mount;
+	}
+	return {
+		...mount,
+		volumeName: `${newAppName}${volumeName.slice(oldAppName.length)}`,
+	};
+};
+
 export const createMount = async (input: z.infer<typeof apiCreateMount>) => {
 	try {
 		const normalizedInput = await normalizeCreateMountInput(input);

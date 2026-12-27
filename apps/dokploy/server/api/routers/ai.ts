@@ -26,7 +26,7 @@ import { providerEgressFetch } from "@dokploy/server/services/logs-and-metrics/p
 import {
 	addNewService,
 	checkPermission,
-	checkServiceAccess,
+	checkServiceCreationAccess,
 	getDomainRestriction,
 	hasPermission,
 	isDomainAllowed,
@@ -42,7 +42,6 @@ import {
 import { redactAiSettingsSecrets } from "@dokploy/server/utils/security/redaction";
 import { scrubSecretText } from "@dokploy/server/utils/security/secret-scrub";
 import { TRPCError } from "@trpc/server";
-import { generateText } from "ai";
 import { z } from "zod";
 import { slugify } from "@/lib/slug";
 import {
@@ -310,10 +309,16 @@ export const aiRouter = createTRPCRouter({
 	saveCustomProviders: adminProcedure
 		.input(apiSaveAiCustomProviders)
 		.mutation(async ({ ctx, input }) => {
-			return await saveCustomAiProviders(
+			const result = await saveCustomAiProviders(
 				ctx.session.activeOrganizationId,
 				input.providers,
 			);
+			await audit(ctx, {
+				action: "update",
+				resourceType: "ai",
+				metadata: { type: "customProviders" },
+			});
+			return result;
 		}),
 
 	getEnabledProviders: withPermission("ai", "read").query(async ({ ctx }) => {
@@ -347,7 +352,8 @@ export const aiRouter = createTRPCRouter({
 				}
 
 				const apiUrl = await assertAIProviderApiUrlAllowed(aiSettings.apiUrl);
-				const provider = selectAIProvider({ ...aiSettings, apiUrl });
+				const provider = await selectAIProvider({ ...aiSettings, apiUrl });
+				const { generateText } = await import("ai");
 				const model = provider(aiSettings.model);
 
 				const contextLabel =
@@ -395,7 +401,8 @@ ${logs}`,
 			try {
 				const apiUrl = await assertAIProviderApiUrlAllowed(input.apiUrl);
 				const apiKey = await resolveInputApiKey(input, ctx);
-				const provider = selectAIProvider({
+				const { generateText } = await import("ai");
+				const provider = await selectAIProvider({
 					apiUrl,
 					apiKey,
 				});
@@ -453,7 +460,7 @@ ${logs}`,
 				ctx,
 				input.environmentId,
 			);
-			await checkServiceAccess(ctx, environment.projectId, "create");
+			await checkServiceCreationAccess(ctx, environment);
 
 			if (input.domains?.length) {
 				await checkPermission(ctx, { domain: ["create"] });

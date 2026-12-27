@@ -69,6 +69,7 @@ export const runComposeBackup = async (
 				databaseType: getDatabaseType(databaseType),
 				type: "success",
 				organizationId: project.organizationId,
+				projectId: project.projectId,
 				databaseName: backup.database,
 			}),
 		);
@@ -85,6 +86,7 @@ export const runComposeBackup = async (
 				// @ts-expect-error
 				errorMessage: error?.message || "Error message not provided",
 				organizationId: project.organizationId,
+				projectId: project.projectId,
 				databaseName: backup.database,
 			}),
 		);
