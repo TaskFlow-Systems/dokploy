@@ -23,47 +23,37 @@ RUN echo "Debian updates of ${DEBIAN_UPDATES_DAY:-the build day}" \
     && ln -sf "$BUN_INSTALL/bin/bun" "$BUN_INSTALL/bin/bunx" \
     && npm install -g node-gyp@13.1.0
 
-FROM base AS build
-COPY . /usr/src/app
+FROM base AS deps
+RUN apt-get update && apt-get install -y python3 make g++ git python3-pip pkg-config libsecret-1-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /usr/src/app
 
-RUN apt-get update && apt-get install -y python3 make g++ git python3-pip pkg-config libsecret-1-dev && rm -rf /var/lib/apt/lists/*
+COPY package.json bun.lock ./
+COPY patches ./patches
+COPY apps/api/package.json ./apps/api/package.json
+COPY apps/dokploy/package.json ./apps/dokploy/package.json
+COPY apps/schedules/package.json ./apps/schedules/package.json
+COPY packages/server/package.json ./packages/server/package.json
 
+FROM deps AS prod-deps
+RUN --mount=type=cache,id=bun,target=/root/.bun/install/cache \
+    bun install --production --frozen-lockfile --filter dokploy --linker hoisted \
+    && rm -f node_modules/dokploy node_modules/@dokploy/api node_modules/@dokploy/schedules node_modules/@dokploy/server \
+    && rm -rf node_modules/typescript node_modules/@typescript node_modules/.bin/tsc \
+    && rm -rf node_modules/node-pty/prebuilds \
+    && find node_modules -type f \( -name "*.d.ts" -o -name "*.d.mts" -o -name "*.d.cts" -o -name "*.map" -o -name "*.md" \) -delete
+
+FROM deps AS build
 # Install dependencies
 RUN --mount=type=cache,id=bun,target=/root/.bun/install/cache bun install --frozen-lockfile
 
-
-# Deploy only the dokploy app
-# ARG NEXT_PUBLIC_UMAMI_HOST
-# ENV NEXT_PUBLIC_UMAMI_HOST=$NEXT_PUBLIC_UMAMI_HOST
-
-# ARG NEXT_PUBLIC_UMAMI_WEBSITE_ID
-# ENV NEXT_PUBLIC_UMAMI_WEBSITE_ID=$NEXT_PUBLIC_UMAMI_WEBSITE_ID
+COPY . /usr/src/app
 
 ARG NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
 ENV NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=$NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
 
 ENV NODE_ENV=production
-RUN bun run --filter './packages/server' build
-RUN bun run --filter './apps/dokploy' build
-
-RUN bun install --production --frozen-lockfile --linker hoisted
-
-RUN mkdir -p /prod/dokploy \
-    && cp -R /usr/src/app/apps/dokploy/package.json /prod/dokploy/package.json \
-    && cp -R /usr/src/app/apps/dokploy/next.config.mjs /prod/dokploy/next.config.mjs \
-    && cp -R /usr/src/app/apps/dokploy/public /prod/dokploy/public \
-    && cp -R /usr/src/app/apps/dokploy/drizzle /prod/dokploy/drizzle \
-    && cp -R /usr/src/app/apps/dokploy/components.json /prod/dokploy/components.json \
-    && cp -R /usr/src/app/node_modules /prod/dokploy/node_modules \
-    && mkdir -p /prod/dokploy/packages \
-    && cp -R /usr/src/app/packages/server /prod/dokploy/packages/server \
-    && rm -f /prod/dokploy/node_modules/dokploy \
-    && rm -f /prod/dokploy/node_modules/@dokploy/api \
-    && rm -f /prod/dokploy/node_modules/@dokploy/schedules
-
-RUN cp -R /usr/src/app/apps/dokploy/.next /prod/dokploy/.next
-RUN cp -R /usr/src/app/apps/dokploy/dist /prod/dokploy/dist
+RUN bun run --filter './apps/dokploy' build \
+    && find apps/dokploy/dist-server -name "*.map" -delete
 
 FROM base AS dokploy
 WORKDIR /app
@@ -71,19 +61,14 @@ WORKDIR /app
 # Set production
 ENV NODE_ENV=production
 
-RUN apt-get update && apt-get install -y curl unzip apache2-utils && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends curl unzip apache2-utils && rm -rf /var/lib/apt/lists/*
 
 # Copy only the necessary files
-COPY --from=build /prod/dokploy/.next ./.next
-COPY --from=build /prod/dokploy/dist ./dist
-COPY --from=build /prod/dokploy/next.config.mjs ./next.config.mjs
-COPY --from=build /prod/dokploy/public ./public
-COPY --from=build /prod/dokploy/package.json ./package.json
-COPY --from=build /prod/dokploy/drizzle ./drizzle
-COPY --from=build /prod/dokploy/components.json ./components.json
-COPY --from=build /prod/dokploy/node_modules ./node_modules
-COPY --from=build /prod/dokploy/packages ./packages
-
+COPY --from=build /usr/src/app/apps/dokploy/dist ./dist
+COPY --from=build /usr/src/app/apps/dokploy/dist-server ./dist-server
+COPY --from=build /usr/src/app/apps/dokploy/package.json ./package.json
+COPY --from=build /usr/src/app/apps/dokploy/drizzle ./drizzle
+COPY --from=prod-deps /usr/src/app/node_modules ./node_modules
 
 # Install RCLONE
 RUN curl https://rclone.org/install.sh | bash
