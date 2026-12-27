@@ -138,7 +138,7 @@ vi.mock("@dokploy/server/utils/url/network", () => ({
 	fetchWithPublicEgress: vi.fn(),
 }));
 
-vi.mock("@/pages/api/stripe/webhook", () => ({
+vi.mock("@/server/routes/stripe/webhook", () => ({
 	updateServersBasedOnQuantity: mocks.updateServersBasedOnQuantity,
 }));
 

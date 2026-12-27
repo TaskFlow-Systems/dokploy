@@ -226,7 +226,7 @@ describe("version files", () => {
 
 describe("application Railpack picker", () => {
 	const picker = read(
-		"apps/dokploy/components/dashboard/application/build/show.tsx",
+		"apps/dokploy/src/components/dashboard/application/build/show.tsx",
 	);
 
 	it("defaults new applications to the pinned Railpack", () => {

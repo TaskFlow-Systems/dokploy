@@ -14,6 +14,7 @@ export default defineConfig({
 		exclude: [
 			"**/node_modules/**",
 			"**/dist/**",
+			"**/dist-server/**",
 			"**/.docker/**",
 			...(onlyRealTests ? [] : [realTests]),
 		],

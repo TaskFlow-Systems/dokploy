@@ -1,5 +1,5 @@
-import type { NextApiRequest, NextApiResponse } from "next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createNodeRequest, createNodeResponse } from "../utils/node-http";
 
 const serverMocks = vi.hoisted(() => ({
 	checkUserRepositoryPermissions: vi.fn(),
@@ -58,7 +58,8 @@ vi.mock("@octokit/webhooks", () => ({
 	},
 }));
 
-vi.mock("drizzle-orm", () => ({
+vi.mock("drizzle-orm", async (importOriginal) => ({
+	...(await importOriginal<typeof import("drizzle-orm")>()),
 	and: vi.fn((...conditions) => ({ conditions })),
 	eq: vi.fn((left, right) => ({ left, right })),
 }));
@@ -108,30 +109,22 @@ vi.mock("@dokploy/server/services/deployment-freeze", () => ({
 	recordSkippedEffectiveDeploymentFreeze: vi.fn(async () => undefined),
 }));
 
-vi.mock("../../pages/api/deploy/[refreshToken]", () => ({
+vi.mock("../../server/routes/deploy/refresh-token", () => ({
 	extractCommitMessage: vi.fn(() => "Preview Deployment"),
 	extractHash: vi.fn(() => "sha-preview"),
 	logWebhookError: vi.fn(),
 }));
 
 const { default: githubDeployHandler } = await import(
-	"../../pages/api/deploy/github"
+	"../../server/routes/deploy/github"
 );
 
-const createResponse = () => {
-	const response = {
-		json: vi.fn(),
-		status: vi.fn(),
-	};
-	response.status.mockReturnValue(response);
-	return response as unknown as NextApiResponse & {
-		json: ReturnType<typeof vi.fn>;
-		status: ReturnType<typeof vi.fn>;
-	};
-};
+const createResponse = createNodeResponse;
 
 const createPullRequestRequest = () =>
-	({
+	createNodeRequest({
+		method: "POST",
+		url: "/api/deploy/github",
 		headers: {
 			"x-github-event": "pull_request",
 			"x-hub-signature-256": "sha256=signature",
@@ -165,7 +158,7 @@ const createPullRequestRequest = () =>
 				labels: [],
 			},
 		},
-	}) as unknown as NextApiRequest;
+	}) as unknown as Parameters<typeof githubDeployHandler>[0];
 
 describe("GitHub preview webhook collaborator boundary", () => {
 	beforeEach(() => {

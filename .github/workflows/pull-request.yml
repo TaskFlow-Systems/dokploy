@@ -136,7 +136,7 @@ jobs:
       - run: bun run build
         if: matrix.part == 'build'
         env:
-          # The fork's db module throws without a password in production, and the Next build imports it.
+          # The fork's db module throws without a password in production, and the build imports it.
           POSTGRES_PASSWORD: build-time-postgres-password
       # A table or column in the schema without a migration builds and passes
       # every test, then fails on the panel's database: #201 shipped

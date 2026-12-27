@@ -29,7 +29,6 @@ import {
 	toOverviewDeployFreeze,
 } from "@dokploy/server/utils/deployments/deploy-freeze-shared";
 import { TRPCError } from "@trpc/server";
-import type { NextApiRequest, NextApiResponse } from "next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TEST_SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -394,6 +393,13 @@ vi.mock("@dokploy/server", async (importOriginal) => {
 		findEnvironmentsByProjectId: vi.fn(async () => [state.environmentEntity]),
 		findPreviewDeploymentByApplicationId:
 			mocks.findPreviewDeploymentByApplicationId,
+		findPreviewDeploymentById: vi.fn(async (id: string) => ({
+			previewDeploymentId: id,
+			applicationId: "app-1",
+			branch: "feat",
+			imageTag: null,
+			application: { serverId: null },
+		})),
 		findPreviewDeploymentsByPullRequestIdForGithub:
 			mocks.findPreviewDeploymentsByPullRequestIdForGithub,
 		finalizeDeploymentOperation: mocks.finalizeDeploymentOperation,
@@ -446,20 +452,24 @@ vi.mock("@/server/utils/deploy", () => ({
 	deploy: mocks.cloudDeploy,
 }));
 
+import { createNodeRequest, createNodeResponse } from "../utils/node-http";
+
 const { composeRouter } = await import("@/server/api/routers/compose");
 const { applicationRouter } = await import("@/server/api/routers/application");
 const { deploymentRouter } = await import("@/server/api/routers/deployment");
 const { environmentRouter } = await import("@/server/api/routers/environment");
 const { handleApplicationEnvUpsert } = await import(
-	"@/pages/api/application.env.upsert"
+	"@/server/routes/application-env-upsert"
 );
 const { default: appRefreshWebhook } = await import(
-	"@/pages/api/deploy/[refreshToken]"
+	"@/server/routes/deploy/refresh-token"
 );
 const { default: composeRefreshWebhook } = await import(
-	"@/pages/api/deploy/compose/[refreshToken]"
+	"@/server/routes/deploy/compose"
 );
-const { default: githubWebhook } = await import("@/pages/api/deploy/github");
+const { default: githubWebhook } = await import(
+	"@/server/routes/deploy/github"
+);
 const { processDeploymentJob } = await import(
 	"@/server/queues/deployments-queue"
 );
@@ -512,29 +522,18 @@ const makeFreezeRow = (
 	...overrides,
 });
 
-const createMockRes = () => {
-	const res = {
-		status: vi.fn(),
-		json: vi.fn(),
-		setHeader: vi.fn(),
-	} as unknown as NextApiResponse & {
-		status: ReturnType<typeof vi.fn>;
-		json: ReturnType<typeof vi.fn>;
-		setHeader: ReturnType<typeof vi.fn>;
-	};
-	res.status.mockReturnValue(res);
-	return res;
-};
+const createMockRes = createNodeResponse;
 
 const signGithub = (raw: string) =>
 	`sha256=${createHmac("sha256", WEBHOOK_SECRET).update(raw).digest("hex")}`;
 
 const makeRefreshWebhookReq = (bodyObj: unknown, signature?: string) => {
 	const raw = JSON.stringify(bodyObj);
-	const req = Readable.from([Buffer.from(raw)]) as unknown as NextApiRequest;
+	const req = Readable.from([Buffer.from(raw)]) as unknown as Parameters<
+		typeof appRefreshWebhook
+	>[0];
 	Object.assign(req, {
 		method: "POST",
-		query: { refreshToken: "refresh-token-1" },
 		headers: {
 			"content-type": "application/json",
 			"x-github-event": "push",
@@ -550,14 +549,15 @@ const makeGithubAppReq = (
 	bodyObj: Record<string, unknown>,
 	signature?: string,
 ) =>
-	({
+	createNodeRequest({
 		method: "POST",
+		url: "/api/deploy/github",
 		headers: {
 			"x-github-event": event,
 			"x-hub-signature-256": signature ?? signGithub(JSON.stringify(bodyObj)),
 		},
 		body: bodyObj,
-	}) as unknown as NextApiRequest;
+	}) as unknown as Parameters<typeof githubWebhook>[0];
 
 describe("deployment freeze pure helpers", () => {
 	it("evaluates active, expired, boundary, lifted, and fail-closed corrupted timestamps", () => {
@@ -963,14 +963,15 @@ describe("deployment freeze router, REST, webhooks, worker, and overview integra
 		});
 		const restRes = createMockRes();
 		await handleApplicationEnvUpsert(
-			{
+			createNodeRequest({
 				method: "POST",
+				url: "/api/application.env.upsert",
 				body: {
 					applicationId: "app-1",
 					variables: { PORT: "4000" },
 					redeploy: true,
 				},
-			} as NextApiRequest,
+			}),
 			restRes,
 		);
 		expect(restRes.status).toHaveBeenCalledWith(412);
@@ -1148,6 +1149,7 @@ describe("deployment freeze router, REST, webhooks, worker, and overview integra
 		await appRefreshWebhook(
 			makeRefreshWebhookReq(payload, "sha256=deadbeef"),
 			badAppRes,
+			"refresh-token-1",
 		);
 		expect(badAppRes.status).toHaveBeenCalledWith(401);
 		expect(mocks.skippedUpdate).not.toHaveBeenCalled();
@@ -1156,13 +1158,18 @@ describe("deployment freeze router, REST, webhooks, worker, and overview integra
 		await composeRefreshWebhook(
 			makeRefreshWebhookReq(payload, "sha256=deadbeef"),
 			badComposeRes,
+			"refresh-token-1",
 		);
 		expect(badComposeRes.status).toHaveBeenCalledWith(401);
 		expect(mocks.skippedUpdate).not.toHaveBeenCalled();
 
 		// Valid signature while frozen -> 200 skipped, NO raw reason exposed
 		const okAppRes = createMockRes();
-		await appRefreshWebhook(makeRefreshWebhookReq(payload), okAppRes);
+		await appRefreshWebhook(
+			makeRefreshWebhookReq(payload),
+			okAppRes,
+			"refresh-token-1",
+		);
 		expect(okAppRes.status).toHaveBeenCalledWith(200);
 		expect(okAppRes.json).toHaveBeenCalledWith({
 			skipped: true,
@@ -1183,7 +1190,11 @@ describe("deployment freeze router, REST, webhooks, worker, and overview integra
 			expiresAt: "2099-01-01T00:00:00.000Z",
 		});
 		const okComposeRes = createMockRes();
-		await composeRefreshWebhook(makeRefreshWebhookReq(payload), okComposeRes);
+		await composeRefreshWebhook(
+			makeRefreshWebhookReq(payload),
+			okComposeRes,
+			"refresh-token-1",
+		);
 		expect(okComposeRes.status).toHaveBeenCalledWith(200);
 		expect(okComposeRes.json).toHaveBeenCalledWith({
 			skipped: true,
@@ -1826,7 +1837,11 @@ describe("deployment freeze router, REST, webhooks, worker, and overview integra
 		});
 		const payload = { ref: "refs/heads/main", head_commit: { message: "msg" } };
 		const envWebhookRes = createMockRes();
-		await appRefreshWebhook(makeRefreshWebhookReq(payload), envWebhookRes);
+		await appRefreshWebhook(
+			makeRefreshWebhookReq(payload),
+			envWebhookRes,
+			"refresh-token-1",
+		);
 		expect(envWebhookRes.status).toHaveBeenCalledWith(200);
 		expect(envWebhookRes.json).toHaveBeenCalledWith({
 			skipped: true,

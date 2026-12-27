@@ -24,6 +24,7 @@ on:
       - "package.json"
       - "bun.lock"
       - "patches/**"
+      - "scripts/**"
       # Tests and docs never reach an image; rebuilding all four images for
       # them only delays the PR by ~6 minutes. Negations must come last.
       - "!apps/dokploy/__test__/**"
@@ -81,10 +82,12 @@ jobs:
           docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' dokploy-bun-check:main | grep -qx 'DOKPLOY_FORK_VERSION=ci-bun-check'
           docker run --rm --entrypoint bun dokploy-bun-check:main --version
           docker run --rm --entrypoint sh dokploy-bun-check:main -lc '
-            test -f /app/packages/server/dist/index.js
+            test -f /app/dist-server/server.mjs
+            test -f /app/dist-server/migration.mjs
+            test -f /app/dist-server/wait-for-postgres.mjs
+            test -d /app/dist/client/assets
             test ! -e /app/node_modules/sharp
             test ! -e /app/node_modules/@img
-            node --input-type=module -e "console.log(await import.meta.resolve(\"@dokploy/server\"))"
           '
           # The panel calls these at runtime; the image installs them without
           # apt recommends and without the Docker engine.
@@ -191,9 +194,10 @@ jobs:
           if [ "$up" != 1 ]; then docker logs bun-smoke-panel 2>&1 | tail -60; exit 1; fi
           # tini and sh carry the same words in their arguments, so the server
           # is the process whose executable is bun.
-          docker exec bun-smoke-panel ps -eo comm=,args= | tee /dev/stderr | awk '$1 == "bun" && /dist\/server\.mjs/ { found = 1 } $1 == "node" && /dist\/server\.mjs/ { exit 1 } END { exit !found }'
+          docker exec bun-smoke-panel ps -eo comm=,args= | tee /dev/stderr | awk '$1 == "bun" && /dist-server\/server\.mjs/ { found = 1 } $1 == "node" && /dist-server\/server\.mjs/ { exit 1 } END { exit !found }'
           docker exec -w /app bun-smoke-panel bun -e '
-            const { Agent, fetch } = await import("/app/packages/server/dist/utils/undici.js");
+            const { createRequire } = require("node:module");
+            const { Agent, fetch } = createRequire("/app/package.json")("undici/index.js");
             const http = require("node:http");
             const server = http.createServer((req, res) => res.end(req.headers.host));
             await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -207,7 +211,7 @@ jobs:
           # The maintenance commands run on Node, which refuses a named import
           # from a CommonJS package that Bun accepts, and with it the bundle.
           for command in reset-password reset-2fa; do
-            out="$(docker exec -w /app bun-smoke-panel node -r dotenv/config "dist/$command.mjs" nobody@example.com 2>&1 || true)"
+            out="$(docker exec -w /app bun-smoke-panel node -r dotenv/config "dist-server/$command.mjs" nobody@example.com 2>&1 || true)"
             echo "$command on Node: $out"
             grep -q "User not found" <<<"$out"
           done
@@ -295,7 +299,14 @@ jobs:
       - name: Smoke ${{ matrix.name }} image
         run: |
           docker run --rm --entrypoint bun dokploy-bun-check:${{ matrix.name }} --version
-          docker run --rm --entrypoint sh dokploy-bun-check:${{ matrix.name }} -lc '
-            test -f /app/packages/server/dist/index.js
-            node --input-type=module -e "console.log(await import.meta.resolve(\"@dokploy/server\"))"
-          '
+          if [ "${{ matrix.name }}" = "cloud" ]; then
+            docker run --rm --entrypoint sh dokploy-bun-check:${{ matrix.name }} -lc '
+              test -f /app/dist-server/server.mjs
+              test -d /app/dist/client/assets
+            '
+          else
+            docker run --rm --entrypoint sh dokploy-bun-check:${{ matrix.name }} -lc '
+              test -f /app/packages/server/dist/index.js
+              node --input-type=module -e "console.log(await import.meta.resolve(\"@dokploy/server\"))"
+            '
+          fi

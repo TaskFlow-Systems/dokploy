@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { Readable } from "node:stream";
-import type { NextApiRequest, NextApiResponse } from "next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createNodeResponse } from "../utils/node-http";
 
 const serverMocks = vi.hoisted(() => ({
 	shouldDeploy: vi.fn(),
@@ -41,7 +41,8 @@ vi.mock("@octokit/webhooks", () => ({
 	},
 }));
 
-vi.mock("drizzle-orm", () => ({
+vi.mock("drizzle-orm", async (importOriginal) => ({
+	...(await importOriginal<typeof import("drizzle-orm")>()),
 	eq: vi.fn((left, right) => ({ left, right })),
 }));
 
@@ -72,21 +73,10 @@ vi.mock("@dokploy/server/services/deployment-freeze", () => ({
 }));
 
 const { default: handler, getProviderByHeader } = await import(
-	"../../pages/api/deploy/[refreshToken]"
+	"../../server/routes/deploy/refresh-token"
 );
 
-const createResponse = () => {
-	const response = {
-		json: vi.fn(),
-		setHeader: vi.fn(),
-		status: vi.fn(),
-	};
-	response.status.mockReturnValue(response);
-	return response as unknown as NextApiResponse & {
-		json: ReturnType<typeof vi.fn>;
-		status: ReturnType<typeof vi.fn>;
-	};
-};
+const createResponse = createNodeResponse;
 
 // Gitea marshals its payload in Go, indented and with HTML characters escaped:
 // the signed bytes are not what JSON.stringify gives for the parsed body.
@@ -115,10 +105,11 @@ const streamRequest = (
 	for (let at = 0; at < buffer.length; at += chunkSize) {
 		chunks.push(buffer.subarray(at, at + chunkSize));
 	}
-	const request = Readable.from(chunks) as unknown as NextApiRequest;
+	const request = Readable.from(chunks) as unknown as Parameters<
+		typeof handler
+	>[0];
 	Object.assign(request, {
 		method: "POST",
-		query: { refreshToken: "application-refresh-token" },
 		headers: { "content-type": "application/json", ...headers },
 		body: undefined,
 	});
@@ -158,6 +149,7 @@ describe("Gitea deploy webhook", () => {
 				"x-gitea-signature": sign("gitea-hook-secret", giteaRaw),
 			}),
 			response,
+			"application-refresh-token",
 		);
 
 		expect(response.status).not.toHaveBeenCalledWith(401);
@@ -182,7 +174,11 @@ describe("Gitea deploy webhook", () => {
 		expect(getProviderByHeader(giteaHeaders)).toBe("gitea");
 
 		const response = createResponse();
-		await handler(streamRequest(giteaRaw, giteaHeaders), response);
+		await handler(
+			streamRequest(giteaRaw, giteaHeaders),
+			response,
+			"application-refresh-token",
+		);
 		expect(response.status).not.toHaveBeenCalledWith(401);
 		expect(queueMocks.add).toHaveBeenCalled();
 		expect(webhookMocks.verify).not.toHaveBeenCalled();
@@ -195,6 +191,7 @@ describe("Gitea deploy webhook", () => {
 				"x-gitea-signature": sign("other-secret", giteaRaw),
 			}),
 			wrong,
+			"application-refresh-token",
 		);
 		expect(wrong.status).toHaveBeenCalledWith(401);
 		expect(queueMocks.add).not.toHaveBeenCalled();
@@ -224,6 +221,7 @@ describe("Gitea deploy webhook", () => {
 					...(signature && { "x-gitea-signature": signature }),
 				}),
 				response,
+				"application-refresh-token",
 			);
 			expect(response.status).toHaveBeenCalledWith(401);
 		}
@@ -241,6 +239,7 @@ describe("Gitea deploy webhook", () => {
 				),
 			}),
 			response,
+			"application-refresh-token",
 		);
 		expect(response.status).toHaveBeenCalledWith(401);
 	});
@@ -251,11 +250,15 @@ describe("Gitea deploy webhook", () => {
 			"content-type": "application/x-www-form-urlencoded",
 		});
 		const formResponse = createResponse();
-		await handler(formRequest, formResponse);
+		await handler(formRequest, formResponse, "application-refresh-token");
 		expect(formRequest.body).toEqual({ a: "1" });
 
 		const response = createResponse();
-		await handler(streamRequest("{nope", {}), response);
+		await handler(
+			streamRequest("{nope", {}),
+			response,
+			"application-refresh-token",
+		);
 		expect(response.status).toHaveBeenCalledWith(400);
 	});
 
@@ -264,7 +267,11 @@ describe("Gitea deploy webhook", () => {
 			createApplication({ sourceType: "git" }),
 		);
 		const response = createResponse();
-		await handler(streamRequest(giteaRaw, {}), response);
+		await handler(
+			streamRequest(giteaRaw, {}),
+			response,
+			"application-refresh-token",
+		);
 
 		expect(response.status).toHaveBeenCalledWith(301);
 		expect(response.json.mock.calls[0]?.[0].message).toMatch(
@@ -294,6 +301,7 @@ describe("Gitea deploy webhook", () => {
 					"x-gitlab-token": token,
 				}),
 				response,
+				"application-refresh-token",
 			);
 			if (status === 401) {
 				expect(response.status).toHaveBeenCalledWith(401);

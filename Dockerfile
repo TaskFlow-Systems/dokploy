@@ -45,18 +45,17 @@ COPY packages/server/package.json ./packages/server/package.json
 # the image, and packages/server resolved its imports through that store, so
 # the panel loaded every shared dependency into memory twice.
 #
+# Only the API server's externals (apps/dokploy/package.json dependencies) are
+# runtime dependencies; the UI, SSR bundle and @dokploy/server are bundled.
 # The @trpc packages list typescript as a required peer, so the production
 # install also brings the TypeScript 7 compiler, a Go binary the panel never runs.
-#
-# sharp is an optional dependency of next, used only behind /_next/image, which
-# images.unoptimized turns off. It brings libvips, 38 MB of C the panel never runs.
 FROM deps AS prod-deps
 RUN --mount=type=cache,id=bun,target=/root/.bun/install/cache \
-    bun install --production --frozen-lockfile --linker hoisted \
-    && rm -f node_modules/dokploy node_modules/@dokploy/api node_modules/@dokploy/schedules \
+    bun install --production --frozen-lockfile --filter dokploy --linker hoisted \
+    && rm -f node_modules/dokploy node_modules/@dokploy/api node_modules/@dokploy/schedules node_modules/@dokploy/server \
     && rm -rf node_modules/typescript node_modules/@typescript node_modules/.bin/tsc \
-    && rm -rf node_modules/sharp node_modules/@img \
-    && mkdir -p packages/server/node_modules
+    && rm -rf node_modules/node-pty/prebuilds \
+    && find node_modules -type f \( -name "*.d.ts" -o -name "*.d.mts" -o -name "*.d.cts" -o -name "*.map" -o -name "*.md" \) -delete
 
 FROM deps AS build
 
@@ -66,13 +65,10 @@ RUN --mount=type=cache,id=bun,target=/root/.bun/install/cache bun install --froz
 # Copy the rest of the source. Changes here no longer reinstall dependencies.
 COPY . /usr/src/app
 
-# Deploy only the dokploy app
-
+# Build UI v2 (Vite + TanStack Start), API server (esbuild), and precompress /assets/*.
 ENV NODE_ENV=production
-RUN bun run --filter './packages/server' build
-# The webpack cache (~700 MB) only speeds up the next build; keep it out of the image.
 RUN bun run --filter './apps/dokploy' build \
-    && rm -rf apps/dokploy/.next/cache
+    && find apps/dokploy/dist-server -name "*.map" -delete
 
 FROM base AS dokploy
 WORKDIR /app
@@ -94,18 +90,12 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/node-gyp 
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/node-gyp
 
 # Copy only the necessary files
-COPY --from=build /usr/src/app/apps/dokploy/.next ./.next
 COPY --from=build /usr/src/app/apps/dokploy/dist ./dist
-COPY --from=build /usr/src/app/apps/dokploy/next.config.mjs ./next.config.mjs
-COPY --from=build /usr/src/app/apps/dokploy/public ./public
+COPY --from=build /usr/src/app/apps/dokploy/dist-server ./dist-server
 COPY --from=build /usr/src/app/apps/dokploy/package.json ./package.json
 COPY --from=build /usr/src/app/apps/dokploy/drizzle ./drizzle
 COPY .env.production ./.env
-COPY --from=build /usr/src/app/apps/dokploy/components.json ./components.json
 COPY --from=prod-deps /usr/src/app/node_modules ./node_modules
-COPY --from=prod-deps /usr/src/app/packages/server/node_modules ./packages/server/node_modules
-COPY --from=build /usr/src/app/packages/server/package.json ./packages/server/package.json
-COPY --from=build /usr/src/app/packages/server/dist ./packages/server/dist
 
 
 # The panel drives the host's Docker daemon through the mounted socket, so it
@@ -206,6 +196,6 @@ ENTRYPOINT ["/usr/bin/tini", "--"]
 # rest. --smol runs Bun's GC more often, a few percent faster and lighter
 # there. Bun reads /app/.env by itself, as dotenv did for Node. Node stays in
 # the image: a service command of
-#   sh -c "node -r dotenv/config dist/migration.mjs && exec node -r dotenv/config dist/server.mjs"
+#   sh -c "node -r dotenv/config dist-server/migration.mjs && exec node -r dotenv/config dist-server/server.mjs"
 # runs the same build on Node.
-  CMD ["sh", "-c", "bun dist/wait-for-postgres.mjs && bun dist/migration.mjs && exec bun --smol dist/server.mjs"]
+CMD ["sh", "-c", "bun dist-server/wait-for-postgres.mjs && bun dist-server/migration.mjs && exec bun --smol dist-server/server.mjs"]
