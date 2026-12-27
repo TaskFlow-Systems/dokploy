@@ -61,6 +61,7 @@ DOCKER_ENGINE_UPGRADE_NEEDED=0
 DOCKER_ENGINE_PREVIOUS_VERSION=""
 DOCKER_ROLLBACK_DIR=""
 DOCKER_ROLLBACK_DIR_CREATED=0
+DOCKER_HELD_PACKAGES=""
 TRAEFIK_EXTRA_NETWORKS=""
 TRAEFIK_OLD_IMAGE=""
 TRAEFIK_OLD_STOPPED=0
@@ -1472,6 +1473,31 @@ save_docker_rollback_packages() {
 	done
 }
 
+record_docker_held_packages() {
+	DOCKER_HELD_PACKAGES=""
+	if ! command_exists apt-mark; then
+		return 0
+	fi
+	local held=""
+	local package=""
+	held="$(apt-mark showhold 2>/dev/null || true)"
+	for package in docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker-ce-rootless-extras; do
+		if grep -qxF "$package" <<<"$held"; then
+			DOCKER_HELD_PACKAGES="${DOCKER_HELD_PACKAGES:+$DOCKER_HELD_PACKAGES }$package"
+		fi
+	done
+}
+
+restore_docker_held_packages() {
+	if [ -z "$DOCKER_HELD_PACKAGES" ] || ! command_exists apt-mark; then
+		return 0
+	fi
+	# shellcheck disable=SC2086
+	if ! apt-mark hold $DOCKER_HELD_PACKAGES >/dev/null 2>&1; then
+		echo "Warning: could not restore apt-mark hold for: $DOCKER_HELD_PACKAGES" >&2
+	fi
+}
+
 predownload_docker_packages() {
 	if ! command_exists apt-get; then
 		echo "Pre-download failed: DOCKER_ENGINE_UPGRADE=1 needs apt-get on this host. Nothing was changed." >&2
@@ -1488,7 +1514,7 @@ predownload_docker_packages() {
 		exit 1
 	fi
 	save_docker_rollback_packages
-	if ! download_with_retry apt-get install -y -qq --download-only "docker-ce=$DOCKER_PACKAGE_VERSION" "docker-ce-cli=$DOCKER_PACKAGE_VERSION" containerd.io docker-buildx-plugin docker-compose-plugin; then
+	if ! download_with_retry apt-get install -y -qq --download-only --allow-change-held-packages "docker-ce=$DOCKER_PACKAGE_VERSION" "docker-ce-cli=$DOCKER_PACKAGE_VERSION" containerd.io docker-buildx-plugin docker-compose-plugin; then
 		remove_docker_rollback_dir
 		echo "Pre-download failed: the Docker packages. Nothing was changed." >&2
 		exit 1
@@ -1874,7 +1900,12 @@ run_panel_update() {
 print_docker_manual_rollback() {
 	cat >&2 <<EOF
 Roll Docker Engine back by hand (the Engine should report $DOCKER_ENGINE_PREVIOUS_VERSION):
-  apt-get install -y --allow-downgrades --no-download $DOCKER_ROLLBACK_DIR/*.deb
+  apt-get install -y --allow-downgrades --allow-change-held-packages --no-download $DOCKER_ROLLBACK_DIR/*.deb
+EOF
+	if [ -n "$DOCKER_HELD_PACKAGES" ]; then
+		echo "  apt-mark hold $DOCKER_HELD_PACKAGES" >&2
+	fi
+	cat >&2 <<EOF
   systemctl start docker
   docker start dokploy-traefik
   docker version --format '{{.Server.Version}}'
@@ -1882,8 +1913,13 @@ EOF
 }
 
 rollback_docker_engine() {
+	local rollback_status=0
 	echo "Rolling Docker Engine back to $DOCKER_ENGINE_PREVIOUS_VERSION from $DOCKER_ROLLBACK_DIR" >&2
-	if ! apt-get install -y --allow-downgrades --no-download "$DOCKER_ROLLBACK_DIR"/*.deb; then
+	if ! apt-get install -y --allow-downgrades --allow-change-held-packages --no-download "$DOCKER_ROLLBACK_DIR"/*.deb; then
+		rollback_status=1
+	fi
+	restore_docker_held_packages
+	if [ "$rollback_status" != 0 ]; then
 		return 1
 	fi
 	if ! docker_daemon_running; then
@@ -1919,9 +1955,12 @@ upgrade_docker_engine() {
 		return 0
 	fi
 	echo "Upgrading Docker Engine from $DOCKER_ENGINE_PREVIOUS_VERSION to $DOCKER_VERSION; the daemon restarts and the swarm services on this host restart with it."
-	if ! apt-get install -y -qq --no-download "docker-ce=$DOCKER_PACKAGE_VERSION" "docker-ce-cli=$DOCKER_PACKAGE_VERSION" containerd.io docker-buildx-plugin docker-compose-plugin; then
+	record_docker_held_packages
+	if ! apt-get install -y -qq --no-download --allow-change-held-packages "docker-ce=$DOCKER_PACKAGE_VERSION" "docker-ce-cli=$DOCKER_PACKAGE_VERSION" containerd.io docker-buildx-plugin docker-compose-plugin; then
+		restore_docker_held_packages
 		fail_docker_engine_upgrade "Error: installing the pre-downloaded Docker packages failed."
 	fi
+	restore_docker_held_packages
 	if ! docker_daemon_running; then
 		start_docker_service || true
 	fi

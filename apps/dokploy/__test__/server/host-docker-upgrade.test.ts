@@ -175,6 +175,84 @@ describe("buildHostDockerUpgradeScript", { timeout: 60_000 }, () => {
 		);
 		expect(run.stored).toMatchObject({ state: "failed", exitCode: 1 });
 	});
+
+	it("upgrades held Docker packages and restores hold only for those Docker packages", () => {
+		const heldDocker =
+			"docker-ce docker-ce-cli docker-buildx-plugin docker-compose-plugin";
+		const run = runHostScript({
+			FAKE_HELD_PACKAGES: `${heldDocker} openssh-server`,
+		});
+
+		expect(run.status, run.log).toBe(0);
+		expect(run.engine).toBe(PINNED_VERSIONS.docker);
+		expect(run.stored.state).toBe("succeeded");
+		const showhold = run.calls.indexOf("apt-mark showhold");
+		const install = run.calls.findIndex(
+			(call) =>
+				call.includes("--no-download --allow-change-held-packages") &&
+				call.includes("docker-ce="),
+		);
+		const restore = run.calls.indexOf(`apt-mark hold ${heldDocker}`);
+		expect(showhold).toBeGreaterThanOrEqual(0);
+		expect(install).toBeGreaterThan(showhold);
+		expect(restore).toBeGreaterThan(install);
+		expect(run.calls.some((call) => call.includes("openssh-server"))).toBe(
+			false,
+		);
+	});
+
+	it("rolls back held Docker packages with --allow-change-held-packages and restores hold", () => {
+		const heldDocker = "docker-ce docker-ce-cli";
+		const run = runHostScript({
+			FAKE_HELD_PACKAGES: `${heldDocker} openssh-server`,
+			FAKE_PANEL_HEALTH: "starting",
+		});
+
+		expect(run.status).not.toBe(0);
+		expect(run.engine).toBe(PREVIOUS_ENGINE);
+		const rollback = run.calls.findIndex((call) =>
+			call.startsWith(
+				"apt-get install -y --allow-downgrades --allow-change-held-packages --no-download ",
+			),
+		);
+		const restore = run.calls.lastIndexOf(`apt-mark hold ${heldDocker}`);
+		expect(rollback).toBeGreaterThanOrEqual(0);
+		expect(restore).toBeGreaterThan(rollback);
+		expect(run.calls.some((call) => call.includes("openssh-server"))).toBe(
+			false,
+		);
+	});
+
+	it("restores hold and prints apt-mark hold in the manual rollback hint when rollback fails", () => {
+		const heldDocker = "docker-ce docker-ce-cli";
+		const run = runHostScript({
+			FAKE_HELD_PACKAGES: `${heldDocker} openssh-server`,
+			FAKE_PANEL_HEALTH: "starting",
+			FAKE_ROLLBACK_FAILS: "1",
+		});
+
+		expect(run.status).not.toBe(0);
+		expect(run.log).toContain("did not finish");
+		expect(run.log).toContain(`  apt-mark hold ${heldDocker}`);
+		const rollback = run.calls.findIndex((call) =>
+			call.startsWith(
+				"apt-get install -y --allow-downgrades --allow-change-held-packages --no-download ",
+			),
+		);
+		const restore = run.calls.lastIndexOf(`apt-mark hold ${heldDocker}`);
+		expect(rollback).toBeGreaterThanOrEqual(0);
+		expect(restore).toBeGreaterThan(rollback);
+	});
+
+	it("does not call apt-mark hold when no Docker packages are held", () => {
+		const run = runHostScript({ FAKE_HELD_PACKAGES: "" });
+
+		expect(run.status, run.log).toBe(0);
+		expect(run.calls).toContain("apt-mark showhold");
+		expect(run.calls.some((call) => call.startsWith("apt-mark hold"))).toBe(
+			false,
+		);
+	});
 });
 
 describe("buildDockerUpgradeLauncherArgs", () => {

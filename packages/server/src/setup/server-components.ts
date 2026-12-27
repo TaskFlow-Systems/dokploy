@@ -135,6 +135,7 @@ DOCKER_SKIPPED=0
 DOCKER_SKIP_REASON=""
 DOCKER_PACKAGE_VERSION=""
 DOCKER_ROLLBACK_DIR=""
+DOCKER_HELD_PACKAGES=""
 DOCKER_KEY_WRITTEN=0
 DOCKER_SOURCE_WRITTEN=0
 DOCKER_KEYDIR_CREATED=0
@@ -148,6 +149,29 @@ docker_skip() {
 docker_installed_version() {
 	if [ "$(dpkg-query -W -f='\${db:Status-Status}' "$1" 2>/dev/null)" = "installed" ]; then
 		dpkg-query -W -f='\${Version}' "$1"
+	fi
+}
+
+docker_record_held_packages() {
+	DOCKER_HELD_PACKAGES=""
+	if ! command -v apt-mark >/dev/null 2>&1; then
+		return 0
+	fi
+	local held="" package=""
+	held="$($SUDO_CMD apt-mark showhold 2>/dev/null || true)"
+	for package in docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker-ce-rootless-extras; do
+		if printf '%s\\n' "$held" | grep -qxF "$package"; then
+			DOCKER_HELD_PACKAGES="\${DOCKER_HELD_PACKAGES:+$DOCKER_HELD_PACKAGES }$package"
+		fi
+	done
+}
+
+docker_restore_held_packages() {
+	if [ -z "$DOCKER_HELD_PACKAGES" ] || ! command -v apt-mark >/dev/null 2>&1; then
+		return 0
+	fi
+	if ! $SUDO_CMD apt-mark hold $DOCKER_HELD_PACKAGES >/dev/null 2>&1; then
+		echo "Warning: could not restore apt-mark hold for: $DOCKER_HELD_PACKAGES" >&2
 	fi
 }
 
@@ -325,7 +349,7 @@ docker_prepare_apt() {
 		docker_undo_repo
 		return 1
 	fi
-	if ! download_with_retry $SUDO_CMD apt-get install -y -qq --download-only "docker-ce=$DOCKER_PACKAGE_VERSION" "docker-ce-cli=$DOCKER_PACKAGE_VERSION" containerd.io docker-buildx-plugin docker-compose-plugin; then
+	if ! download_with_retry $SUDO_CMD apt-get install -y -qq --download-only --allow-change-held-packages "docker-ce=$DOCKER_PACKAGE_VERSION" "docker-ce-cli=$DOCKER_PACKAGE_VERSION" containerd.io docker-buildx-plugin docker-compose-plugin; then
 		docker_undo_repo
 		docker_remove_rollback_dir
 		abort_before_change "Pre-download failed: the Docker packages."
@@ -371,8 +395,13 @@ docker_wait_ready() {
 docker_roll_back() {
 	local previous="$1"
 	local traefik_existed="$2"
+	local rollback_status=0
 	echo "Rolling Docker back to $previous from $DOCKER_ROLLBACK_DIR" >&2
-	if $SUDO_CMD sh -c 'apt-get install -y --allow-downgrades --no-download "$1"/*.deb' sh "$DOCKER_ROLLBACK_DIR"; then
+	if ! $SUDO_CMD sh -c 'apt-get install -y --allow-downgrades --allow-change-held-packages --no-download "$1"/*.deb' sh "$DOCKER_ROLLBACK_DIR"; then
+		rollback_status=1
+	fi
+	docker_restore_held_packages
+	if [ "$rollback_status" = 0 ]; then
 		if ! $SUDO_CMD docker info >/dev/null 2>&1; then
 			$SUDO_CMD systemctl start docker >/dev/null 2>&1 || true
 		fi
@@ -388,7 +417,10 @@ docker_roll_back() {
 		fi
 	fi
 	echo "Error: the Docker rollback did not finish. Finish it by hand (the Engine should report $previous):" >&2
-	echo "  apt-get install -y --allow-downgrades --no-download $DOCKER_ROLLBACK_DIR/*.deb" >&2
+	echo "  apt-get install -y --allow-downgrades --allow-change-held-packages --no-download $DOCKER_ROLLBACK_DIR/*.deb" >&2
+	if [ -n "$DOCKER_HELD_PACKAGES" ]; then
+		echo "  apt-mark hold $DOCKER_HELD_PACKAGES" >&2
+	fi
 	echo "  systemctl start docker" >&2
 	echo "  docker start dokploy-traefik" >&2
 	echo "  docker version --format '{{.Server.Version}}'" >&2
@@ -401,10 +433,13 @@ docker_update_from_apt() {
 	if $SUDO_CMD docker inspect dokploy-traefik >/dev/null 2>&1; then
 		traefik_existed=1
 	fi
-	if ! $SUDO_CMD apt-get install -y --no-download "docker-ce=$DOCKER_PACKAGE_VERSION" "docker-ce-cli=$DOCKER_PACKAGE_VERSION" containerd.io docker-buildx-plugin docker-compose-plugin; then
+	docker_record_held_packages
+	if ! $SUDO_CMD apt-get install -y --no-download --allow-change-held-packages "docker-ce=$DOCKER_PACKAGE_VERSION" "docker-ce-cli=$DOCKER_PACKAGE_VERSION" containerd.io docker-buildx-plugin docker-compose-plugin; then
+		docker_restore_held_packages
 		echo "Error: installing the pre-downloaded Docker packages failed." >&2
 		docker_roll_back "$previous" "$traefik_existed"
 	fi
+	docker_restore_held_packages
 	if ! docker_wait_ready "${PINNED_VERSIONS.docker}" "$traefik_existed"; then
 		echo "Error: Docker ${PINNED_VERSIONS.docker} did not come up healthy after the install." >&2
 		docker_roll_back "$previous" "$traefik_existed"

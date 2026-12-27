@@ -277,7 +277,9 @@ describe("buildComponentUpdateScript", () => {
 	it("installs Docker from the pre-downloaded apt packages and never runs get.docker.com", () => {
 		const script = buildComponentUpdateScript(["docker"]);
 
-		expect(script).toContain("apt-get install -y --no-download");
+		expect(script).toContain(
+			"apt-get install -y --no-download --allow-change-held-packages",
+		);
 		expect(script).not.toContain("get.docker.com");
 	});
 
@@ -285,7 +287,7 @@ describe("buildComponentUpdateScript", () => {
 		const script = buildComponentUpdateScript(["docker"]);
 
 		expect(script).toContain(
-			"apt-get install -y --allow-downgrades --no-download",
+			"apt-get install -y --allow-downgrades --allow-change-held-packages --no-download",
 		);
 		expect(script).toContain("docker-rollback-");
 	});
@@ -1052,7 +1054,7 @@ describe("buildComponentUpdateScript run order", { timeout: 60_000 }, () => {
 
 			expect(run.status).toBe(0);
 			expect(run.calls).toContain(
-				`apt-get install -y -qq --download-only docker-ce=${DOCKER_NEW} docker-ce-cli=${DOCKER_NEW} containerd.io docker-buildx-plugin docker-compose-plugin`,
+				`apt-get install -y -qq --download-only --allow-change-held-packages docker-ce=${DOCKER_NEW} docker-ce-cli=${DOCKER_NEW} containerd.io docker-buildx-plugin docker-compose-plugin`,
 			);
 			expect(run.stdout.indexOf("Downloading update artifacts")).toBeLessThan(
 				run.stdout.indexOf(`Updating Docker to ${PINNED_VERSIONS.docker}`),
@@ -1071,10 +1073,10 @@ describe("buildComponentUpdateScript run order", { timeout: 60_000 }, () => {
 				`apt-get download docker-ce=${DOCKER_OLD}`,
 			);
 			const predownload = run.calls.indexOf(
-				`apt-get install -y -qq --download-only docker-ce=${DOCKER_NEW} docker-ce-cli=${DOCKER_NEW} containerd.io docker-buildx-plugin docker-compose-plugin`,
+				`apt-get install -y -qq --download-only --allow-change-held-packages docker-ce=${DOCKER_NEW} docker-ce-cli=${DOCKER_NEW} containerd.io docker-buildx-plugin docker-compose-plugin`,
 			);
 			const install = run.calls.indexOf(
-				`apt-get install -y --no-download docker-ce=${DOCKER_NEW} docker-ce-cli=${DOCKER_NEW} containerd.io docker-buildx-plugin docker-compose-plugin`,
+				`apt-get install -y --no-download --allow-change-held-packages docker-ce=${DOCKER_NEW} docker-ce-cli=${DOCKER_NEW} containerd.io docker-buildx-plugin docker-compose-plugin`,
 			);
 			expect(save).toBeGreaterThanOrEqual(0);
 			expect(save).toBeLessThan(predownload);
@@ -1131,7 +1133,7 @@ describe("buildComponentUpdateScript run order", { timeout: 60_000 }, () => {
 				run.calls.some(
 					(call) =>
 						call.startsWith(
-							"apt-get install -y --allow-downgrades --no-download ",
+							"apt-get install -y --allow-downgrades --allow-change-held-packages --no-download ",
 						) && call.includes("docker-rollback-"),
 				),
 			).toBe(true);
@@ -1149,9 +1151,110 @@ describe("buildComponentUpdateScript run order", { timeout: 60_000 }, () => {
 			expect(run.status).not.toBe(0);
 			expect(run.stderr).toContain("did not finish");
 			expect(run.stderr).toContain(
-				"apt-get install -y --allow-downgrades --no-download",
+				"apt-get install -y --allow-downgrades --allow-change-held-packages --no-download",
 			);
 			expect(run.stderr).toContain("docker-rollback-");
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"upgrades held Docker packages and restores hold only for those Docker packages",
+		() => {
+			const heldDocker =
+				"docker-ce docker-ce-cli docker-buildx-plugin docker-compose-plugin";
+			const run = runComponentScript(["docker"], {
+				env: { FAKE_HELD_PACKAGES: `${heldDocker} openssh-server` },
+			});
+
+			expect(run.status).toBe(0);
+			expect(run.stdout).toContain(
+				`Docker version ${PINNED_VERSIONS.docker} installed`,
+			);
+			const showhold = run.calls.indexOf("apt-mark showhold");
+			const install = run.calls.indexOf(
+				`apt-get install -y --no-download --allow-change-held-packages docker-ce=${DOCKER_NEW} docker-ce-cli=${DOCKER_NEW} containerd.io docker-buildx-plugin docker-compose-plugin`,
+			);
+			const restore = run.calls.indexOf(`apt-mark hold ${heldDocker}`);
+			expect(showhold).toBeGreaterThanOrEqual(0);
+			expect(install).toBeGreaterThan(showhold);
+			expect(restore).toBeGreaterThan(install);
+			expect(run.calls.some((call) => call.includes("openssh-server"))).toBe(
+				false,
+			);
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"rolls back held Docker packages with --allow-change-held-packages and restores hold",
+		() => {
+			const heldDocker = "docker-ce docker-ce-cli";
+			const run = runComponentScript(["docker"], {
+				env: {
+					FAKE_HELD_PACKAGES: `${heldDocker} openssh-server`,
+					FAKE_UPGRADE_KEEPS_OLD: "1",
+				},
+			});
+
+			expect(run.status).not.toBe(0);
+			expect(run.stderr).toContain("Docker was rolled back to 28.3.0");
+			const rollback = run.calls.findIndex(
+				(call) =>
+					call.startsWith(
+						"apt-get install -y --allow-downgrades --allow-change-held-packages --no-download ",
+					) && call.includes("docker-rollback-"),
+			);
+			const restore = run.calls.lastIndexOf(`apt-mark hold ${heldDocker}`);
+			expect(rollback).toBeGreaterThanOrEqual(0);
+			expect(restore).toBeGreaterThan(rollback);
+			expect(run.calls.some((call) => call.includes("openssh-server"))).toBe(
+				false,
+			);
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"restores hold and prints apt-mark hold in the manual rollback hint when rollback fails",
+		() => {
+			const heldDocker = "docker-ce docker-ce-cli";
+			const run = runComponentScript(["docker"], {
+				env: {
+					FAKE_HELD_PACKAGES: `${heldDocker} openssh-server`,
+					FAKE_UPGRADE_KEEPS_OLD: "1",
+					FAKE_ROLLBACK_FAILS: "1",
+				},
+			});
+
+			expect(run.status).not.toBe(0);
+			expect(run.stderr).toContain("did not finish");
+			expect(run.stderr).toContain(`  apt-mark hold ${heldDocker}`);
+			const rollback = run.calls.findIndex(
+				(call) =>
+					call.startsWith(
+						"apt-get install -y --allow-downgrades --allow-change-held-packages --no-download ",
+					) && call.includes("docker-rollback-"),
+			);
+			const restore = run.calls.lastIndexOf(`apt-mark hold ${heldDocker}`);
+			expect(rollback).toBeGreaterThanOrEqual(0);
+			expect(restore).toBeGreaterThan(rollback);
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"does not call apt-mark hold when no Docker packages are held",
+		() => {
+			const run = runComponentScript(["docker"], {
+				env: { FAKE_HELD_PACKAGES: "openssh-server" },
+			});
+
+			expect(run.status).toBe(0);
+			expect(run.calls).toContain("apt-mark showhold");
+			expect(run.calls.some((call) => call.startsWith("apt-mark hold"))).toBe(
+				false,
+			);
 		},
 		SPAWN_TEST_TIMEOUT_MS,
 	);
