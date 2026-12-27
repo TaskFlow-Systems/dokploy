@@ -25,7 +25,7 @@ import {
 	readDeployWebhookBody,
 	rejectNonPostDeployWebhook,
 	rejectUnauthenticatedProviderDeployWebhook,
-} from "../[refreshToken]";
+} from "@/server/utils/deploy-webhook";
 
 export const config = {
 	api: {
