@@ -124,7 +124,8 @@ describe("panel port", () => {
 
 	it("does not inline PORT in apps/dokploy/esbuild.config.ts", () => {
 		const esbuildSource = readRepoFile("apps/dokploy/esbuild.config.ts");
-		expect(esbuildSource).toMatch(/key === "PORT"/);
+		expect(esbuildSource).not.toMatch(/\bdefine\s*:/);
+		expect(esbuildSource).not.toContain("process.env.PORT");
 	});
 
 	it("uses port 3000 in production and keeps PORT in development in utils/api.ts", async () => {

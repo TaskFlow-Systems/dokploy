@@ -81,7 +81,7 @@ export const handleApplicationEnvUpsert = async (
 			type: req.method,
 			ok: false,
 			errorCode: "429",
-			...requestAuditFields(req),
+			...requestAuditFields(req, undefined, undefined),
 			...(req.headers["x-api-key"] ? { authMethod: "apiKey" as const } : {}),
 		});
 		sendJson(res, 429, { message: "Rate limit exceeded" });
@@ -98,7 +98,7 @@ export const handleApplicationEnvUpsert = async (
 				type: req.method,
 				ok: false,
 				errorCode: "401",
-				...requestAuditFields(req),
+				...requestAuditFields(req, undefined, undefined),
 				...(req.headers["x-api-key"] ? { authMethod: "apiKey" as const } : {}),
 			});
 		}

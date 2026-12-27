@@ -50,6 +50,7 @@ vi.mock("@dokploy/server/db", () => ({
 }));
 
 vi.mock("@dokploy/server/constants", () => ({
+	IS_DEMO: false,
 	paths: () => ({ CERTIFICATES_PATH, DYNAMIC_TRAEFIK_PATH }),
 }));
 

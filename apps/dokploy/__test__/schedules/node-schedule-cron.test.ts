@@ -29,7 +29,7 @@ describe("node-schedule with cron-parser 5", () => {
 			vi.fn(),
 		);
 
-		expect(job.nextInvocation().getTime()).toBe(
+		expect(job!.nextInvocation()!.getTime()).toBe(
 			Date.parse("2026-01-01T05:00:00Z"),
 		);
 		job.cancel();

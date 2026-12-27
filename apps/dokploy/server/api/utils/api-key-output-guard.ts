@@ -18,7 +18,10 @@ import {
 	scrubSecretText,
 } from "@dokploy/server/utils/security/secret-scrub";
 import { TRPCError } from "@trpc/server";
-import { isGuardedNonBrowserSession } from "@/server/api/utils/api-key-session";
+import {
+	isApiKeySession,
+	isOAuthSession,
+} from "@/server/api/utils/api-key-session";
 
 // These hand back a stored secret or raw file bytes, which no scrubbing can
 // make safe (a container file may be nothing but one token), so an API key
@@ -137,7 +140,7 @@ export const scrubApiKeyResult = async (path: string, data: unknown) => {
 		: scrubSecretOutput(data, matcher);
 };
 
-type RestoreSession = Parameters<typeof isGuardedNonBrowserSession>[0];
+type RestoreSession = Parameters<typeof isApiKeySession>[0];
 
 // An API key or OAuth app reads these texts with their secrets replaced by
 // tokens. When it sends the text back, the values behind the tokens are put
@@ -149,7 +152,10 @@ export const restoreApiKeyText = async <T extends string | null | undefined>(
 	submitted: T,
 	stored: string | null | undefined,
 ): Promise<T | string> => {
-	if (!isGuardedNonBrowserSession(session) || typeof submitted !== "string") {
+	if (
+		(!isApiKeySession(session) && !isOAuthSession(session)) ||
+		typeof submitted !== "string"
+	) {
 		return submitted;
 	}
 	const restore =

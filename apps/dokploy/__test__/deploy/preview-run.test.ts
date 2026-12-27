@@ -31,6 +31,8 @@ vi.mock("@dokploy/server/utils/providers/gitlab", async (importOriginal) => ({
 vi.mock("@dokploy/server/utils/builders", async (importOriginal) => ({
 	...(await importOriginal<object>()),
 	getBuildCommand: vi.fn(async () => "docker build .;"),
+	mechanizeDockerContainer: vi.fn(async () => true),
+	waitForApplicationRollout: vi.fn(async () => undefined),
 }));
 vi.mock("@dokploy/server/utils/builders/preview", () => ({
 	mechanizePreviewDockerContainer: vi.fn(async () => true),
@@ -46,7 +48,7 @@ import {
 	rebuildPreviewApplication,
 } from "@dokploy/server/services/application";
 import { findPreviewDeploymentById } from "@dokploy/server/services/preview-deployment";
-import { mechanizePreviewDockerContainer } from "@dokploy/server/utils/builders/preview";
+import { mechanizeDockerContainer } from "@dokploy/server/utils/builders";
 import { withImageTag } from "@dokploy/server/utils/image-tag";
 import { execAsync } from "@dokploy/server/utils/process/execAsync";
 import { cloneGitlabRepository } from "@dokploy/server/utils/providers/gitlab";
@@ -79,11 +81,15 @@ const setup = (previewIsolatedVolumes: boolean, overrides = {}) =>
 		...overrides,
 	} as never);
 
-const deployed = () =>
-	vi.mocked(mechanizePreviewDockerContainer).mock.calls[0]?.[0];
+const deployed = () => vi.mocked(mechanizeDockerContainer).mock.calls[0]?.[0];
 
 const commands = () =>
-	vi.mocked(execAsync).mock.calls.map(([command]) => command);
+	vi
+		.mocked(execAsync)
+		.mock.calls.flatMap(([command, options]) => [
+			command,
+			(options as { input?: string } | undefined)?.input ?? "",
+		]);
 
 describe("branch previews", () => {
 	beforeEach(() => {
@@ -168,7 +174,11 @@ describe("branch previews", () => {
 			} as never);
 			await run(job);
 
-			expect(commands()[0]).toContain("docker pull acme/web\\:pr-42");
+			expect(
+				commands().some((command) =>
+					command.includes("docker pull acme/web\\:pr-42"),
+				),
+			).toBe(true);
 			expect(deployed()?.dockerImage).toBe("acme/web:pr-42");
 		},
 	);

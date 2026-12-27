@@ -13,6 +13,7 @@ vi.mock("@dokploy/server/index", async (importOriginal) => {
 	return {
 		...actual,
 		IS_CLOUD: true,
+		assertRepositorySourceAllowed: vi.fn(async () => undefined),
 		hasValidLicense: vi.fn(async () => false),
 		updateApplication: mockUpdateApplication,
 		assertServiceCredentialAccess: vi.fn(async () => {}),
@@ -25,6 +26,7 @@ vi.mock("@dokploy/server/index", async (importOriginal) => {
 
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 vi.mock("@/server/api/utils/audit", () => ({

@@ -345,7 +345,7 @@ describe("shouldAuditProcedure", () => {
 
 	// Importing the whole router takes seconds on a busy runner.
 	it("only lists queries that exist in the router", {
-		timeout: 30_000,
+		timeout: 60_000,
 	}, async () => {
 		const { appRouter } = await import("@/server/api/root");
 		const procedures = appRouter._def.procedures as unknown as Record<

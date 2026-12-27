@@ -37,6 +37,14 @@ const baseSettings: WebServerSettings = {
 	buildsConcurrency: 1,
 	buildTimeoutMinutes: 60,
 	logCleanupCron: null,
+	mcpEnabled: false,
+	s3EnvAuthOrganizationId: null,
+	agentConfig: {
+		token: "",
+		interval: 60,
+		retentionDays: 30,
+		thresholds: { cpu: 0, memory: 0 },
+	},
 	metricsConfig: {
 		containers: {
 			refreshRate: 20,

@@ -10,9 +10,7 @@ import {
 	findNotificationById,
 	findOrganizationById,
 	findPasskeysByUserId,
-	findServerById,
 	findUserById,
-	getAccessibleServerIds,
 	getDokployUrl,
 	getRootAdminIds,
 	getUserByToken,
@@ -995,7 +993,7 @@ export const userRouter = createTRPCRouter({
 					action: "update",
 					resourceType: "user",
 					resourceId: input.id,
-					resourceName: (await findUserById(input.id)).email,
+					resourceName: (await findUserById(input.id))?.email,
 				});
 			} catch (error) {
 				throw error;
@@ -1013,7 +1011,6 @@ export const userRouter = createTRPCRouter({
 			},
 		});
 	}),
-
 
 	generateToken: protectedProcedure.mutation(async () => {
 		return "token";

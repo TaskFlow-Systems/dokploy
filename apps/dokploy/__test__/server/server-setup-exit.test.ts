@@ -112,6 +112,12 @@ vi.mock(
 	}),
 );
 
+vi.mock("@dokploy/server/setup/monitoring-setup", async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	deployAgent: vi.fn(),
+	setupMonitoring: vi.fn(),
+}));
+
 vi.mock(
 	"@dokploy/server/utils/servers/destination",
 	async (importOriginal) => ({

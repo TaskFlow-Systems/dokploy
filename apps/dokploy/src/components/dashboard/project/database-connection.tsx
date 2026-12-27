@@ -750,7 +750,13 @@ export function LibsqlConnection({ id }: { id: string }) {
 			}
 			internal={[
 				{ label: "Host", value: credentials.appName },
-				{ label: "Ports", value: "8080 · gRPC 5001 · admin 5000", copy: false },
+				{
+					label: "Ports",
+					value: isPrimary
+						? "8080 · gRPC 5001 · admin 5000"
+						: "8080 · admin 5000",
+					copy: false,
+				},
 				{ label: "User", value: credentials.databaseUser },
 				{
 					label: "Password",
@@ -769,10 +775,17 @@ export function LibsqlConnection({ id }: { id: string }) {
 					secret: true,
 					resolve: async () => url(await reveal(), credentials.appName, 8080),
 				},
-				{
-					label: "Replication",
-					value: buildLibsqlGrpcUrl({ host: credentials.appName, port: 5001 }),
-				},
+				...(isPrimary
+					? [
+							{
+								label: "Replication",
+								value: buildLibsqlGrpcUrl({
+									host: credentials.appName,
+									port: 5001,
+								}),
+							},
+						]
+					: []),
 			]}
 			ports={[
 				{

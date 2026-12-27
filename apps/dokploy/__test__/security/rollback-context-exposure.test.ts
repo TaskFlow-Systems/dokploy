@@ -183,7 +183,7 @@ describe("rollback full context exposure", () => {
 			.delete({ rollbackId: "rollback-1" });
 
 		expect(mocks.checkServicePermissionAndAccess).toHaveBeenCalledWith(
-			ctx,
+			expect.objectContaining(ctx),
 			"app-1",
 			{ deployment: ["create"] },
 		);

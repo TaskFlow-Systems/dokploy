@@ -38,7 +38,6 @@ import {
 	addNewEnvironment,
 	addNewProject,
 	addNewService,
-	assertEnvironmentAccess,
 	checkPermission,
 	checkProjectAccess,
 	checkServicePermissionAndAccess,

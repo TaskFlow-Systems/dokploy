@@ -15,6 +15,7 @@ vi.mock("@dokploy/server/db", () => ({
 }));
 
 vi.mock("@dokploy/server/constants", () => ({
+	IS_DEMO: false,
 	paths: () => ({ VOLUME_BACKUPS_PATH: "/tmp/volume-backups" }),
 }));
 

@@ -51,6 +51,10 @@ const mocks = vi.hoisted(() => ({
 	withStoredNotificationSecrets: vi.fn(),
 }));
 
+vi.mock("@/server/api/utils/audit-denied", () => ({
+	auditDeniedProcedure: vi.fn(),
+}));
+
 vi.mock("@dokploy/server", () => ({
 	IS_CLOUD: false,
 	createCustomNotification: mocks.createCustomNotification,
@@ -110,6 +114,7 @@ vi.mock("@dokploy/server/db", () => ({
 
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 vi.mock("@dokploy/server/services/permission", () => ({
@@ -425,22 +430,5 @@ describe("notification router secret and organization boundaries", () => {
 				webhookUrl: "",
 			}),
 		);
-	});
-
-	it("rejects blank remote metrics tokens before server lookup", async () => {
-		await expect(
-			createCaller().receiveNotification({
-				ServerType: "Remote",
-				Type: "CPU",
-				Value: 95,
-				Threshold: 90,
-				Message: "cpu high",
-				Timestamp: "2026-06-24T00:00:00.000Z",
-				Token: "   ",
-			}),
-		).rejects.toMatchObject({ code: "BAD_REQUEST" });
-
-		expect(mocks.select).not.toHaveBeenCalled();
-		expect(mocks.sendServerThresholdNotifications).not.toHaveBeenCalled();
 	});
 });

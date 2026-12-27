@@ -92,7 +92,9 @@ const buildContainerSpec = async (overrides: Record<string, unknown> = {}) => {
 
 beforeEach(() => {
 	for (const mock of Object.values(mocks)) mock.mockReset();
-	mocks.inspectService.mockRejectedValue(new Error("service not found"));
+	mocks.inspectService.mockRejectedValue(
+		Object.assign(new Error("service not found"), { statusCode: 404 }),
+	);
 	mocks.updateService.mockResolvedValue(undefined);
 	mocks.createService.mockResolvedValue(undefined);
 });
@@ -104,8 +106,11 @@ describe("buildRedis startup command", () => {
 		expect(spec.Command).toEqual(["/bin/sh"]);
 		expect(spec.Args).toEqual([
 			"-c",
-			`exec redis-server --requirepass ${PASSWORD}`,
+			'exec redis-server --requirepass "${DOKPLOY_DB_PASSWORD:?no password to start Redis with}" --port 6379',
 		]);
+		expect(
+			mocks.createService.mock.calls[0]?.[0]?.TaskTemplate?.ContainerSpec?.Env,
+		).toContain(`DOKPLOY_DB_PASSWORD=${PASSWORD}`);
 	});
 
 	it("keeps a custom command unchanged without the default exec wrapper", async () => {

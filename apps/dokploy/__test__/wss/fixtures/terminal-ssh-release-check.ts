@@ -70,6 +70,14 @@ Bun?.plugin({
 						authMethod: "session",
 					},
 				}),
+				validateApiRequest: async () => ({
+					user: { id: "user-1" },
+					session: {
+						id: "session-1",
+						activeOrganizationId: "org-1",
+						authMethod: "session",
+					},
+				}),
 			},
 			loader: "object",
 		}));
@@ -82,7 +90,8 @@ Bun?.plugin({
 				"export const canAccessTerminalOverWss = async () => true;",
 			"server-permission.ts":
 				"export const canAccessServerTerminalWebSocket = async () => true;",
-			"plan.ts": "export const hasPlanOverWss = async () => true;",
+			"plan.ts":
+				"export const hasPlanOverWss = async () => true; export const isSignInBlockedOverWss = () => false;",
 			"../utils/docker.ts": "export const getDockerHost = async () => '';",
 		};
 		build.onLoad(

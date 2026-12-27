@@ -58,6 +58,7 @@ import {
 import {
 	isApiKeySession,
 	isGuardedNonBrowserSession,
+	isOAuthSession,
 } from "@/server/api/utils/api-key-session";
 import { hasPlanAccess } from "@/server/utils/billing";
 import { shouldAuditProcedure } from "./utils/audit";
@@ -263,18 +264,20 @@ const readOnlyDemoProcedure = t.procedure.use(
 const apiKeyOutputGuard = t.middleware(
 	async ({ ctx, path, type, getRawInput, next }) => {
 		const nonBrowserSession = isGuardedNonBrowserSession(ctx.session);
+		const delegatedSession =
+			isApiKeySession(ctx.session) || isOAuthSession(ctx.session);
 		if (nonBrowserSession) {
 			assertProcedureAllowedForApiKey(path);
-			if (type === "mutation") {
-				assertNoRedactedTextInInput(path, await getRawInput());
-			}
+		}
+		if (delegatedSession && type === "mutation") {
+			assertNoRedactedTextInInput(path, await getRawInput());
 		}
 		const result = await next();
 		// Any write may have stored a new secret, whoever made it.
 		if (type === "mutation") {
 			resetKnownSecretMatcherCache();
 		}
-		if (!nonBrowserSession) {
+		if (!delegatedSession) {
 			return result;
 		}
 		if (result.ok) {

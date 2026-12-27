@@ -257,7 +257,7 @@ describe("GitHub app webhook auto-deploy", () => {
 		]);
 		const res = createResponse();
 
-		await handler(createPushRequest("main"), res);
+		await handler(createPushRequest("main") as never, res);
 
 		expect(mocks.queueAdd).toHaveBeenCalledWith(
 			"deployments",

@@ -110,6 +110,7 @@ vi.mock("@dokploy/server/index", () => ({
 
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 vi.mock("@dokploy/server/services/permission", () => ({

@@ -99,6 +99,7 @@ vi.mock(
 );
 
 vi.mock("@dokploy/server/services/deployment", () => ({
+	appendDeploymentLog: vi.fn(),
 	createDeployment: mocks.createDeployment,
 	updateDeploymentStatus: mocks.updateDeploymentStatus,
 	updateDeployment: mocks.updateDeployment,

@@ -27,6 +27,9 @@ export const assertRcloneAdditionalFlagsAllowed = (
 	flags?: readonly string[] | null,
 ) => {
 	for (const flag of flags || []) {
+		if (isDisallowedAdditionalFlag(flag)) {
+			throw new Error(DISALLOWED_ADDITIONAL_FLAG_ERROR);
+		}
 		if (!isRcloneAdditionalFlagAllowed(flag)) {
 			throw new Error(RCLONE_ADDITIONAL_FLAG_ERROR);
 		}

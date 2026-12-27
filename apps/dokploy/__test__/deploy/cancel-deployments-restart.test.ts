@@ -18,19 +18,25 @@ vi.mock("@dokploy/server/db", () => {
 		leftJoin: () => select,
 		where: async () => state.running,
 	};
+	const dbMock = {
+		execute: vi.fn(async () => undefined),
+		select: () => select,
+		update: (table: unknown) => ({
+			set: (values: Record<string, unknown>) => ({
+				where: (where: SQL) => {
+					state.updates.push({ table, values, where });
+					return Object.assign(Promise.resolve([]), {
+						returning: async () => state.cancelled,
+					});
+				},
+			}),
+		}),
+	};
 	return {
 		db: {
-			select: () => select,
-			update: (table: unknown) => ({
-				set: (values: Record<string, unknown>) => ({
-					where: (where: SQL) => {
-						state.updates.push({ table, values, where });
-						return Object.assign(Promise.resolve([]), {
-							returning: async () => state.cancelled,
-						});
-					},
-				}),
-			}),
+			...dbMock,
+			transaction: async (fn: (tx: typeof dbMock) => Promise<unknown>) =>
+				fn(dbMock),
 		},
 	};
 });

@@ -760,7 +760,7 @@ const runPreviewDeployment = async (
 			runBuildCommand,
 		});
 
-		if (application.mounts.some((mount) => mount.type === "file")) {
+		if ((application.mounts ?? []).some((mount) => mount.type === "file")) {
 			const { APPLICATIONS_PATH } = paths(!!application.serverId);
 			const from = join(APPLICATIONS_PATH, sourceAppName, "files");
 			const to = join(APPLICATIONS_PATH, preview.appName, "files");

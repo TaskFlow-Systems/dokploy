@@ -75,6 +75,7 @@ vi.mock("@dokploy/server", () => ({
 
 vi.mock("@dokploy/server/constants", () => ({
 	IS_CLOUD: false,
+	IS_DEMO: false,
 	paths: vi.fn(() => ({ BASE_PATH: "/etc/dokploy" })),
 }));
 

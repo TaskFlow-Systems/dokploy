@@ -16,6 +16,7 @@ const providerMocks = vi.hoisted(() => ({
 
 const authMocks = vi.hoisted(() => ({
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 const dbMocks = vi.hoisted(() => ({
@@ -41,6 +42,7 @@ vi.mock("@dokploy/server", () => ({
 
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: authMocks.validateRequest,
+	validateApiRequest: authMocks.validateRequest,
 }));
 
 vi.mock("@dokploy/server/db", () => ({

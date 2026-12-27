@@ -1,5 +1,4 @@
 import {
-	assertServerAccess,
 	createBackup,
 	findBackupById,
 	findBackupsByDbId,
@@ -49,6 +48,7 @@ import {
 	buildRcloneS3Command,
 	getBackupShortId,
 	getRcloneS3Destination,
+	getS3CredentialsOptions,
 	normalizeS3Path,
 } from "@dokploy/server/utils/backups/utils";
 import { normalizeRelativeFilePath } from "@dokploy/server/utils/filesystem/safe-path";
@@ -613,6 +613,12 @@ const assertBackupListingServerAccess = async (
 	ctx: BackupAccessCtx,
 	serverId?: string,
 ) => {
+	if (IS_CLOUD && !isRemoteBackupListingServer(serverId)) {
+		throw new TRPCError({
+			code: "BAD_REQUEST",
+			message: "Server is required to list backup files on Dokploy Cloud",
+		});
+	}
 	await assertTargetServerAccess(ctx, serverId);
 
 	if (!isRemoteBackupListingServer(serverId)) {
@@ -1142,13 +1148,13 @@ export const backupRouter = createTRPCRouter({
 			}
 			await assertBackupListingServerAccess(ctx, input.serverId);
 
-			const destination = await assertRcloneS3DestinationAllowed(
-				await assertDestinationAccess(
-					input.destinationId,
-					ctx.session.activeOrganizationId,
-				),
+			const rawDestination = await assertDestinationAccess(
+				input.destinationId,
+				ctx.session.activeOrganizationId,
 			);
 			try {
+				const destination =
+					await assertRcloneS3DestinationAllowed(rawDestination);
 				if (input.webServerBackups) {
 					return await listWebServerBackupFiles(destination, input.search);
 				}
@@ -1165,14 +1171,25 @@ export const backupRouter = createTRPCRouter({
 				}
 
 				const scopes = getBackupListingScopes(allowedPrefixes, input.search);
+				const hasStaticKeys = Boolean(
+					destination.accessKey?.trim() && destination.secretAccessKey?.trim(),
+				);
+				const s3Options = hasStaticKeys
+					? { serverId: input.serverId }
+					: await getS3CredentialsOptions(input.serverId);
 				const results: RcloneFile[] = [];
 
 				for (const scope of scopes) {
-					const listCommand = `${buildRcloneS3Command("lsjson", destination, [
-						getRcloneS3Destination(destination, scope.baseDir),
-						"--no-mimetype",
-						"--no-modtime",
-					])} 2>/dev/null`;
+					const listCommand = `${buildRcloneS3Command(
+						"lsjson",
+						destination,
+						[
+							getRcloneS3Destination(destination, scope.baseDir),
+							"--no-mimetype",
+							"--no-modtime",
+						],
+						s3Options,
+					)} 2>/dev/null`;
 
 					let stdout = "";
 
@@ -1337,17 +1354,19 @@ export const backupRouter = createTRPCRouter({
 			}
 
 			const assertBackupFileInService = (
+				serviceBackups: { appName: string }[],
 				filePath: string,
 				...folders: string[]
 			) => {
 				const name = filePath.split("/").at(-1) ?? "";
 				const parentFolder = filePath.split("/").at(-2) ?? "";
-				const shortId =
-					/Z-([a-z0-9]{6})\.(sql|bson)\.gz(\.age|\.bin)?$/.exec(name)?.[1];
+				const shortId = /Z-([a-z0-9]{6})\.(sql|bson)\.gz(\.age|\.bin)?$/.exec(
+					name,
+				)?.[1];
 				if (
 					filePath.split("/").includes("..") ||
 					!(
-						backups.some(
+						(serviceBackups ?? []).some(
 							(b) =>
 								name.startsWith(`${b.appName}-`) ||
 								(shortId === getBackupShortId(b.appName) &&
@@ -1382,7 +1401,11 @@ export const backupRouter = createTRPCRouter({
 				if (input.databaseType === "postgres") {
 					const postgres = await findPostgresById(databaseId);
 					service = postgres;
-					assertBackupFileInService(backupObjectPath, postgres.appName);
+					assertBackupFileInService(
+						postgres.backups,
+						backupObjectPath,
+						postgres.appName,
+					);
 					executeRestore = (onLog, secretKey) =>
 						restorePostgresBackup(
 							postgres,
@@ -1394,7 +1417,11 @@ export const backupRouter = createTRPCRouter({
 				} else if (input.databaseType === "mysql") {
 					const mysql = await findMySqlById(databaseId);
 					service = mysql;
-					assertBackupFileInService(backupObjectPath, mysql.appName);
+					assertBackupFileInService(
+						mysql.backups,
+						backupObjectPath,
+						mysql.appName,
+					);
 					executeRestore = (onLog, secretKey) =>
 						restoreMySqlBackup(
 							mysql,
@@ -1406,7 +1433,11 @@ export const backupRouter = createTRPCRouter({
 				} else if (input.databaseType === "mariadb") {
 					const mariadb = await findMariadbById(databaseId);
 					service = mariadb;
-					assertBackupFileInService(backupObjectPath, mariadb.appName);
+					assertBackupFileInService(
+						mariadb.backups,
+						backupObjectPath,
+						mariadb.appName,
+					);
 					executeRestore = (onLog, secretKey) =>
 						restoreMariadbBackup(
 							mariadb,
@@ -1418,7 +1449,11 @@ export const backupRouter = createTRPCRouter({
 				} else if (input.databaseType === "mongo") {
 					const mongo = await findMongoById(databaseId);
 					service = mongo;
-					assertBackupFileInService(backupObjectPath, mongo.appName);
+					assertBackupFileInService(
+						mongo.backups,
+						backupObjectPath,
+						mongo.appName,
+					);
 					executeRestore = (onLog, secretKey) =>
 						restoreMongoBackup(
 							mongo,
@@ -1430,7 +1465,11 @@ export const backupRouter = createTRPCRouter({
 				} else if (input.databaseType === "libsql") {
 					const libsql = await findLibsqlById(databaseId);
 					service = libsql;
-					assertBackupFileInService(backupObjectPath, libsql.appName);
+					assertBackupFileInService(
+						libsql.backups,
+						backupObjectPath,
+						libsql.appName,
+					);
 					executeRestore = (onLog, secretKey) =>
 						restoreLibsqlBackup(
 							libsql,
@@ -1453,6 +1492,7 @@ export const backupRouter = createTRPCRouter({
 				service = compose;
 				const serviceName = input.metadata?.serviceName;
 				assertBackupFileInService(
+					compose.backups,
 					backupObjectPath,
 					compose.appName,
 					...(serviceName ? [`${compose.appName}_${serviceName}`] : []),

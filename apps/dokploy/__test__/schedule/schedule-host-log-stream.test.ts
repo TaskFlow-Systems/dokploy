@@ -31,6 +31,7 @@ vi.mock("node:fs", async (importOriginal) => {
 
 vi.mock("@dokploy/server/constants", () => ({
 	IS_CLOUD: false,
+	IS_DEMO: false,
 	paths: () => ({ SCHEDULES_PATH: "/local-schedules" }),
 }));
 

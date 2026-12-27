@@ -1,13 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@dokploy/server/utils/process/execAsync", async () => {
-	const actual = await vi.importActual<
-		typeof import("@dokploy/server/utils/process/execAsync")
-	>("@dokploy/server/utils/process/execAsync");
-	return { ...actual, execAsync: vi.fn(), execAsyncRemote: vi.fn() };
-});
+const mocks = vi.hoisted(() => ({
+	execAsync: vi.fn(),
+	execAsyncRemote: vi.fn(),
+}));
 
-import { execAsync } from "@dokploy/server/utils/process/execAsync";
+vi.mock("@dokploy/server/utils/process/execAsync", () => ({
+	execAsync: mocks.execAsync,
+	execAsyncRemote: mocks.execAsyncRemote,
+}));
+
+vi.mock("../../../../packages/server/src/utils/process/execAsync", () => ({
+	execAsync: mocks.execAsync,
+	execAsyncRemote: mocks.execAsyncRemote,
+}));
+
 import { killDockerBuild } from "@/server/queues/queueSetup";
 
 const signalledBy = (command: string, processCommandLine: string) => {
@@ -16,16 +23,16 @@ const signalledBy = (command: string, processCommandLine: string) => {
 	return new RegExp(pattern).test(processCommandLine);
 };
 
-const lastCommand = () => vi.mocked(execAsync).mock.calls.at(-1)?.[0] as string;
+const lastCommand = () => mocks.execAsync.mock.calls.at(-1)?.[0] as string;
 
 describe("killDockerBuild", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		vi.mocked(execAsync).mockResolvedValue({ stdout: "", stderr: "" } as never);
+		mocks.execAsync.mockResolvedValue({ stdout: "", stderr: "" } as never);
 	});
 
 	it("only signals the build of the given application", async () => {
-		await killDockerBuild("application", "my-app-a1b2c3", null);
+		await killDockerBuild("application", null, "my-app-a1b2c3");
 
 		expect(
 			signalledBy(
@@ -60,7 +67,7 @@ describe("killDockerBuild", () => {
 	});
 
 	it("only signals the deployment of the given compose stack", async () => {
-		await killDockerBuild("compose", "my-stack-a1b2c3", null);
+		await killDockerBuild("compose", null, "my-stack-a1b2c3");
 
 		expect(
 			signalledBy(

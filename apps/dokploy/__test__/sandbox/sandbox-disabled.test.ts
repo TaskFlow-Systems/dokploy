@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 		user: { id: "user-1", email: "test@test.com" },
 	},
 	validateRequest: vi.fn(() => new Promise<never>(() => {})),
+	validateApiRequest: vi.fn(() => new Promise<never>(() => {})),
 }));
 
 vi.mock("@dokploy/server", () => ({
@@ -27,10 +28,12 @@ vi.mock("@dokploy/server", () => ({
 	resolveTrustedOriginsForAuthRequest: vi.fn(async () => []),
 	SANDBOX_TEMPLATES: { node: { image: "node:24" } },
 	validateRequest: mocks.validateRequest,
+	validateApiRequest: mocks.validateRequest,
 }));
 
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: mocks.validateRequest,
+	validateApiRequest: mocks.validateRequest,
 }));
 
 vi.mock("@dokploy/server/db", () => ({

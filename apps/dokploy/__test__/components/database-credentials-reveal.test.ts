@@ -8,12 +8,10 @@ const source = readFileSync(join(__dirname, "../..", cardPath), "utf8");
 describe("database credentials card (UI v2)", () => {
 	it("loads the passwords before showing or copying", () => {
 		expect(source).toContain("useDatabaseCredentials(");
-		const inputs = source.match(/<ToggleVisibilityInput[\s\S]*?\/>/g) ?? [];
-		expect(inputs.length).toBeGreaterThan(0);
-		for (const input of inputs) {
-			expect(input).toContain("resolveValue=");
-			expect(input).not.toMatch(/value=\{[^}]*\bdata\b/);
-		}
+		expect(source).toContain("ConnectionView");
+		const resolvers = source.match(/resolve:\s*async\s*\(\)\s*=>/g) ?? [];
+		expect(resolvers.length).toBeGreaterThanOrEqual(6);
+		expect(source).not.toMatch(/value:\s*[^,\n]*\bdata\b/);
 	});
 
 	it("forgets the shown passwords after a change", () => {

@@ -71,7 +71,10 @@ export const restoreMariadbBackup = async (
 				encrypted ? { input: ageSecretKey } : undefined,
 			);
 		} else {
-			await execAsync(command, encrypted ? { input: ageSecretKey } : undefined);
+			await execAsync(command, {
+				shell: "/bin/bash",
+				...(encrypted ? { input: ageSecretKey } : {}),
+			});
 		}
 
 		emit("Restore completed successfully!");

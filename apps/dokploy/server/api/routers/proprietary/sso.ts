@@ -588,7 +588,7 @@ export const ssoRouter = createTRPCRouter({
 			await audit(ctx, {
 				action: "create",
 				resourceType: "sso",
-				resourceName: normalized,
+				resourceName: trustedOrigin,
 				metadata: { type: "trustedOrigin" },
 			});
 			return { success: true };
@@ -666,8 +666,12 @@ export const ssoRouter = createTRPCRouter({
 			await audit(ctx, {
 				action: "update",
 				resourceType: "sso",
-				resourceName: newNorm,
-				metadata: { type: "trustedOrigin", before: oldNorm, after: newNorm },
+				resourceName: trustedOrigin,
+				metadata: {
+					type: "trustedOrigin",
+					before: oldNorm,
+					after: trustedOrigin,
+				},
 			});
 			return { success: true };
 		}),

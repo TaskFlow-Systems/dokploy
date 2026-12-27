@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@dokploy/server/constants", () => ({
+	IS_DEMO: false,
 	docker: {
 		modem: { dial: mocks.dial },
 		info: mocks.info,

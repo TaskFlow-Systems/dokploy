@@ -156,7 +156,7 @@ export const githubRouter = createTRPCRouter({
 			return await filterExcludedRepositories(
 				github.gitProvider,
 				await getGithubRepositories(input.githubId),
-				(repo) => repo.id,
+				(repo) => String(repo.id),
 			);
 		}),
 	getGithubBranches: protectedProcedure

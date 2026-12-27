@@ -25,6 +25,10 @@ const mocks = vi.hoisted(() => ({
 	findMemberByUserId: vi.fn(),
 }));
 
+vi.mock("@/server/api/utils/audit-denied", () => ({
+	auditDeniedProcedure: vi.fn(),
+}));
+
 vi.mock("@dokploy/server/db", async () => {
 	const schema = await import("@dokploy/server/db/schema");
 	const { createFakeDrizzleDb } = await import("../helpers/fake-drizzle-db");

@@ -5,7 +5,7 @@ import {
 	getMcpResourceMetadata,
 	isMcpResource,
 } from "@dokploy/server/services/mcp-oauth";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isAllowedForOAuthClient } from "@/server/api/utils/oauth-access";
 import { buildMcpResumeUrl, decodeMcpRequest } from "../../src/lib/mcp-oauth";
 
@@ -30,6 +30,7 @@ vi.mock("@dokploy/server/services/permission", () => ({
 const encode = (query: string) => Buffer.from(query).toString("base64url");
 
 beforeEach(() => {
+	vi.stubEnv("DOKPLOY_MCP_ENABLED", "true");
 	delete process.env.BETTER_AUTH_URL;
 	state.settings = {
 		host: "dokploy.example.com",
@@ -38,6 +39,10 @@ beforeEach(() => {
 	};
 	state.block = null;
 	state.hasApiPermission = true;
+});
+
+afterEach(() => {
+	vi.unstubAllEnvs();
 });
 
 describe("MCP OAuth configuration", () => {

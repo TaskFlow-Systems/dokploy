@@ -230,7 +230,13 @@ describe("initCancelDeployments", () => {
 			expect(update?.viaTx).toBe(true);
 			expect(update?.values).toEqual({ [column]: "idle" });
 			expect(update?.whereSql).toContain(`"${column}" = $1`);
-			expect(update?.whereParams).toEqual(["running"]);
+			expect(update?.whereParams).toEqual(
+				table === "application"
+					? ["running", "app-1"]
+					: table === "compose"
+						? ["running", "compose-1"]
+						: ["running"],
+			);
 		}
 
 		const operationUpdate = mocks.updates.find(

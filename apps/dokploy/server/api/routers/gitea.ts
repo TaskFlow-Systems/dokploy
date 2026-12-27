@@ -1,6 +1,7 @@
 import {
 	assertGitProviderAccess,
 	assertGitProviderManagementAccess,
+	canViewGitProviderSecrets,
 	createGitea,
 	filterExcludedRepositories,
 	findGiteaById,
@@ -124,6 +125,7 @@ export const giteaRouter = createTRPCRouter({
 			const gitProviderId = await findGiteaGitProviderId(giteaId);
 			await assertGitProviderAccess(gitProviderId, ctx.session);
 			await assertGitProviderManagementAccess(gitProviderId, ctx.session);
+			const gitea = await findGiteaById(giteaId);
 
 			try {
 				return await filterExcludedRepositories(
@@ -179,6 +181,7 @@ export const giteaRouter = createTRPCRouter({
 			const gitProviderId = await findGiteaGitProviderId(giteaId);
 			await assertGitProviderAccess(gitProviderId, ctx.session);
 			await assertGitProviderManagementAccess(gitProviderId, ctx.session);
+			const gitea = await findGiteaById(giteaId);
 
 			try {
 				const result = await testGiteaConnection({

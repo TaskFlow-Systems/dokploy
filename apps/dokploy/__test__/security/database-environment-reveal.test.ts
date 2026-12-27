@@ -123,6 +123,7 @@ const createContext = () =>
 		req: {},
 		res: {},
 		session: {
+			id: "session-1",
 			userId: "user-1",
 			activeOrganizationId: "org-1",
 		},

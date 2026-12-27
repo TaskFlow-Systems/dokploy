@@ -32,7 +32,11 @@ const globalForSsh = globalThis as unknown as { sshPool?: Set<Connection> };
 globalForSsh.sshPool ??= new Set();
 const pool = globalForSsh.sshPool;
 
-const getConfig = (server: Server, host: string, privateKey: string | undefined) => ({
+const getConfig = (
+	server: Server,
+	host: string,
+	privateKey: string | undefined,
+) => ({
 	host,
 	port: server.port,
 	username: server.username,
@@ -110,9 +114,19 @@ export const openSshChannel = async <T extends EventEmitter>(
 	try {
 		await connection.ready;
 		const channel = await new Promise<T>((resolve, reject) => {
-			open(connection.client, (error, channel) =>
-				error ? reject(error) : resolve(channel),
-			);
+			let settled = false;
+			const onError = (error: Error) => {
+				if (settled) return;
+				settled = true;
+				reject(error);
+			};
+			connection.client.once("error", onError);
+			open(connection.client, (error, channel) => {
+				connection.client.off("error", onError);
+				if (settled) return;
+				settled = true;
+				error ? reject(error) : resolve(channel);
+			});
 		});
 		channel.once("close", () => release(connection));
 		return { client: connection.client, channel };

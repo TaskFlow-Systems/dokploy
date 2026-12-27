@@ -110,7 +110,6 @@ import {
 import { guardScheduledRun } from "@dokploy/server/utils/crons/guard";
 import { notifyInBackground } from "@dokploy/server/utils/notifications/background";
 import { isProtectedTraefikPath } from "@dokploy/server/utils/traefik/application";
-import { generateOpenApiDocument } from "@dokploy/trpc-openapi";
 import { TRPCError } from "@trpc/server";
 import { observable } from "@trpc/server/observable";
 import { eq, sql } from "drizzle-orm";
@@ -151,7 +150,6 @@ import {
 	adminProcedure,
 	createTRPCRouter,
 	enterpriseOwnerProcedure,
-	enterpriseProcedure,
 	instanceOwnerProcedure,
 	protectedProcedure,
 	publicProcedure,

@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@dokploy/server/db", () => ({ db: {} }));
 vi.mock("@dokploy/server/constants", () => ({
 	IS_CLOUD: false,
+	IS_DEMO: false,
 	paths: (isServer: boolean) => ({
 		VECTOR_PATH: isServer ? "/etc/dokploy/vector" : "/local/dokploy/vector",
 	}),

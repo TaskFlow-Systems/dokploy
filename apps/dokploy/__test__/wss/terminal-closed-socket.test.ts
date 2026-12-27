@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 	resolveServerDestinationHost: vi.fn(),
 	setupLocalServerSSHKey: vi.fn(),
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 vi.mock("@dokploy/server", () => ({
@@ -28,6 +29,7 @@ vi.mock("@dokploy/server", () => ({
 	findServerById: mocks.findServerById,
 	resolveTrustedOriginsForAuthRequest: vi.fn(async () => []),
 	validateRequest: mocks.validateRequest,
+	validateApiRequest: mocks.validateRequest,
 }));
 
 vi.mock("@dokploy/server/utils/servers/destination", () => ({

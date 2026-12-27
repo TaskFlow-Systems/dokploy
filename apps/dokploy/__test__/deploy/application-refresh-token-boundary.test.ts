@@ -1,3 +1,4 @@
+import type { IncomingMessage } from "node:http";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createNodeResponse } from "../utils/node-http";
 
@@ -98,7 +99,7 @@ const createGithubRequest = () =>
 				},
 			],
 		},
-	}) as unknown as NextApiRequest;
+	}) as unknown as IncomingMessage & { body?: any };
 
 const createGitlabRequest = (token: string) =>
 	({
@@ -121,7 +122,7 @@ const createGitlabRequest = (token: string) =>
 				},
 			],
 		},
-	}) as unknown as NextApiRequest;
+	}) as unknown as IncomingMessage & { body?: any };
 
 const createGiteaRequest = () =>
 	({
@@ -143,7 +144,7 @@ const createGiteaRequest = () =>
 				},
 			],
 		},
-	}) as unknown as NextApiRequest;
+	}) as unknown as IncomingMessage & { body?: any };
 
 const createManualRequest = () =>
 	({
@@ -153,7 +154,7 @@ const createManualRequest = () =>
 		},
 		headers: {},
 		body: {},
-	}) as unknown as NextApiRequest;
+	}) as unknown as IncomingMessage & { body?: any };
 
 const createApplication = (overrides: Record<string, unknown> = {}) => ({
 	applicationId: "application-1",

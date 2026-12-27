@@ -63,7 +63,7 @@ export default defineConfig(({ command }) => ({
 			"@xterm/xterm",
 			"@xterm/addon-attach",
 			"@xterm/addon-clipboard",
-			"xterm-addon-fit",
+			"@xterm/addon-fit",
 		],
 	},
 	resolve: {

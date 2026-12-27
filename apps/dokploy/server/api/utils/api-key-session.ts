@@ -20,9 +20,7 @@ export const isOAuthSession = (session: SessionLike) =>
 	session?.authMethod === "oauth" || !!session?.oauthClientId;
 
 export const isBrowserCookieSession = (session: SessionLike) =>
-	Boolean(
-		session?.id && !isApiKeySession(session) && !isOAuthSession(session),
-	);
+	Boolean(session?.id && !isApiKeySession(session) && !isOAuthSession(session));
 
 export const isGuardedNonBrowserSession = (session: SessionLike) =>
 	Boolean(session && !isBrowserCookieSession(session));

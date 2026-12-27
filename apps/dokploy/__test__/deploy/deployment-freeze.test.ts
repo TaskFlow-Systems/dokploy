@@ -125,6 +125,7 @@ const mocks = vi.hoisted(() => ({
 	queueGetJobs: vi.fn(async () => []),
 	cloudDeploy: vi.fn(async () => undefined),
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 	upsertApplicationEnvironment: vi.fn(),
 	updateApplication: vi.fn(async () => undefined),
 	updateApplicationStatus: vi.fn(async () => undefined),
@@ -417,6 +418,7 @@ vi.mock("@dokploy/server", async (importOriginal) => {
 		updatePreviewDeployment: mocks.updatePreviewDeployment,
 		upsertApplicationEnvironment: mocks.upsertApplicationEnvironment,
 		validateRequest: mocks.validateRequest,
+		validateApiRequest: mocks.validateRequest,
 	};
 });
 

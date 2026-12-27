@@ -3,7 +3,6 @@ import { join } from "node:path";
 import {
 	addDomainToCompose,
 	assertRepositorySourceAllowed,
-	assertServiceCredentialAccess,
 	clearOldDeployments,
 	cloneCompose,
 	createCommand,

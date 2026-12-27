@@ -1,6 +1,7 @@
 import {
 	assertGitProviderAccess,
 	assertGitProviderManagementAccess,
+	canViewGitProviderSecrets,
 	createBitbucket,
 	filterExcludedRepositories,
 	findBitbucketById,

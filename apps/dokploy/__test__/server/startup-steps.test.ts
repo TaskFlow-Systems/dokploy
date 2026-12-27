@@ -68,6 +68,7 @@ vi.mock("@dokploy/server/utils/notifications/utils", () => ({
 
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 vi.mock("@/server/api/utils/audit", () => ({
@@ -734,7 +735,7 @@ describe("server startup ordering", () => {
 
 		const beforeListen = serverSource.slice(0, listenIndex);
 		expect(beforeListen).toMatch(
-			/if\s*\(\s*process\.env\.NODE_ENV\s*===\s*"production"\s*&&\s*!IS_CLOUD\s*\)\s*\{[^}]*await\s+runStartupStep\(\s*"initCancelDeployments"\s*,\s*\(\)\s*=>\s*initCancelDeployments\(\)\s*,?\s*\)/,
+			/if\s*\(\s*isProd\s*&&\s*!IS_CLOUD\s*\)\s*\{[^}]*await\s+runStartupStep\(\s*"initCancelDeployments"\s*,\s*\(\)\s*=>\s*initCancelDeployments\(\)\s*,?\s*\)/,
 		);
 		expect(serverSource.slice(listenIndex)).not.toContain(
 			"initCancelDeployments",

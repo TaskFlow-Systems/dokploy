@@ -24,6 +24,7 @@ vi.mock("@dokploy/server/constants", async () => {
 });
 
 vi.mock("@dokploy/server/db", () => ({
+	IS_DEMO: false,
 	db: { query: { mounts: { findFirst: vi.fn() } } },
 }));
 

@@ -247,7 +247,7 @@ describe("wiring that the type checker cannot see", () => {
 
 	it("the form loads and sends the setting for every provider", () => {
 		const form = read(
-			"dokploy/components/dashboard/settings/notifications/handle-notifications.tsx",
+			"dokploy/src/components/dashboard/settings/notifications/handle-notifications.tsx",
 		);
 
 		for (const [flag, setting] of [

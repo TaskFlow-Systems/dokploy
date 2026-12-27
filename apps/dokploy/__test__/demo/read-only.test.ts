@@ -9,7 +9,10 @@ vi.mock("@dokploy/server/constants", async (importOriginal) => ({
 		return mocks.demo;
 	},
 }));
-vi.mock("@dokploy/server/lib/auth", () => ({ validateRequest: vi.fn() }));
+vi.mock("@dokploy/server/lib/auth", () => ({
+	validateApiRequest: vi.fn(),
+	validateRequest: vi.fn(),
+}));
 vi.mock("@dokploy/server/db", () => ({
 	db: {
 		query: {
@@ -117,7 +120,11 @@ const router = createTRPCRouter({
 });
 const caller = router.createCaller({
 	user: { id: "demo-user", role: "admin" },
-	session: { activeOrganizationId: "demo-org" },
+	session: {
+		id: "demo-session",
+		activeOrganizationId: "demo-org",
+		authMethod: "session",
+	},
 } as never);
 
 describe("demo mode", () => {

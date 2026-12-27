@@ -19,10 +19,8 @@ export default defineConfig({
 			...(onlyRealTests ? [] : [realTests]),
 		],
 		pool: "forks",
-		// Reloading node_modules for every file was most of the run time; setup.ts
-		// resets the module graph and env between files instead.
-		isolate: false,
-		// The first test of a file pays for importing @dokploy/server after resetModules.
+		// Keep per-file isolation enabled so vi.mock() factories never bleed across
+		// test suites (fork adds hundreds of module-mocking unit tests).
 		testTimeout: 20_000,
 		setupFiles: [path.resolve(__dirname, "setup.ts")],
 	},
@@ -47,6 +45,7 @@ export default defineConfig({
 		dedupe: [
 			"better-auth",
 			"@better-auth/api-key",
+			"@better-auth/oauth-provider",
 			"@better-auth/passkey",
 			"@better-auth/scim",
 			"@better-auth/sso",

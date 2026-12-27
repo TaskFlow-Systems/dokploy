@@ -2,92 +2,22 @@ import { REDACTED_SECRET_VALUE } from "@dokploy/server/utils/security/redaction"
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-	getDokployUrl: vi.fn(),
-	getWebServerSettings: vi.fn(),
-	setupWebMonitoring: vi.fn(),
-	updateWebServerSettings: vi.fn(),
+	deployAgent: vi.fn(),
+	findAgentSettings: vi.fn(),
+	audit: vi.fn(),
 }));
-
-const redactWebServerSettings = <T extends { metricsConfig?: any } | null>(
-	settings: T,
-) => {
-	if (!settings) {
-		return settings;
-	}
-
-	return {
-		...settings,
-		metricsConfig: {
-			...settings.metricsConfig,
-			server: {
-				...settings.metricsConfig?.server,
-				token: settings.metricsConfig?.server?.token
-					? REDACTED_SECRET_VALUE
-					: settings.metricsConfig?.server?.token,
-			},
-		},
-	};
-};
-
-const resolveWebServerMetricsConfigUpdate = (
-	metricsConfig: {
-		server: {
-			token: string;
-		};
-	},
-	currentMetricsConfig:
-		| {
-				server?: {
-					token?: string;
-				};
-		  }
-		| null
-		| undefined,
-) => ({
-	...metricsConfig,
-	server: {
-		...metricsConfig.server,
-		token:
-			metricsConfig.server.token === REDACTED_SECRET_VALUE
-				? (currentMetricsConfig?.server?.token ?? "")
-				: metricsConfig.server.token,
-	},
-});
 
 vi.mock("@dokploy/server", () => ({
 	IS_CLOUD: false,
-	getDokployUrl: mocks.getDokployUrl,
-	getWebServerSettings: mocks.getWebServerSettings,
-	redactWebServerSettings,
-	resolveWebServerMetricsConfigUpdate,
-	setupWebMonitoring: mocks.setupWebMonitoring,
-	updateWebServerSettings: mocks.updateWebServerSettings,
+	deployAgent: mocks.deployAgent,
+	findAgentSettings: mocks.findAgentSettings,
+}));
+
+vi.mock("../../server/api/utils/audit", () => ({
+	audit: mocks.audit,
 }));
 
 const { adminRouter } = await import("../../server/api/routers/admin");
-
-const metricsConfig = {
-	server: {
-		refreshRate: 60,
-		port: 4500,
-		token: REDACTED_SECRET_VALUE,
-		urlCallback:
-			"https://dokploy.example.com/api/trpc/notification.receiveNotification",
-		retentionDays: 7,
-		cronJob: "0 0 * * *",
-		thresholds: {
-			cpu: 80,
-			memory: 80,
-		},
-	},
-	containers: {
-		refreshRate: 60,
-		services: {
-			include: [],
-			exclude: [],
-		},
-	},
-};
 
 const createCaller = () =>
 	adminRouter.createCaller({
@@ -104,66 +34,36 @@ const createCaller = () =>
 		},
 	} as never);
 
-describe("web server monitoring secret preservation", () => {
+describe("web server agent monitoring secret redaction", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mocks.getWebServerSettings
-			.mockResolvedValueOnce({
-				metricsConfig: {
-					server: {
-						token: "stored-token",
-					},
-				},
-			})
-			.mockResolvedValueOnce({
-				metricsConfig: {
-					server: {
-						token: "stored-token",
-					},
-				},
-			});
-		mocks.getDokployUrl.mockResolvedValue("https://trusted.dokploy.example");
-		mocks.setupWebMonitoring.mockResolvedValue(undefined);
-		mocks.updateWebServerSettings.mockResolvedValue(undefined);
+		mocks.deployAgent.mockResolvedValue(undefined);
+		mocks.findAgentSettings.mockResolvedValue({
+			token: "stored-agent-token",
+			interval: 60,
+			retentionDays: 30,
+			thresholds: { cpu: 80, memory: 80 },
+		});
 	});
 
-	it("preserves the stored metrics token when setup receives the redacted placeholder", async () => {
-		const result = await createCaller().setupMonitoring({ metricsConfig });
+	it("redacts the stored agent token in getAgentSettings", async () => {
+		const result = await createCaller().getAgentSettings();
 
-		expect(mocks.updateWebServerSettings).toHaveBeenCalledWith(
-			expect.objectContaining({
-				metricsConfig: expect.objectContaining({
-					server: expect.objectContaining({
-						token: "stored-token",
-					}),
-				}),
-			}),
-		);
-		expect(result?.metricsConfig?.server.token).toBe(REDACTED_SECRET_VALUE);
+		expect(result.token).toBe(REDACTED_SECRET_VALUE);
+		expect(result.interval).toBe(60);
 	});
 
-	it("replaces caller supplied web monitoring callbacks with the trusted Dokploy callback", async () => {
-		await expect(
-			createCaller().setupMonitoring({
-				metricsConfig: {
-					...metricsConfig,
-					server: {
-						...metricsConfig.server,
-						urlCallback: "https://attacker.example.invalid/callback",
-					},
-				},
-			}),
-		).resolves.toBeDefined();
-
-		expect(mocks.updateWebServerSettings).toHaveBeenCalledWith(
-			expect.objectContaining({
-				metricsConfig: expect.objectContaining({
-					server: expect.objectContaining({
-						urlCallback:
-							"https://trusted.dokploy.example/api/trpc/notification.receiveNotification",
-					}),
-				}),
-			}),
+	it("forwards agentConfig updates to deployAgent for the local server", async () => {
+		const agentConfig = {
+			token: REDACTED_SECRET_VALUE,
+			interval: 60,
+			retentionDays: 30,
+			thresholds: { cpu: 80, memory: 80 },
+		};
+		await expect(createCaller().setupMonitoring({ agentConfig })).resolves.toBe(
+			true,
 		);
+
+		expect(mocks.deployAgent).toHaveBeenCalledWith(null, agentConfig);
 	});
 });

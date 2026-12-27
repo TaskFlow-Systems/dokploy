@@ -45,6 +45,10 @@ const mocks = vi.hoisted(() => ({
 	updateDeploymentStatus: vi.fn(),
 }));
 
+vi.mock("@/server/api/utils/audit-denied", () => ({
+	auditDeniedProcedure: vi.fn(),
+}));
+
 vi.mock("@dokploy/server", () => ({
 	get IS_CLOUD() {
 		return mocks.isCloud;

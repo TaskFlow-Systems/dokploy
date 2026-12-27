@@ -12,6 +12,7 @@ vi.mock("@dokploy/server/db", () => ({
 				}),
 			},
 		},
+		update: vi.fn(() => ({ set: () => ({ where: vi.fn() }) })),
 	},
 }));
 
@@ -32,6 +33,9 @@ vi.mock(
 		>()),
 		findPreviewDeploymentById: vi.fn(),
 		updatePreviewDeployment: vi.fn(),
+		withPreviewDeploymentLock: vi.fn(
+			async (_id: string, fn: () => Promise<true>) => fn(),
+		),
 	}),
 );
 
@@ -56,6 +60,8 @@ vi.mock("@dokploy/server/utils/providers/github", async (importOriginal) => ({
 vi.mock("@dokploy/server/utils/builders", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@dokploy/server/utils/builders")>()),
 	getBuildCommand: vi.fn(async () => "docker build ."),
+	mechanizeDockerContainer: vi.fn(async () => true),
+	waitForApplicationRollout: vi.fn(async () => undefined),
 }));
 
 vi.mock("@dokploy/server/utils/builders/preview", () => ({

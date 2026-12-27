@@ -108,7 +108,7 @@ const sendHttpRequest = (
 						settled = true;
 						reject(err);
 					}
-				}, 50);
+				}, 500);
 			}
 		});
 

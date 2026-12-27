@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@dokploy/server", () => ({
 	IS_CLOUD: false,
+	assertResourceLimitsWrite: vi.fn(),
 	findApplicationById: mocks.noop,
 	findComposeById: mocks.noop,
 	findLibsqlById: mocks.findLibsqlById,

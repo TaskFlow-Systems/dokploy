@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -7,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@dokploy/server/constants", () => ({
 	IS_CLOUD: false,
+	IS_DEMO: false,
 	paths: () => ({ BASE_PATH: "/etc/dokploy" }),
 }));
 
@@ -33,14 +36,55 @@ const destination = {
 } as never;
 
 const isDestructive = (command: string) =>
-	command.startsWith('rm -rf "/etc/dokploy/"') ||
+	(command.startsWith("rm -rf ") && command.includes("/etc/dokploy/")) ||
 	command.includes("DROP DATABASE");
 
-const runRestore = async (respond: (command: string) => string) => {
+interface ArchiveFixture {
+	databaseSql?: boolean;
+	filesystem?: "dir" | "file" | "none";
+	dockerPs?: string;
+	pgRestoreListFails?: boolean;
+}
+
+const runRestore = async (fixture: ArchiveFixture) => {
 	const commands: string[] = [];
+	let tempDir = "";
 	mocks.execAsync.mockImplementation(async (command: string) => {
 		commands.push(command);
-		return { stdout: respond(command), stderr: "" };
+		const mkdirMatch = command.match(/^mkdir -p ['"]?([^'"]+)['"]?$/);
+		if (mkdirMatch?.[1]) {
+			tempDir = mkdirMatch[1];
+			return { stdout: "", stderr: "" };
+		}
+		if (command.startsWith("unzip -Z1 ")) {
+			const entries: string[] = [];
+			if (fixture.databaseSql) entries.push("database.sql");
+			if (fixture.filesystem === "dir")
+				entries.push("filesystem/", "filesystem/config.json");
+			if (fixture.filesystem === "file") entries.push("filesystem");
+			return { stdout: entries.join("\n"), stderr: "" };
+		}
+		if (command.includes("&& unzip ") && tempDir) {
+			if (fixture.databaseSql) {
+				writeFileSync(join(tempDir, "database.sql"), "PGDMP-stub");
+			}
+			if (fixture.filesystem === "dir") {
+				mkdirSync(join(tempDir, "filesystem"), { recursive: true });
+				writeFileSync(join(tempDir, "filesystem", "config.json"), "{}");
+			} else if (fixture.filesystem === "file") {
+				writeFileSync(join(tempDir, "filesystem"), "not-a-dir");
+			}
+			return { stdout: "", stderr: "" };
+		}
+		if (command.startsWith("docker ps")) {
+			return { stdout: fixture.dockerPs ?? "", stderr: "" };
+		}
+		if (command.includes("pg_restore ") && fixture.pgRestoreListFails) {
+			throw new Error(
+				"pg_restore: error: input file does not appear to be a valid archive",
+			);
+		}
+		return { stdout: "", stderr: "" };
 	});
 	const outcome = await restoreWebServerBackup(
 		destination,
@@ -59,21 +103,21 @@ describe("web-server restore validates before it wipes", () => {
 	});
 
 	it("does not wipe BASE_PATH when the archive has no database dump", async () => {
-		const { commands, outcome } = await runRestore((command) =>
-			command.startsWith("docker ps") ? "abc123\n" : "",
-		);
+		const { commands, outcome } = await runRestore({
+			dockerPs: "abc123\n",
+			databaseSql: false,
+			filesystem: "dir",
+		});
 
 		expect(outcome).toBe("rejected");
 		expect(commands.filter(isDestructive)).toEqual([]);
 	});
 
 	it("does not wipe BASE_PATH when the dokploy postgres container is not running", async () => {
-		const { commands, outcome } = await runRestore((command) => {
-			if (command.startsWith("ls ") && command.includes("database.sql"))
-				return "/tmp/x/database.sql\n";
-			if (command.includes("filesystem"))
-				return "drwxr-xr-x 2 root root 4096 Jan 1 00:00 /tmp/x/filesystem\n";
-			return "";
+		const { commands, outcome } = await runRestore({
+			dockerPs: "",
+			databaseSql: true,
+			filesystem: "dir",
 		});
 
 		expect(outcome).toBe("rejected");
@@ -84,17 +128,11 @@ describe("web-server restore validates before it wipes", () => {
 	});
 
 	it("does not wipe BASE_PATH when the database dump is not a valid backup", async () => {
-		const { commands, outcome } = await runRestore((command) => {
-			if (command.startsWith("docker ps")) return "abc123\n";
-			if (command.startsWith("ls ") && command.includes("database.sql"))
-				return "/tmp/x/database.sql\n";
-			if (command.includes("filesystem"))
-				return "drwxr-xr-x 2 root root 4096 Jan 1 00:00 /tmp/x/filesystem\n";
-			if (command.includes("pg_restore --list"))
-				throw new Error(
-					"pg_restore: error: input file does not appear to be a valid archive",
-				);
-			return "";
+		const { commands, outcome } = await runRestore({
+			dockerPs: "abc123\n",
+			databaseSql: true,
+			filesystem: "dir",
+			pgRestoreListFails: true,
 		});
 
 		expect(outcome).toBe("rejected");
@@ -102,11 +140,10 @@ describe("web-server restore validates before it wipes", () => {
 	});
 
 	it("does not wipe BASE_PATH when the archive has no filesystem backup", async () => {
-		const { commands, outcome } = await runRestore((command) => {
-			if (command.startsWith("docker ps")) return "abc123\n";
-			if (command.startsWith("ls ") && command.includes("database.sql"))
-				return "/tmp/x/database.sql\n";
-			return "";
+		const { commands, outcome } = await runRestore({
+			dockerPs: "abc123\n",
+			databaseSql: true,
+			filesystem: "none",
 		});
 
 		expect(outcome).toBe("rejected");
@@ -114,13 +151,10 @@ describe("web-server restore validates before it wipes", () => {
 	});
 
 	it("does not wipe BASE_PATH when filesystem is a file, not a directory", async () => {
-		const { commands, outcome } = await runRestore((command) => {
-			if (command.startsWith("docker ps")) return "abc123\n";
-			if (command.startsWith("ls ") && command.includes("database.sql"))
-				return "/tmp/x/database.sql\n";
-			if (command.includes("filesystem"))
-				return "-rw-r--r-- 1 root root 123 Jan 1 00:00 /tmp/x/filesystem\n";
-			return "";
+		const { commands, outcome } = await runRestore({
+			dockerPs: "abc123\n",
+			databaseSql: true,
+			filesystem: "file",
 		});
 
 		expect(outcome).toBe("rejected");
@@ -128,18 +162,15 @@ describe("web-server restore validates before it wipes", () => {
 	});
 
 	it("still restores a valid archive (control case)", async () => {
-		const { commands, outcome } = await runRestore((command) => {
-			if (command.startsWith("docker ps")) return "abc123\n";
-			if (command.startsWith("ls ") && command.includes("database.sql"))
-				return "/tmp/x/database.sql\n";
-			if (command.includes("filesystem"))
-				return "drwxr-xr-x 2 root root 4096 Jan 1 00:00 /tmp/x/filesystem\n";
-			return "";
+		const { commands, outcome } = await runRestore({
+			dockerPs: "abc123\n",
+			databaseSql: true,
+			filesystem: "dir",
 		});
 
 		expect(outcome).toBe("restored");
 		expect(commands.filter(isDestructive)).toEqual([
-			'rm -rf "/etc/dokploy/"*',
+			expect.stringMatching(/^rm -rf ['"]?\/etc\/dokploy\/['"]?\*$/),
 			expect.stringContaining("DROP DATABASE"),
 		]);
 	});

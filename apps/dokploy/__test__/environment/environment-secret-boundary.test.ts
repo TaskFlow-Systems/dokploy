@@ -275,7 +275,10 @@ describe("environment secret boundary", () => {
 	});
 
 	it("keeps environment env from one when environmentEnvVars read is granted", async () => {
-		permissionMocks.hasPermission.mockResolvedValueOnce(true);
+		permissionMocks.hasPermission.mockImplementation(
+			async (_ctx: unknown, perms: Record<string, unknown>) =>
+				"environmentEnvVars" in perms,
+		);
 
 		const result = await environmentRouter
 			.createCaller(createContext("member"))

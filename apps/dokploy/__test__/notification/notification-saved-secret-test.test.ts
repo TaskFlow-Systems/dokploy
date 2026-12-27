@@ -446,7 +446,7 @@ describe("the notification form", () => {
 	const form = readFileSync(
 		join(
 			__dirname,
-			"../../components/dashboard/settings/notifications/handle-notifications.tsx",
+			"../../src/components/dashboard/settings/notifications/handle-notifications.tsx",
 		),
 		"utf8",
 	);
@@ -465,7 +465,8 @@ describe("the notification form", () => {
 		]) {
 			expect(form).toContain(`secretField="${field}"`);
 		}
-		expect(form.match(/<NotificationSecretInput/g)).toHaveLength(13);
+		expect(form.match(/secretField="/g)).toHaveLength(13);
+		expect(form).toContain("<NotificationSecretInput");
 	});
 
 	it("sends the channel with every Test", () => {

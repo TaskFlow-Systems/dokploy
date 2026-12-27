@@ -45,7 +45,6 @@ import {
 	checkPermission,
 	type PermissionCtx,
 } from "@dokploy/server/services/permission";
-import { notifyInBackground } from "@dokploy/server/utils/notifications/background";
 import {
 	type NotificationSecretProvider,
 	redactNotificationSecrets,
@@ -53,7 +52,12 @@ import {
 } from "@dokploy/server/utils/notifications/security";
 import { TRPCError } from "@trpc/server";
 import { desc, eq } from "drizzle-orm";
-import { createTRPCRouter, withPermission } from "@/server/api/trpc";
+import { z } from "zod";
+import {
+	createTRPCRouter,
+	protectedProcedure,
+	withPermission,
+} from "@/server/api/trpc";
 import { assertBrowserSession } from "@/server/api/utils/api-key-session";
 import { audit } from "@/server/api/utils/audit";
 import {

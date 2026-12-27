@@ -26,7 +26,9 @@ export const DokployRestartEmail = ({
 			: []),
 	];
 	return (
-		<EmailLayout preview={failureSummary ?? "Your Dokploy server was restarted"}>
+		<EmailLayout
+			preview={failureSummary ?? "Your Dokploy server was restarted"}
+		>
 			<EmailStatus tone={hasFailures ? "warning" : "success"}>
 				{hasFailures ? "Restarted with warnings" : "Server restarted"}
 			</EmailStatus>

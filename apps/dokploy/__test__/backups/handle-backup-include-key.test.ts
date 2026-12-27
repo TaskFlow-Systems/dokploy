@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 const HANDLE_BACKUP_PATH = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
-	"../../components/dashboard/database/backups/handle-backup.tsx",
+	"../../src/components/dashboard/database/backups/handle-backup.tsx",
 );
 
 describe("handle-backup includeEncryptionKey option", () => {

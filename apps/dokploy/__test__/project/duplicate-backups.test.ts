@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@dokploy/server/db", () => ({ db: {} }));
 vi.mock("@dokploy/server", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@dokploy/server")>()),
+	assertServiceRepositoryAllowed: vi.fn(),
 	createBackup: mocks.createBackup,
 	findEnvironmentById: async () => ({
 		environmentId: "env-1",
@@ -30,6 +31,13 @@ vi.mock("@dokploy/server/services/permission", async (importOriginal) => ({
 	addNewService: vi.fn(),
 	checkProjectAccess: vi.fn(),
 	checkServicePermissionAndAccess: vi.fn(),
+	findMemberByUserId: vi.fn(async () => ({
+		role: "owner",
+		accessedProjects: [],
+		accessedEnvironments: [],
+		accessedServices: [],
+		accessedServers: [],
+	})),
 	getDomainRestriction: async () => null,
 	hasPermission: async () => true,
 }));
@@ -61,6 +69,11 @@ describe("project.duplicate backups", () => {
 		async (type, idKey) => {
 			mocks.source.mockResolvedValue({
 				[idKey]: "source",
+				environmentId: "env-1",
+				environment: {
+					environmentId: "env-1",
+					project: { projectId: "project-1", organizationId: "org-1" },
+				},
 				name: "db",
 				appName: "db-abc123",
 				mounts: [],

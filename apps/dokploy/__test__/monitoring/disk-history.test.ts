@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@dokploy/server/constants", () => ({
+	IS_DEMO: false,
 	docker: {},
 	paths: () => ({ MONITORING_PATH: mocks.monitoringPath }),
 }));

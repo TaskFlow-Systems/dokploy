@@ -87,8 +87,13 @@ const auditMocks = vi.hoisted(() => ({
 	audit: vi.fn(),
 }));
 
+vi.mock("@/server/api/utils/audit-denied", () => ({
+	auditDeniedProcedure: vi.fn(),
+}));
+
 vi.mock("@dokploy/server", () => ({
 	IS_CLOUD: false,
+	assertServiceRepositoryAllowed: vi.fn(),
 	clearOldDeployments: serverMocks.clearOldDeployments,
 	createApplication: serverMocks.createApplication,
 	createBackup: serverMocks.createBackup,

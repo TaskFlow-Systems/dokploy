@@ -10,6 +10,7 @@ import {
 	updateDestinationById,
 } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
+import { getS3CredentialsOptions } from "@dokploy/server/utils/backups/utils";
 import { runDestinationConnectionTest } from "@dokploy/server/utils/destination/connection-test";
 import {
 	type DestinationConnectionTestReport,
@@ -84,13 +85,19 @@ const normalizeDestinationEndpointInput = async <
 	T extends { endpoint: string },
 >(
 	input: T,
-) => ({
-	...input,
-	endpoint: await assertDestinationEndpointAllowed(input.endpoint, {
-		allowPrivateNetwork: !IS_CLOUD,
-		fieldName: "S3 endpoint",
-	}),
-});
+) => {
+	const trimmedEndpoint = input.endpoint?.trim() ?? "";
+	if (!trimmedEndpoint && !IS_CLOUD) {
+		return { ...input, endpoint: "" };
+	}
+	return {
+		...input,
+		endpoint: await assertDestinationEndpointAllowed(trimmedEndpoint, {
+			allowPrivateNetwork: !IS_CLOUD,
+			fieldName: "S3 endpoint",
+		}),
+	};
+};
 
 const assertEnvAuthAllowed = (
 	accessKey: string,
@@ -181,9 +188,16 @@ export const destinationRouter = createTRPCRouter({
 					message: "Server not found",
 				});
 			}
+			const { destinationId, ...connectionInput } = input;
+			if (!isRedactedSecretValue(connectionInput.secretAccessKey)) {
+				assertEnvAuthAllowed(
+					connectionInput.accessKey,
+					connectionInput.secretAccessKey,
+					ctx.user.role,
+				);
+			}
 			await assertDestinationServerAccess(ctx, serverId);
 
-			const { destinationId, ...connectionInput } = input;
 			if (isRedactedSecretValue(connectionInput.secretAccessKey)) {
 				if (!destinationId) {
 					throw new TRPCError({
@@ -200,23 +214,32 @@ export const destinationRouter = createTRPCRouter({
 					});
 				}
 				connectionInput.secretAccessKey = destination.secretAccessKey;
+				assertEnvAuthAllowed(
+					connectionInput.accessKey,
+					connectionInput.secretAccessKey,
+					ctx.user.role,
+				);
 			}
-			assertEnvAuthAllowed(
-				connectionInput.accessKey,
-				connectionInput.secretAccessKey,
-				ctx.user.role,
-			);
 
 			let report: DestinationConnectionTestReport;
 			try {
 				const destinationInput =
 					await normalizeDestinationEndpointInput(connectionInput);
+				const hasStaticKeys = Boolean(
+					destinationInput.accessKey?.trim() &&
+						destinationInput.secretAccessKey?.trim(),
+				);
+				const s3Options = hasStaticKeys
+					? { serverId }
+					: await getS3CredentialsOptions(serverId);
 				report = await runDestinationConnectionTest(
-					destinationInput,
+					{
+						...destinationInput,
+						organizationId: ctx.session.activeOrganizationId,
+					},
 					(command) =>
-						IS_CLOUD
-							? execAsyncRemote(destinationInput.serverId || "", command)
-							: execAsync(command),
+						serverId ? execAsyncRemote(serverId, command) : execAsync(command),
+					s3Options,
 				);
 			} catch (error) {
 				throw new TRPCError({
@@ -309,18 +332,21 @@ export const destinationRouter = createTRPCRouter({
 							? input.accessKey
 							: ""
 						: destination.accessKey;
-				const secretAccessKey = isRedactedSecretValue(input.secretAccessKey)
+				const nextSecretAccessKey = isRedactedSecretValue(input.secretAccessKey)
 					? destination.secretAccessKey
 					: input.secretAccessKey !== undefined
 						? input.secretAccessKey.trim()
 							? input.secretAccessKey
 							: ""
 						: destination.secretAccessKey;
-				assertEnvAuthAllowed(nextAccessKey, secretAccessKey, ctx.user.role);
+				assertEnvAuthAllowed(nextAccessKey, nextSecretAccessKey, ctx.user.role);
 				const destinationInput = await normalizeDestinationEndpointInput(input);
+				const normalized = normalizeCredentials(destinationInput);
 				const result = await updateDestinationById(input.destinationId, {
-					...normalizeCredentials(destinationInput),
-					secretAccessKey,
+					...normalized,
+					...(isRedactedSecretValue(input.secretAccessKey)
+						? { secretAccessKey: destination.secretAccessKey }
+						: {}),
 					organizationId: ctx.session.activeOrganizationId,
 				});
 				await audit(ctx, {

@@ -18,6 +18,7 @@ const { getBackupCommand } = await import(
 const backup = {
 	backupType: "database",
 	databaseType: "postgres",
+	postgresId: "pg-1",
 	database: "appdb",
 	prefix: "/English-Program",
 	appName: "english-program",
@@ -71,8 +72,8 @@ const runCommand = (shell: string, command: string, stubBin: string) =>
 const makeCommand = (logPath: string) =>
 	getBackupCommand(
 		backup,
-		["--s3-no-check-bucket"],
-		":s3:bucket/English-Program/english-program-db/backup.sql.gz",
+		"rclone rcat --s3-no-check-bucket :s3:bucket/English-Program/english-program-db/backup.sql.gz",
+		"rclone deletefile --s3-no-check-bucket :s3:bucket/English-Program/english-program-db/backup.sql.gz",
 		logPath,
 	);
 

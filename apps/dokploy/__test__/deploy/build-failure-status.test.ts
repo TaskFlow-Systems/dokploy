@@ -52,6 +52,7 @@ vi.mock("@dokploy/server/services/deployment", () => {
 	};
 	return {
 		createDeployment: vi.fn().mockResolvedValue(deployment),
+		appendDeploymentLog: vi.fn().mockResolvedValue(undefined),
 		createDeploymentCompose: vi.fn().mockResolvedValue(deployment),
 		createDeploymentPreview: vi.fn().mockResolvedValue(deployment),
 		updateDeployment: vi.fn(),
@@ -62,10 +63,8 @@ vi.mock("@dokploy/server/services/admin", () => ({
 	getDokployUrl: vi.fn().mockResolvedValue("https://panel.example.com"),
 }));
 vi.mock("@dokploy/server/services/github", () => ({
-	issueCommentExists: vi.fn().mockResolvedValue(true),
-	createPreviewDeploymentComment: vi.fn(),
+	commentPreviewStatus: vi.fn().mockResolvedValue(undefined),
 	getIssueComment: vi.fn().mockReturnValue(""),
-	updateIssueComment: vi.fn(),
 	findGithubById: vi.fn(),
 }));
 vi.mock("@dokploy/server/services/patch", () => ({
@@ -118,10 +117,7 @@ import {
 	deployCompose,
 	rebuildCompose,
 } from "@dokploy/server/services/compose";
-import {
-	issueCommentExists,
-	updateIssueComment,
-} from "@dokploy/server/services/github";
+import { commentPreviewStatus } from "@dokploy/server/services/github";
 import { settleBackgroundNotifications } from "@dokploy/server/utils/notifications/background";
 import { ExecError } from "@dokploy/server/utils/process/ExecError";
 
@@ -647,7 +643,7 @@ describe("a preview while GitHub does not answer", () => {
 		mocks.execAsyncRemote.mockResolvedValue({ stdout: "", stderr: "" });
 		mocks.waitForApplicationRollout.mockReset();
 		mocks.waitForApplicationRollout.mockResolvedValue(undefined);
-		vi.mocked(updateIssueComment).mockRejectedValue(new Error(GITHUB_DOWN));
+		vi.mocked(commentPreviewStatus).mockResolvedValue(undefined);
 	});
 
 	it.each([
@@ -682,11 +678,11 @@ describe("a preview while GitHub does not answer", () => {
 	);
 
 	it("deploys a preview whose comment GitHub cannot create", async () => {
-		vi.mocked(issueCommentExists).mockRejectedValueOnce(new Error(GITHUB_DOWN));
+		vi.mocked(commentPreviewStatus).mockResolvedValueOnce(undefined);
 
 		await expect(deployPreviewApplication(previewRequest)).resolves.toBe(true);
 
 		expect(savedStatuses()).toContainEqual({ previewStatus: "done" });
-		expect(updateIssueComment).not.toHaveBeenCalled();
+		expect(commentPreviewStatus).toHaveBeenCalled();
 	});
 });

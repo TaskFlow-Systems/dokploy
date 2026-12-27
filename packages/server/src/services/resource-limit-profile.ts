@@ -110,8 +110,9 @@ export const findResourceProfileForServer = async (
 	organizationId: string,
 	serverId: string | null | undefined,
 ): Promise<ResourceProfileRef | null> => {
+	if (!organizationId) return null;
 	if (serverId) {
-		const result = await db.query.server.findFirst({
+		const result = await db.query?.server?.findFirst({
 			where: and(
 				eq(server.serverId, serverId),
 				eq(server.organizationId, organizationId),
@@ -120,7 +121,7 @@ export const findResourceProfileForServer = async (
 		});
 		return result?.resourceLimitProfile ?? null;
 	}
-	const profile = await db.query.resourceLimitProfile.findFirst({
+	const profile = await db.query?.resourceLimitProfile?.findFirst({
 		where: and(
 			eq(resourceLimitProfile.organizationId, organizationId),
 			eq(resourceLimitProfile.appliesToLocalServer, true),
@@ -172,7 +173,7 @@ export const resolveServiceResources = (
 	serviceType: ResourceLimitServiceType,
 ) =>
 	resolveEffectiveResources({
-		organizationId: service.environment.project.organizationId,
+		organizationId: service.environment?.project?.organizationId ?? "",
 		serverId: service.serverId,
 		serviceType,
 		values: service,
@@ -241,9 +242,10 @@ export const getComposeResourceCaps = async (composeRow: {
 	resourceLimitsOverride: boolean;
 	overrideMemoryLimit: string | null;
 	overrideCpuLimit: string | null;
-	environment: { project: { organizationId: string } };
+	environment?: { project?: { organizationId: string } };
 }): Promise<{ caps: ResourceLimitValues; source: string } | null> => {
-	const organizationId = composeRow.environment.project.organizationId;
+	const organizationId = composeRow.environment?.project?.organizationId;
+	if (!organizationId) return null;
 	if (composeRow.resourceLimitsOverride) {
 		if (!(await hasValidLicense(organizationId))) return null;
 		return {

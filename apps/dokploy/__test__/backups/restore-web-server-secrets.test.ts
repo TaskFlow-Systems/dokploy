@@ -47,6 +47,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 vi.mock("@dokploy/server/constants", () => ({
 	IS_CLOUD: false,
+	IS_DEMO: false,
 	paths: mocks.paths,
 }));
 

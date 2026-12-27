@@ -18,6 +18,10 @@ const mocks = vi.hoisted(() => ({
 	writeVolumeFile: vi.fn(),
 }));
 
+vi.mock("@/server/api/utils/audit-denied", () => ({
+	auditDeniedProcedure: vi.fn(),
+}));
+
 vi.mock("@dokploy/server", () => ({
 	deleteVolumeFile: mocks.deleteVolumeFile,
 	findServerById: mocks.findServerById,

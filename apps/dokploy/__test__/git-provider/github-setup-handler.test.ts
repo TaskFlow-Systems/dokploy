@@ -13,6 +13,7 @@ const mockOctokitRequest = vi.hoisted(() => vi.fn());
 
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: mockValidateRequest,
+	validateApiRequest: mockValidateRequest,
 }));
 vi.mock("@dokploy/server/utils/providers/oauth-state", () => ({
 	canManageGitProviderOAuth: mockCanManage,

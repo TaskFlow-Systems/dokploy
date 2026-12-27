@@ -11,7 +11,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@dokploy/server/db", () => ({
 	db: { query: { registry: { findMany: mocks.findMany } } },
 }));
-vi.mock("@dokploy/server/constants", () => ({ IS_CLOUD: false }));
+vi.mock("@dokploy/server/constants", () => ({
+	IS_CLOUD: false,
+	IS_DEMO: false,
+}));
 vi.mock("@dokploy/server/utils/process/execAsync", () => ({
 	execAsync: vi.fn(),
 	execAsyncRemote: vi.fn(),

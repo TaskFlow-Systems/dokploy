@@ -116,8 +116,12 @@ export const killDockerBuild = async (
 	appName: string,
 ) => {
 	try {
-		const tool = type === "application" ? "docker build" : "docker compose";
-		const pattern = `${tool}.*${escapePkillPattern(appName)}|${buildMarkerPattern(appName)}`;
+		const escapedAppName = escapePkillPattern(appName);
+		const toolPattern =
+			type === "application"
+				? `docker (buildx )?build .*(-t |,name=)${escapedAppName}( |$)`
+				: `docker compose .*(-p |--project-name[ =])${escapedAppName}( |$)`;
+		const pattern = `${toolPattern}|${buildMarkerPattern(appName)}`;
 		await runOnBuildServer(
 			serverId,
 			`pkill -2 -f ${quoteShellArgument(pattern)}`,

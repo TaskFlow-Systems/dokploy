@@ -23,6 +23,14 @@ vi.mock("@dokploy/server", () => ({
 			authMethod: "session",
 		},
 	})),
+	validateApiRequest: vi.fn(async () => ({
+		user: { id: "user-1" },
+		session: {
+			id: "session-1",
+			activeOrganizationId: "org-1",
+			authMethod: "session",
+		},
+	})),
 }));
 
 vi.mock("@dokploy/server/utils/servers/destination", () => ({

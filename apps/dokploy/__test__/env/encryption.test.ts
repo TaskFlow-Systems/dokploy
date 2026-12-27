@@ -9,6 +9,7 @@ const basePathState = vi.hoisted(() => ({
 }));
 
 vi.mock("@dokploy/server/constants", () => ({
+	IS_DEMO: false,
 	paths: () => ({
 		BASE_PATH: basePathState.dir,
 	}),

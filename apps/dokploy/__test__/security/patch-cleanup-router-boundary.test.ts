@@ -7,6 +7,10 @@ const mocks = vi.hoisted(() => ({
 	getAccessibleServerIds: vi.fn(),
 }));
 
+vi.mock("@/server/api/utils/audit-denied", () => ({
+	auditDeniedProcedure: vi.fn(),
+}));
+
 vi.mock("@dokploy/server", () => ({
 	cleanPatchRepos: mocks.cleanPatchRepos,
 	createPatch: vi.fn(),

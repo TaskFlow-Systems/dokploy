@@ -219,7 +219,7 @@ export const HandleBackup = ({
 			backupId: backupId ?? "",
 		},
 		{
-			enabled: !!backupId,
+			enabled: isOpen && !!backupId,
 		},
 	);
 	const [cacheType, setCacheType] = useState<CacheType>("cache");
@@ -255,6 +255,7 @@ export const HandleBackup = ({
 		(destination) => destination.destinationId === selectedDestinationId,
 	);
 
+	const composeId = backup?.composeId ?? id ?? "";
 	const {
 		data: services,
 		isFetching: isLoadingServices,
@@ -262,13 +263,13 @@ export const HandleBackup = ({
 		refetch: refetchServices,
 	} = api.compose.loadServices.useQuery(
 		{
-			composeId: backup?.composeId ?? id ?? "",
+			composeId,
 			type: cacheType,
 		},
 		{
 			retry: false,
 			refetchOnWindowFocus: false,
-			enabled: backupType === "compose" && !!backup?.composeId && !!id,
+			enabled: isOpen && backupType === "compose" && !!composeId,
 		},
 	);
 
@@ -627,8 +628,8 @@ export const HandleBackup = ({
 										render={({ field }) => (
 											<SwitchRow
 												title="Include encryption key"
-												description="Anyone with the backup file can decrypt env variables"
-												checked={!!field.value}
+												description="Includes the encryption key and auth secret so anyone with the backup file can decrypt env variables and restore sessions"
+												checked={field.value}
 												onCheckedChange={field.onChange}
 											/>
 										)}
@@ -833,6 +834,7 @@ export const HandleBackup = ({
 							</Button>
 							<Button
 								isLoading={isCreatingPostgresBackup}
+								disabled={!!backupId && !backup}
 								form="hook-form-add-backup"
 								type="submit"
 							>

@@ -8,7 +8,10 @@ const mocks = vi.hoisted(() => ({
 	deleteWhere: vi.fn(),
 }));
 
-vi.mock("@dokploy/server/constants", () => ({ IS_CLOUD: false }));
+vi.mock("@dokploy/server/constants", () => ({
+	IS_CLOUD: false,
+	IS_DEMO: false,
+}));
 vi.mock("@dokploy/server/db", () => ({
 	db: { delete: () => ({ where: mocks.deleteWhere }) },
 }));

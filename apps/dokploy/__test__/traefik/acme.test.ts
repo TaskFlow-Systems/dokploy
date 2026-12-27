@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("@dokploy/server/constants", () => ({
+	IS_DEMO: false,
 	paths: (isServer: boolean) => ({
 		DYNAMIC_TRAEFIK_PATH: isServer
 			? "/etc/dokploy/traefik/dynamic"

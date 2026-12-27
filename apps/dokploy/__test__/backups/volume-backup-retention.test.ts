@@ -40,6 +40,7 @@ vi.mock("@dokploy/server/utils/notifications/volume-backup", () => ({
 vi.mock("@dokploy/server/utils/volume-backups/backup", () => ({
 	backupVolume: async () => "true",
 	getVolumeServiceAppName: () => "my-app",
+	resolveVolumeBackupServerId: () => null,
 }));
 
 vi.mock("@dokploy/server/utils/process/execAsync", () => ({

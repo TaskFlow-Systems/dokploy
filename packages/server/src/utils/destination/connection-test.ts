@@ -4,6 +4,7 @@ import {
 	getBackupTimestamp,
 	getRcloneS3Destination,
 	type RcloneS3Destination,
+	type S3CredentialsOptions,
 } from "@dokploy/server/utils/backups/utils";
 import {
 	REDACTED_SECRET_VALUE,
@@ -68,22 +69,28 @@ export const createDestinationTestObjectPath = () =>
 export const buildDestinationTestCommands = (
 	destination: RcloneS3Destination,
 	objectPath: string,
+	options?: S3CredentialsOptions,
 ): Record<DestinationAccessCheckName, string> => {
 	const testObject = getRcloneS3Destination(destination, objectPath);
 	return {
-		read: buildRcloneS3Command("ls", destination, [
-			...RCLONE_TEST_FLAGS,
-			getRcloneS3Destination(destination),
-		]),
+		read: buildRcloneS3Command(
+			"ls",
+			destination,
+			[...RCLONE_TEST_FLAGS, getRcloneS3Destination(destination)],
+			options,
+		),
 		write: `${quoteShellArgs(["printf", "%s", TEST_OBJECT_CONTENT])} | ${buildRcloneS3Command(
 			"rcat",
 			destination,
 			[...RCLONE_TEST_FLAGS, testObject],
+			options,
 		)}`,
-		delete: buildRcloneS3Command("deletefile", destination, [
-			...RCLONE_TEST_FLAGS,
-			testObject,
-		]),
+		delete: buildRcloneS3Command(
+			"deletefile",
+			destination,
+			[...RCLONE_TEST_FLAGS, testObject],
+			options,
+		),
 	};
 };
 
@@ -157,9 +164,14 @@ export const describeRcloneFailure = (
 export const runDestinationConnectionTest = async (
 	destination: RcloneS3Destination,
 	run: DestinationCommandRunner,
+	options?: S3CredentialsOptions,
 ): Promise<DestinationConnectionTestReport> => {
 	const objectPath = createDestinationTestObjectPath();
-	const commands = buildDestinationTestCommands(destination, objectPath);
+	const commands = buildDestinationTestCommands(
+		destination,
+		objectPath,
+		options,
+	);
 	const secrets = [destination.secretAccessKey, destination.accessKey];
 
 	const runCheck = async (

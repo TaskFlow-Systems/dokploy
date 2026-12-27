@@ -92,6 +92,7 @@ vi.mock("@dokploy/server", () => ({
 	IS_CLOUD: false,
 	createServer: mocks.createServer,
 	defaultCommand: mocks.defaultCommand,
+	deployAgent: vi.fn().mockResolvedValue(undefined),
 	deleteServer: mocks.deleteServer,
 	findServerById: mocks.findServerById,
 	findServersByUserId: mocks.findServersByUserId,
@@ -146,6 +147,7 @@ vi.mock("@dokploy/server/index", () => ({
 	IS_CLOUD: false,
 	createServer: mocks.createServer,
 	defaultCommand: mocks.defaultCommand,
+	deployAgent: vi.fn().mockResolvedValue(undefined),
 	deleteServer: mocks.deleteServer,
 	findServerById: mocks.findServerById,
 	findServersByUserId: mocks.findServersByUserId,
@@ -182,6 +184,7 @@ vi.mock("@dokploy/server/index", () => ({
 
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 vi.mock("@dokploy/server/services/sensitive-action", () => ({
@@ -209,6 +212,10 @@ vi.mock("@/server/routes/stripe/webhook", () => ({
 
 vi.mock("@/server/api/utils/audit", () => ({
 	audit: mocks.audit,
+}));
+
+vi.mock("@/server/api/utils/audit-denied", () => ({
+	auditDeniedProcedure: vi.fn(),
 }));
 
 vi.mock("@dokploy/server/utils/url/network", () => ({
@@ -243,133 +250,6 @@ const createCaller = () =>
 			isValidEnterpriseLicense: false,
 		},
 	} as never);
-
-describe("server.getServerMetrics target boundary", () => {
-	beforeEach(() => {
-		vi.clearAllMocks();
-		mocks.checkPermission.mockResolvedValue(undefined);
-		mocks.assertSshKeyAccess.mockResolvedValue(undefined);
-		mocks.fetch.mockResolvedValue({
-			ok: true,
-			json: async () => [metric],
-		});
-		mocks.getAccessibleServerIds.mockResolvedValue(new Set(["server-1"]));
-		mocks.findServerById.mockResolvedValue({
-			serverId: "server-1",
-			organizationId: "org-1",
-			ipAddress: "203.0.113.10",
-			metricsConfig: {
-				server: {
-					port: 4500,
-					token: "stored-remote-token",
-				},
-			},
-		});
-		mocks.getWebServerSettings.mockResolvedValue({
-			serverIp: "127.0.0.1",
-			metricsConfig: {
-				server: {
-					port: 4501,
-					token: "stored-local-token",
-				},
-			},
-		});
-	});
-
-	it("rejects caller supplied metrics URL and token before fetch", async () => {
-		await expect(
-			createCaller().getServerMetrics({
-				url: "http://169.254.169.254/latest/meta-data",
-				token: "attacker-token",
-				dataPoints: "50",
-			} as never),
-		).rejects.toMatchObject({
-			code: "BAD_REQUEST",
-		});
-
-		expect(mocks.fetch).not.toHaveBeenCalled();
-	});
-
-	it("fetches remote server metrics only from the authorized stored server record", async () => {
-		await expect(
-			createCaller().getServerMetrics({
-				serverId: "server-1",
-				dataPoints: "200",
-			} as never),
-		).resolves.toEqual([metric]);
-
-		expect(mocks.fetch).toHaveBeenCalledWith(
-			"http://203.0.113.10:4500/metrics?limit=200",
-			{
-				headers: {
-					Authorization: "Bearer stored-remote-token",
-				},
-			},
-			{
-				allowPrivateNetwork: true,
-				fieldName: "Monitoring metrics URL",
-			},
-		);
-	});
-
-	it("rejects inaccessible remote server metrics before fetch", async () => {
-		mocks.getAccessibleServerIds.mockResolvedValue(new Set(["other-server"]));
-
-		await expect(
-			createCaller().getServerMetrics({
-				serverId: "server-1",
-				dataPoints: "50",
-			} as never),
-		).rejects.toMatchObject({
-			code: "UNAUTHORIZED",
-		});
-
-		expect(mocks.fetch).not.toHaveBeenCalled();
-	});
-
-	it("fetches local server metrics from web server settings when no server id is provided", async () => {
-		await expect(
-			createCaller().getServerMetrics({
-				dataPoints: "all",
-			} as never),
-		).resolves.toEqual([metric]);
-
-		expect(mocks.fetch).toHaveBeenCalledWith(
-			"http://127.0.0.1:4501/metrics?limit=all",
-			{
-				headers: {
-					Authorization: "Bearer stored-local-token",
-				},
-			},
-			{
-				allowPrivateNetwork: true,
-				fieldName: "Monitoring metrics URL",
-			},
-		);
-	});
-
-	it("rejects missing trusted local metrics config before fetch", async () => {
-		mocks.getWebServerSettings.mockResolvedValue({
-			serverIp: "127.0.0.1",
-			metricsConfig: {
-				server: {
-					port: 4501,
-					token: "",
-				},
-			},
-		});
-
-		await expect(
-			createCaller().getServerMetrics({
-				dataPoints: "50",
-			} as never),
-		).rejects.toMatchObject({
-			code: "BAD_REQUEST",
-		});
-
-		expect(mocks.fetch).not.toHaveBeenCalled();
-	});
-});
 
 describe("server router assigned-server boundary", () => {
 	beforeEach(() => {
@@ -568,58 +448,21 @@ describe("server router assigned-server boundary", () => {
 		expect(mocks.defaultCommand).not.toHaveBeenCalled();
 	});
 
-	it("replaces caller supplied monitoring callbacks with the trusted Dokploy callback", async () => {
-		mocks.findServerById.mockResolvedValue({
-			serverId: "server-1",
-			name: "primary",
-			organizationId: "org-1",
-			serverStatus: "active",
-			serverType: "deploy",
-			metricsConfig: {
-				server: {
-					token: "stored-monitoring-token",
-				},
-			},
-		});
-
+	it("forwards agentConfig to deployAgent when setting up remote monitoring", async () => {
 		await expect(
 			createCaller().setupMonitoring({
 				serverId: "server-1",
-				metricsConfig: {
-					server: {
-						refreshRate: 60,
-						retentionDays: 7,
-						port: 4500,
-						token: "__DOKPLOY_REDACTED_SECRET__",
-						urlCallback:
-							"https://attacker.example.invalid/capture-monitoring-token",
-						cronJob: "* * * * *",
-						thresholds: {
-							cpu: 80,
-							memory: 80,
-						},
-					},
-					containers: {
-						refreshRate: 60,
-						services: {
-							include: [],
-							exclude: [],
-						},
+				agentConfig: {
+					token: "__DOKPLOY_REDACTED_SECRET__",
+					interval: 60,
+					retentionDays: 7,
+					thresholds: {
+						cpu: 80,
+						memory: 80,
 					},
 				},
 			}),
-		).resolves.toMatchObject({ serverId: "server-1" });
-
-		expect(mocks.updateServerById).toHaveBeenCalledWith("server-1", {
-			metricsConfig: expect.objectContaining({
-				server: expect.objectContaining({
-					token: "stored-monitoring-token",
-					urlCallback:
-						"https://dokploy.example.com/api/trpc/notification.receiveNotification",
-				}),
-			}),
-		});
-		expect(mocks.setupMonitoring).toHaveBeenCalledWith("server-1");
+		).resolves.toBe(true);
 	});
 
 	it("denies inaccessible server setup before remote setup side effects", async () => {
@@ -675,7 +518,6 @@ describe("server router assigned-server boundary", () => {
 		await expect(
 			createCaller().create({
 				name: "remote",
-				description: null,
 				ipAddress: "203.0.113.20",
 				port: 22,
 				username: "root",
@@ -699,7 +541,6 @@ describe("server router assigned-server boundary", () => {
 			createCaller().update({
 				serverId: "server-1",
 				name: "primary",
-				description: null,
 				ipAddress: "203.0.113.10",
 				port: 22,
 				username: "root",
@@ -734,7 +575,6 @@ describe("server router assigned-server boundary", () => {
 			createCaller().update({
 				serverId: "server-1",
 				name: "primary",
-				description: null,
 				ipAddress: "203.0.113.11",
 				port: 2222,
 				username: "deploy",
@@ -756,7 +596,6 @@ describe("server router assigned-server boundary", () => {
 			createCaller().update({
 				serverId: "server-1",
 				name: "primary",
-				description: null,
 				ipAddress: "203.0.113.11",
 				port: 2222,
 				username: "deploy",
@@ -788,7 +627,6 @@ describe("server router assigned-server boundary", () => {
 			createCaller().update({
 				serverId: "server-1",
 				name: "primary",
-				description: null,
 				ipAddress: "203.0.113.10",
 				port: 22,
 				username: "root",

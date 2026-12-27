@@ -672,12 +672,14 @@ const createBetterAuth = () =>
 						throw new APIError("FORBIDDEN");
 					}
 
-					ctx.context.trustedOrigins = [
-						...(ctx.context.baseURL
-							? [new URL(ctx.context.baseURL).origin]
-							: []),
-						...(await resolveTrustedOriginsForAuthRequest(ctx.request)),
-					].filter(Boolean);
+					if (ctx.context) {
+						ctx.context.trustedOrigins = [
+							...(ctx.context.baseURL
+								? [new URL(ctx.context.baseURL).origin]
+								: []),
+							...(await resolveTrustedOriginsForAuthRequest(ctx.request)),
+						].filter(Boolean);
+					}
 
 					await enforceSignInRequirementOnAuthPath(ctx);
 					await prepareMcpOAuthRequest(ctx);
@@ -815,193 +817,193 @@ const createBetterAuth = () =>
 				);
 			},
 		},
-	databaseHooks: {
-		user: {
-			create: {
-				before: async (_user, context) => {
-					if (context?.path.includes("/scim")) {
-						return { data: { emailVerified: true } };
-					}
-					if (IS_CLOUD && (await isDisposableEmail(_user.email))) {
-						throw new APIError("BAD_REQUEST", {
-							message: DISPOSABLE_EMAIL_MESSAGE,
-						});
-					}
-					if (!IS_CLOUD) {
-						const xDokployToken =
-							context?.request?.headers?.get("x-dokploy-token");
-						if (xDokployToken) {
-							let invitation: Awaited<ReturnType<typeof getUserByToken>>;
-							try {
-								invitation = await getUserByToken(xDokployToken);
-							} catch {
-								throw new APIError("BAD_REQUEST", {
-									message: "Invalid invitation token",
-								});
-							}
-							if (invitation.isExpired) {
-								throw new APIError("BAD_REQUEST", {
-									message: "Invitation has expired",
-								});
-							}
-							if (invitation.status !== "pending") {
-								throw new APIError("BAD_REQUEST", {
-									message: "Invitation has already been used",
-								});
-							}
-							if (
-								_user.email.toLowerCase().trim() !==
-								invitation.email.toLowerCase().trim()
-							) {
-								throw new APIError("BAD_REQUEST", {
-									message: "Email does not match invitation",
-								});
-							}
-						} else {
-							const isSSORequest = context?.path.includes("/sso");
-							if (isSSORequest) {
-								return;
-							}
-							const isAdminPresent = await db.query.member.findFirst({
-								where: eq(schema.member.role, "owner"),
+		databaseHooks: {
+			user: {
+				create: {
+					before: async (_user, context) => {
+						if (context?.path.includes("/scim")) {
+							return { data: { emailVerified: true } };
+						}
+						if (IS_CLOUD && (await isDisposableEmail(_user.email))) {
+							throw new APIError("BAD_REQUEST", {
+								message: DISPOSABLE_EMAIL_MESSAGE,
 							});
-							if (isAdminPresent) {
-								throw new APIError("BAD_REQUEST", {
-									message: "Admin is already created",
+						}
+						if (!IS_CLOUD) {
+							const xDokployToken =
+								context?.request?.headers?.get("x-dokploy-token");
+							if (xDokployToken) {
+								let invitation: Awaited<ReturnType<typeof getUserByToken>>;
+								try {
+									invitation = await getUserByToken(xDokployToken);
+								} catch {
+									throw new APIError("BAD_REQUEST", {
+										message: "Invalid invitation token",
+									});
+								}
+								if (invitation.isExpired) {
+									throw new APIError("BAD_REQUEST", {
+										message: "Invitation has expired",
+									});
+								}
+								if (invitation.status !== "pending") {
+									throw new APIError("BAD_REQUEST", {
+										message: "Invitation has already been used",
+									});
+								}
+								if (
+									_user.email.toLowerCase().trim() !==
+									invitation.email.toLowerCase().trim()
+								) {
+									throw new APIError("BAD_REQUEST", {
+										message: "Email does not match invitation",
+									});
+								}
+							} else {
+								const isSSORequest = context?.path.includes("/sso");
+								if (isSSORequest) {
+									return;
+								}
+								const isAdminPresent = await db.query.member.findFirst({
+									where: eq(schema.member.role, "owner"),
 								});
+								if (isAdminPresent) {
+									throw new APIError("BAD_REQUEST", {
+										message: "Admin is already created",
+									});
+								}
 							}
 						}
-					}
-				},
-				after: async (user, context) => {
-					const isSSORequest = context?.path.includes("/sso");
-					const isSCIMRequest = context?.path.includes("/scim");
-					const isAdminPresent = await db.query.member.findFirst({
-						where: eq(schema.member.role, "owner"),
-					});
-
-					if (!IS_CLOUD && !isAdminPresent) {
-						await updateWebServerSettings({
-							serverIp: await getPublicIpWithFallback(),
-							instanceOwnerId: user.id,
+					},
+					after: async (user, context) => {
+						const isSSORequest = context?.path.includes("/sso");
+						const isSCIMRequest = context?.path.includes("/scim");
+						const isAdminPresent = await db.query.member.findFirst({
+							where: eq(schema.member.role, "owner"),
 						});
-					}
 
-					if (IS_CLOUD) {
-						try {
-							const hutk = getHubSpotUTK(
-								context?.request?.headers?.get("cookie") || undefined,
-							);
-							// Cast to include additional fields
-							const userWithFields = user as typeof user & {
-								lastName?: string;
-							};
-							const hubspotSuccess = await submitToHubSpot(
-								{
-									email: user.email,
-									firstName: user.name || "", // name is mapped to firstName column
-									lastName: userWithFields.lastName || "",
-								},
-								hutk,
-							);
-							if (!hubspotSuccess) {
-								console.error("Failed to submit to HubSpot");
-							}
-						} catch (error) {
-							console.error("Error submitting to HubSpot", error);
-						}
-					}
-
-					// The SCIM projection owns memberships of provisioned users.
-					if (isSCIMRequest) {
-						return;
-					}
-
-					if (IS_CLOUD || !isAdminPresent) {
-						const createdOrganization = await db.transaction(async (tx) => {
-							const organization = await tx
-								.insert(schema.organization)
-								.values({
-									name: "My Organization",
-									ownerId: user.id,
-									createdAt: new Date(),
-								})
-								.returning()
-								.then((res) => res[0]);
-
-							await tx.insert(schema.member).values({
-								userId: user.id,
-								organizationId: organization?.id || "",
-								role: "owner",
-								createdAt: new Date(),
-								isDefault: true, // Mark first organization as default
+						if (!IS_CLOUD && !isAdminPresent) {
+							await updateWebServerSettings({
+								serverIp: await getPublicIpWithFallback(),
+								instanceOwnerId: user.id,
 							});
-
-							return organization;
-						});
+						}
 
 						if (IS_CLOUD) {
-							void captureEvent({
-								distinctId: user.id,
-								event: "user_signed_up",
-								organizationId: createdOrganization?.id,
-								sessionId: getPostHogSessionId(context?.request?.headers),
-								properties: {
-									method: context?.path,
-									$set: { email: user.email, name: user.name },
-									$set_once: { signed_up_at: new Date().toISOString() },
-								},
-							});
+							try {
+								const hutk = getHubSpotUTK(
+									context?.request?.headers?.get("cookie") || undefined,
+								);
+								// Cast to include additional fields
+								const userWithFields = user as typeof user & {
+									lastName?: string;
+								};
+								const hubspotSuccess = await submitToHubSpot(
+									{
+										email: user.email,
+										firstName: user.name || "", // name is mapped to firstName column
+										lastName: userWithFields.lastName || "",
+									},
+									hutk,
+								);
+								if (!hubspotSuccess) {
+									console.error("Failed to submit to HubSpot");
+								}
+							} catch (error) {
+								console.error("Error submitting to HubSpot", error);
+							}
 						}
-					} else if (isSSORequest) {
-						const providerId = context?.params?.providerId;
-						if (!providerId) {
-							throw new APIError("BAD_REQUEST", {
-								message: "Provider ID is required",
-							});
-						}
-						const provider = await db.query.ssoProvider.findFirst({
-							where: eq(schema.ssoProvider.providerId, providerId),
-						});
 
-						if (!provider) {
-							throw new APIError("BAD_REQUEST", {
-								message: "Provider not found",
-							});
-						}
-						// user.validateUserInfo already rejects these emails before the user
-						// exists; SSO callbacks only log errors thrown from after-hooks.
-						if (!canProvisionSsoMembershipForEmail(user.email, provider)) {
-							throw new APIError("UNAUTHORIZED", {
-								message: "SSO email domain is not allowed for this provider",
-							});
-						}
-						const existingMembership = await db.query.member.findFirst({
-							where: and(
-								eq(schema.member.userId, user.id),
-								eq(schema.member.organizationId, provider.organizationId),
-							),
-							columns: { id: true },
-						});
-						if (existingMembership) {
+						// The SCIM projection owns memberships of provisioned users.
+						if (isSCIMRequest) {
 							return;
 						}
-						const defaultRole = await resolveOrganizationDefaultRole(
-							provider.organizationId,
-						);
-						await db.insert(schema.member).values({
-							userId: user.id,
-							organizationId: provider.organizationId,
-							role: defaultRole,
-							createdAt: new Date(),
-							isDefault: true,
-						});
-					}
+
+						if (IS_CLOUD || !isAdminPresent) {
+							const createdOrganization = await db.transaction(async (tx) => {
+								const organization = await tx
+									.insert(schema.organization)
+									.values({
+										name: "My Organization",
+										ownerId: user.id,
+										createdAt: new Date(),
+									})
+									.returning()
+									.then((res) => res[0]);
+
+								await tx.insert(schema.member).values({
+									userId: user.id,
+									organizationId: organization?.id || "",
+									role: "owner",
+									createdAt: new Date(),
+									isDefault: true, // Mark first organization as default
+								});
+
+								return organization;
+							});
+
+							if (IS_CLOUD) {
+								void captureEvent({
+									distinctId: user.id,
+									event: "user_signed_up",
+									organizationId: createdOrganization?.id,
+									sessionId: getPostHogSessionId(context?.request?.headers),
+									properties: {
+										method: context?.path,
+										$set: { email: user.email, name: user.name },
+										$set_once: { signed_up_at: new Date().toISOString() },
+									},
+								});
+							}
+						} else if (isSSORequest) {
+							const providerId = context?.params?.providerId;
+							if (!providerId) {
+								throw new APIError("BAD_REQUEST", {
+									message: "Provider ID is required",
+								});
+							}
+							const provider = await db.query.ssoProvider.findFirst({
+								where: eq(schema.ssoProvider.providerId, providerId),
+							});
+
+							if (!provider) {
+								throw new APIError("BAD_REQUEST", {
+									message: "Provider not found",
+								});
+							}
+							// user.validateUserInfo already rejects these emails before the user
+							// exists; SSO callbacks only log errors thrown from after-hooks.
+							if (!canProvisionSsoMembershipForEmail(user.email, provider)) {
+								throw new APIError("UNAUTHORIZED", {
+									message: "SSO email domain is not allowed for this provider",
+								});
+							}
+							const existingMembership = await db.query.member.findFirst({
+								where: and(
+									eq(schema.member.userId, user.id),
+									eq(schema.member.organizationId, provider.organizationId),
+								),
+								columns: { id: true },
+							});
+							if (existingMembership) {
+								return;
+							}
+							const defaultRole = await resolveOrganizationDefaultRole(
+								provider.organizationId,
+							);
+							await db.insert(schema.member).values({
+								userId: user.id,
+								organizationId: provider.organizationId,
+								role: defaultRole,
+								createdAt: new Date(),
+								isDefault: true,
+							});
+						}
+					},
 				},
 			},
-		},
-		session: {
-			create: {
+			session: {
+				create: {
 					before: async (session, context) => {
 						if (IS_CLOUD) {
 							const dbUser = await db.query.user.findFirst({
@@ -1176,11 +1178,6 @@ const createBetterAuth = () =>
 			},
 			additionalFields: {
 				role: {
-					type: "string",
-					// required: true,
-					input: false,
-				},
-				ownerId: {
 					type: "string",
 					// required: true,
 					input: false,
@@ -1391,13 +1388,16 @@ const buildOrganizationBoundRequest = (
 		oauthClientId?: string;
 		restrictedApiKey?: RestrictedApiKey;
 	},
+	fallbackOrganizationId?: string,
 ) => ({
 	session: {
 		userId: user.id,
-		activeOrganizationId: member.organizationId,
-		authMethod: credential.apiKeyId
-			? ("api-key" as const)
-			: ("oauth" as const),
+		activeOrganizationId:
+			member.organizationId ??
+			member.organization?.id ??
+			fallbackOrganizationId ??
+			"",
+		authMethod: credential.apiKeyId ? ("api-key" as const) : ("oauth" as const),
 		...credential,
 		signInBlock: null as SignInBlock,
 	},
@@ -1515,10 +1515,15 @@ const resolveRequest = async (
 				};
 			}
 
-			return buildOrganizationBoundRequest(apiKeyRecord.user, member, {
-				apiKeyId: apiKeyRecord.id,
-				...(restrictedApiKey && { restrictedApiKey }),
-			});
+			return buildOrganizationBoundRequest(
+				apiKeyRecord.user,
+				member,
+				{
+					apiKeyId: apiKeyRecord.id,
+					...(restrictedApiKey && { restrictedApiKey }),
+				},
+				organizationId,
+			);
 		} catch (error) {
 			console.error("Error verifying API key", error);
 			return {
@@ -1579,17 +1584,6 @@ const resolveRequest = async (
 			};
 		}
 
-		session.user.role = member?.role || "member";
-		session.user.enableEnterpriseFeatures =
-			member?.user.enableEnterpriseFeatures || false;
-		session.user.isValidEnterpriseLicense =
-			member?.user.isValidEnterpriseLicense || false;
-		session.session.activeOrganizationId = member?.organization.id || "";
-		if (member) {
-			session.user.ownerId = member.organization.ownerId;
-		} else {
-			session.user.ownerId = session.user.id;
-		}
 		if (member) {
 			signInBlock = await computeSignInBlock({
 				requirement: member.organization.signInRequirement,
@@ -1599,7 +1593,29 @@ const resolveRequest = async (
 				isApiKeyRequest: false,
 			});
 		}
+
+		return {
+			session: {
+				...session.session,
+				activeOrganizationId: member?.organization.id || "",
+				signInBlock,
+			},
+			user: {
+				...session.user,
+				role: member?.role || "member",
+				// Not a better-auth user field (there is no column): it is the owner of
+				// the active organization.
+				ownerId: member ? member.organization.ownerId : session.user.id,
+				enableEnterpriseFeatures:
+					member?.user.enableEnterpriseFeatures || false,
+				isValidEnterpriseLicense:
+					member?.user.isValidEnterpriseLicense || false,
+			},
+		};
 	}
 
-	return { ...session, session: { ...session.session, signInBlock } };
+	return {
+		session: null,
+		user: null,
+	};
 };

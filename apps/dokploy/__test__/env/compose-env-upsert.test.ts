@@ -104,6 +104,7 @@ vi.mock("@dokploy/server/services/admin", () => ({
 	getDokployUrl: exactMocks.getDokployUrl,
 }));
 vi.mock("../../../../packages/server/src/services/deployment", () => ({
+	appendDeploymentLog: vi.fn(),
 	createDeploymentCompose: exactMocks.createDeploymentCompose,
 	finalizeDeploymentOperation: exactMocks.finalizeDeploymentOperation,
 	findComposeDeploymentOperation: exactMocks.findComposeDeploymentOperation,

@@ -216,9 +216,18 @@ export const getS3CredentialArgs = (
 			"Both Access Key ID and Secret Access Key must be provided together, or both left empty to use IAM role / environment credentials",
 		);
 	}
-	const normalizedEndpoint = normalizeDestinationEndpointUrl(endpoint, {
-		fieldName: "S3 endpoint",
-	});
+	if (!hasAccessKey && !hasSecretAccessKey && IS_CLOUD) {
+		throw new Error(
+			"IAM role / environment authentication is not supported on Dokploy Cloud",
+		);
+	}
+	const trimmedEndpoint = endpoint?.trim() ?? "";
+	const normalizedEndpoint =
+		trimmedEndpoint || IS_CLOUD
+			? normalizeDestinationEndpointUrl(trimmedEndpoint, {
+					fieldName: "S3 endpoint",
+				})
+			: "";
 	const rcloneArgs: string[] = [];
 	if (provider) {
 		rcloneArgs.push("--s3-provider", provider);
@@ -246,14 +255,13 @@ export const getS3CredentialArgs = (
 		}
 		rcloneArgs.push("--s3-env-auth=true");
 	}
-	rcloneArgs.push(
-		"--s3-region",
-		region,
-		"--s3-endpoint",
-		normalizedEndpoint,
-		"--s3-no-check-bucket",
-		"--s3-force-path-style",
-	);
+	if (region) {
+		rcloneArgs.push("--s3-region", region);
+	}
+	if (normalizedEndpoint) {
+		rcloneArgs.push("--s3-endpoint", normalizedEndpoint);
+	}
+	rcloneArgs.push("--s3-no-check-bucket", "--s3-force-path-style");
 
 	if (destination.additionalFlags?.length) {
 		assertRcloneAdditionalFlagsAllowed(destination.additionalFlags);
@@ -266,10 +274,33 @@ export const getS3CredentialArgs = (
 export const getS3Credentials = (
 	destination: RcloneS3Destination,
 	options?: S3CredentialsOptions,
-) =>
-	getS3CredentialArgs(destination, options).map((arg) =>
-		quoteShellArgument(arg),
-	);
+) => {
+	const args = getS3CredentialArgs(destination, options);
+	const flags: string[] = [];
+	for (let i = 0; i < args.length; i++) {
+		const arg = args[i]!;
+		if (
+			(arg === "--s3-provider" ||
+				arg === "--s3-access-key-id" ||
+				arg === "--s3-secret-access-key" ||
+				arg === "--s3-region" ||
+				arg === "--s3-endpoint") &&
+			i + 1 < args.length
+		) {
+			flags.push(`${arg}=${quoteShellArgument(args[i + 1]!)}`);
+			i++;
+		} else if (
+			arg === "--s3-env-auth=true" ||
+			arg === "--s3-no-check-bucket" ||
+			arg === "--s3-force-path-style"
+		) {
+			flags.push(arg);
+		} else {
+			flags.push(quoteShellArgument(arg));
+		}
+	}
+	return flags;
+};
 
 export const getRcloneS3Destination = (
 	destination: Pick<RcloneS3Destination, "bucket">,
@@ -281,22 +312,64 @@ export const buildRcloneCommand = (args: readonly string[]) =>
 
 const getRcloneS3EnvironmentAssignments = (
 	destination: RcloneS3Destination,
+	options?: S3CredentialsOptions,
 ) => {
 	const { accessKey, secretAccessKey, region, endpoint, provider } =
 		destination;
-	const normalizedEndpoint = normalizeDestinationEndpointUrl(endpoint, {
-		fieldName: "S3 endpoint",
-	});
+	const hasAccessKey = Boolean(accessKey?.trim());
+	const hasSecretAccessKey = Boolean(secretAccessKey?.trim());
+	if (hasAccessKey !== hasSecretAccessKey) {
+		throw new Error(
+			"Both Access Key ID and Secret Access Key must be provided together, or both left empty to use IAM role / environment credentials",
+		);
+	}
+	if (!hasAccessKey && !hasSecretAccessKey && IS_CLOUD) {
+		throw new Error(
+			"IAM role / environment authentication is not supported on Dokploy Cloud",
+		);
+	}
+	const trimmedEndpoint = endpoint?.trim() ?? "";
+	const normalizedEndpoint =
+		trimmedEndpoint || IS_CLOUD
+			? normalizeDestinationEndpointUrl(trimmedEndpoint, {
+					fieldName: "S3 endpoint",
+				})
+			: "";
 	const configPrefix = `RCLONE_CONFIG_${RCLONE_S3_REMOTE_NAME.toUpperCase()}`;
-	const assignments: Array<[string, string]> = [
-		[`${configPrefix}_TYPE`, "s3"],
-		[`${configPrefix}_ACCESS_KEY_ID`, accessKey],
-		[`${configPrefix}_SECRET_ACCESS_KEY`, secretAccessKey],
-		[`${configPrefix}_REGION`, region],
-		[`${configPrefix}_ENDPOINT`, normalizedEndpoint],
+	const assignments: Array<[string, string]> = [[`${configPrefix}_TYPE`, "s3"]];
+
+	if (hasAccessKey && hasSecretAccessKey) {
+		assignments.push(
+			[`${configPrefix}_ACCESS_KEY_ID`, accessKey],
+			[`${configPrefix}_SECRET_ACCESS_KEY`, secretAccessKey],
+		);
+	} else {
+		if (IS_CLOUD) {
+			throw new Error(
+				"IAM role / environment authentication is not supported on Dokploy Cloud",
+			);
+		}
+		const allowedOnHost =
+			!!destination.organizationId &&
+			destination.organizationId === options?.hostEnvAuthOrganizationId;
+		if (!options?.serverId?.trim() && !allowedOnHost) {
+			throw new Error(
+				"IAM role / environment authentication on the Dokploy server must be enabled by the instance owner in S3 Destinations settings",
+			);
+		}
+		assignments.push([`${configPrefix}_ENV_AUTH`, "true"]);
+	}
+
+	if (region) {
+		assignments.push([`${configPrefix}_REGION`, region]);
+	}
+	if (normalizedEndpoint) {
+		assignments.push([`${configPrefix}_ENDPOINT`, normalizedEndpoint]);
+	}
+	assignments.push(
 		[`${configPrefix}_NO_CHECK_BUCKET`, "true"],
 		[`${configPrefix}_FORCE_PATH_STYLE`, "true"],
-	];
+	);
 
 	if (provider) {
 		assignments.push([`${configPrefix}_PROVIDER`, provider]);
@@ -316,18 +389,20 @@ export const buildRcloneS3Command = (
 	command: string,
 	destination: RcloneS3Destination,
 	args: readonly string[],
+	options?: S3CredentialsOptions,
 ) =>
 	[
-		...getRcloneS3EnvironmentAssignments(destination),
+		...getRcloneS3EnvironmentAssignments(destination, options),
 		buildRcloneCommand([command, ...getS3RuntimeArgs(destination), ...args]),
 	].join(" ");
 
 export const buildRcloneS3DeleteXargsCommand = (
 	destination: RcloneS3Destination,
 	pathPrefix: string,
+	options?: S3CredentialsOptions,
 ) =>
 	[
-		...getRcloneS3EnvironmentAssignments(destination),
+		...getRcloneS3EnvironmentAssignments(destination, options),
 		`${buildRcloneCommand(["delete", ...getS3RuntimeArgs(destination)])} ${quoteShellArgument(pathPrefix)}"$1"`,
 	].join(" ");
 
@@ -335,12 +410,23 @@ export const assertRcloneS3DestinationAllowed = async (
 	destination: RcloneS3Destination,
 ) => {
 	assertRcloneAdditionalFlagsAllowed(destination.additionalFlags);
-	const endpoint = await assertDestinationEndpointAllowed(
-		destination.endpoint,
-		{
-			fieldName: "S3 endpoint",
-		},
-	);
+	const hasAccessKey = Boolean(destination.accessKey?.trim());
+	const hasSecretAccessKey = Boolean(destination.secretAccessKey?.trim());
+	if (!hasAccessKey && !hasSecretAccessKey && IS_CLOUD) {
+		throw new Error(
+			"IAM role / environment authentication is not supported on Dokploy Cloud",
+		);
+	}
+	const trimmedEndpoint = destination.endpoint?.trim() ?? "";
+	if (!trimmedEndpoint && !IS_CLOUD) {
+		return {
+			...destination,
+			endpoint: "",
+		};
+	}
+	const endpoint = await assertDestinationEndpointAllowed(trimmedEndpoint, {
+		fieldName: "S3 endpoint",
+	});
 
 	return {
 		...destination,
@@ -353,8 +439,13 @@ const RCLONE_OBSCURE_KEY = Buffer.from(
 	"hex",
 );
 
-export const getRcloneFlags = (destination: Destination, remote: string) => {
-	if (!remote.startsWith(":crypt:")) return getS3Credentials(destination);
+export const getRcloneFlags = (
+	destination: Destination,
+	remote: string,
+	options?: S3CredentialsOptions,
+) => {
+	if (!remote.startsWith(":crypt:"))
+		return getS3Credentials(destination, options);
 	if (!destination.encryptionKey) {
 		throw new Error("The destination has no encryption key");
 	}
@@ -369,7 +460,7 @@ export const getRcloneFlags = (destination: Destination, remote: string) => {
 		cipher.final(),
 	]).toString("base64url");
 	return [
-		...getS3Credentials(destination),
+		...getS3Credentials(destination, options),
 		`--crypt-remote=${quote([`:s3:${destination.bucket}`])}`,
 		`--crypt-password=${quote([password])}`,
 		"--crypt-filename-encryption=off",
@@ -702,7 +793,9 @@ export const getBackupCommand = (
 
 	const agePreflight = options?.encrypted ? buildAgeVersionPreflight() : "";
 
-	return `
+	// The script uses bash features (set -o pipefail) and execAsyncRemote hands
+	// it to the SSH user's login shell, which can be dash and rejects them.
+	const script = `
 	set -eo pipefail;
 	${agePreflight}
 	echo "[$(date)] Starting backup process..." >> ${logPath};
@@ -727,6 +820,8 @@ export const getBackupCommand = (
 	echo "[$(date)] ✅ Backup uploaded to S3 successfully" >> ${logPath};
 	echo "Backup done ✅" >> ${logPath};
 	`;
+
+	return wrapBashPipefail(script);
 };
 
 export const appendBackupErrorOutput = async (
@@ -768,7 +863,12 @@ export const runBackupCommand = async (
 ) => {
 	const executeOnce = async () => {
 		if (serverId) {
-			await execAsyncRemote(serverId, wrapBashPipefail(command));
+			const remoteCommand = command.startsWith(
+				"bash -c \"$(cat <<'DOKPLOY_SCRIPT_END'\n",
+			)
+				? command
+				: wrapBashPipefail(command);
+			await execAsyncRemote(serverId, remoteCommand);
 		} else {
 			await execAsync(command, {
 				shell: "/bin/bash",

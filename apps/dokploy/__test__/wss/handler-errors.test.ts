@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
 	getDeploymentLogServerId: vi.fn(),
 	getHostSystemStats: vi.fn(),
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 vi.mock("@dokploy/server", () => ({
@@ -44,10 +45,12 @@ vi.mock("@dokploy/server", () => ({
 	requestAuditFields: vi.fn(() => ({})),
 	resolveTrustedOriginsForAuthRequest: vi.fn(async () => []),
 	validateRequest: mocks.validateRequest,
+	validateApiRequest: mocks.validateRequest,
 }));
 
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: mocks.validateRequest,
+	validateApiRequest: mocks.validateRequest,
 }));
 
 // Off by default, and then its server registers nothing to test.

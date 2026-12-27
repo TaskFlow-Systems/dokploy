@@ -19,6 +19,7 @@ import {
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 import { api } from "~/utils/api";
+import { canConfirmDelete } from "~/utils/panel-only-delete";
 import type { CanvasService } from "./services";
 
 interface Props {
@@ -53,15 +54,18 @@ export const DeleteServiceDialog = ({ service, open, onOpenChange }: Props) => {
 		libsql: api.libsql.remove.useMutation(),
 	};
 	const mutation = mutations[service.type];
+	const isPending = mutation.isPending;
 
 	const onDelete = async () => {
+		if (!canConfirmDelete({ isRunning, panelOnlyEnabled: panelOnly.enabled }))
+			return;
 		const idKey =
 			service.type === "application" ? "applicationId" : `${service.type}Id`;
 		await mutation
 			.mutateAsync({
 				[idKey]: service.id,
-				deleteVolumes,
-				...(panelOnly.enabled ? { panelOnly: true } : {}),
+				deleteVolumes: panelOnly.enabled ? false : deleteVolumes,
+				panelOnly: panelOnly.enabled || undefined,
 			} as never)
 			.then(async () => {
 				toast.success(
@@ -97,6 +101,7 @@ export const DeleteServiceDialog = ({ service, open, onOpenChange }: Props) => {
 		<Dialog
 			open={open}
 			onOpenChange={(next) => {
+				if (!next && isPending) return;
 				onOpenChange(next);
 				if (!next) {
 					setConfirmName("");
@@ -118,7 +123,15 @@ export const DeleteServiceDialog = ({ service, open, onOpenChange }: Props) => {
 					className="grid gap-3"
 					onSubmit={(e) => {
 						e.preventDefault();
-						if (confirmName === service.name) onDelete();
+						if (
+							confirmName === service.name &&
+							canConfirmDelete({
+								isRunning,
+								panelOnlyEnabled: panelOnly.enabled,
+							})
+						) {
+							onDelete();
+						}
 					}}
 				>
 					<div className="grid gap-2 text-sm">
@@ -181,16 +194,25 @@ export const DeleteServiceDialog = ({ service, open, onOpenChange }: Props) => {
 					/>
 				</form>
 				<DialogFooter>
-					<Button variant="secondary" onClick={() => onOpenChange(false)}>
+					<Button
+						variant="secondary"
+						disabled={isPending}
+						onClick={() => onOpenChange(false)}
+					>
 						Cancel
 					</Button>
 					<Button
 						type="submit"
 						form="delete-service"
 						variant="destructive"
-						isLoading={mutation.isPending}
+						isLoading={isPending}
 						disabled={
-							confirmName !== service.name || (isRunning && !panelOnly.enabled)
+							isPending ||
+							confirmName !== service.name ||
+							!canConfirmDelete({
+								isRunning,
+								panelOnlyEnabled: panelOnly.enabled,
+							})
 						}
 					>
 						<Trash2 />

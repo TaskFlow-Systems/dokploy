@@ -6,7 +6,8 @@ const mocks = vi.hoisted(() => ({
 	isCloud: { value: false },
 }));
 
-vi.mock("@dokploy/server", () => ({
+vi.mock("@dokploy/server", async (importOriginal) => ({
+	...(await importOriginal<object>()),
 	get IS_CLOUD() {
 		return mocks.isCloud.value;
 	},
@@ -20,11 +21,17 @@ vi.mock("@dokploy/server/constants", async (importOriginal) => ({
 		return mocks.isCloud.value;
 	},
 }));
+vi.mock("@dokploy/server/services/admin", () => ({
+	isInstanceOwner: mocks.isInstanceOwner,
+}));
 vi.mock("@dokploy/server/services/sensitive-action", () => ({
 	isSensitiveActionAllowed: vi.fn(async () => true),
 	SENSITIVE_VERIFICATION_REQUIRED: "SENSITIVE_VERIFICATION_REQUIRED",
 }));
-vi.mock("@dokploy/server/lib/auth", () => ({ validateRequest: vi.fn() }));
+vi.mock("@dokploy/server/lib/auth", () => ({
+	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
+}));
 vi.mock("@/server/api/utils/audit", () => ({
 	audit: vi.fn(async () => undefined),
 	shouldAuditProcedure: vi.fn(() => false),

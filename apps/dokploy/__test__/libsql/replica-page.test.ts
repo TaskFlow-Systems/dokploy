@@ -1,8 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ShowInternalLibsqlCredentials } from "@/components/dashboard/libsql/general/show-internal-libsql-credentials";
 import { ShowLibsqlPrimaryUrl } from "@/components/dashboard/libsql/general/show-libsql-primary-url";
+import { LibsqlConnection } from "@/components/dashboard/project/database-connection";
 
 const state = vi.hoisted(() => ({
 	libsql: null as Record<string, unknown> | null,
@@ -11,6 +11,10 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@/utils/api", () => ({
 	api: {
+		useUtils: () => ({ libsql: { one: { invalidate: vi.fn() } } }),
+		settings: {
+			getIp: { useQuery: () => ({ data: "203.0.113.10" }) },
+		},
 		libsql: {
 			one: {
 				useQuery: () => ({ data: state.libsql, refetch: vi.fn() }),
@@ -19,6 +23,9 @@ vi.mock("@/utils/api", () => ({
 				useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
 			},
 			revealCredentials: {
+				useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+			},
+			saveExternalPorts: {
 				useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
 			},
 		},
@@ -41,9 +48,7 @@ const libsql = (sqldNode: "primary" | "replica") => ({
 });
 
 const internal = () =>
-	renderToStaticMarkup(
-		createElement(ShowInternalLibsqlCredentials, { libsqlId: "libsql-1" }),
-	);
+	renderToStaticMarkup(createElement(LibsqlConnection, { id: "libsql-1" }));
 
 const primaryUrl = () =>
 	renderToStaticMarkup(
@@ -58,17 +63,17 @@ describe("a libSQL database's page", () => {
 	it("offers the gRPC port and replication URL on a primary", () => {
 		state.libsql = libsql("primary");
 
-		expect(internal()).toContain("Internal Replication Connection URL");
-		expect(internal()).toContain("Internal GRPC Port");
-		expect(internal()).toContain("Internal Connection URL");
+		expect(internal()).toContain("https://lib-app:5001");
+		expect(internal()).toContain("gRPC 5001");
+		expect(internal()).toContain("URL");
 	});
 
 	it("does not offer them on a replica, which does not open that port", () => {
 		state.libsql = libsql("replica");
 
-		expect(internal()).not.toContain("Internal Replication Connection URL");
-		expect(internal()).not.toContain("Internal GRPC Port");
-		expect(internal()).toContain("Internal Connection URL");
+		expect(internal()).not.toContain("https://lib-app:5001");
+		expect(internal()).not.toContain("gRPC 5001");
+		expect(internal()).toContain("URL");
 	});
 
 	it("has no primary URL form on a primary", () => {

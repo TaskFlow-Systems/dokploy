@@ -115,7 +115,10 @@ export const createStaticHandler = (distDir: string): StaticHandler => {
 					contentEncoding = "br";
 				}
 			}
-			if (!contentEncoding && acceptsEncoding(req.headers["accept-encoding"], "gzip")) {
+			if (
+				!contentEncoding &&
+				acceptsEncoding(req.headers["accept-encoding"], "gzip")
+			) {
 				const gzPath = `${filePath}.gz`;
 				const gzStat = tryStatFile(gzPath);
 				if (gzStat) {

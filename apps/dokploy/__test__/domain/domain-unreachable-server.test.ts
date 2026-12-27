@@ -29,6 +29,10 @@ const mocks = vi.hoisted(() => ({
 	audit: vi.fn(),
 }));
 
+vi.mock("@/server/api/utils/audit-denied", () => ({
+	auditDeniedProcedure: vi.fn(),
+}));
+
 vi.mock("@dokploy/server/utils/process/execAsync", async (importOriginal) => {
 	const actual =
 		await importOriginal<

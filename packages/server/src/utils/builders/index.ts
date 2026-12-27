@@ -171,8 +171,8 @@ export const mechanizeDockerContainer = async (
 	const filesMount = generateFileMounts(appName, application);
 	const envVariables = prepareEnvironmentVariables(
 		env,
-		application.environment.project.env,
-		application.environment.env,
+		application.environment?.project?.env,
+		application.environment?.env,
 	);
 
 	const image = options?.imageOverride || (await getImageName(application));
@@ -210,11 +210,12 @@ export const mechanizeDockerContainer = async (
 				Labels: {
 					...Labels,
 					...buildDokployLabels({
-						organizationId: application.environment.project.organizationId,
-						projectId: application.environment.projectId,
-						projectName: application.environment.project.name,
-						environmentId: application.environmentId,
-						environmentName: application.environment.name,
+						organizationId:
+							application.environment?.project?.organizationId ?? "",
+						projectId: application.environment?.projectId ?? "",
+						projectName: application.environment?.project?.name ?? "",
+						environmentId: application.environmentId ?? "",
+						environmentName: application.environment?.name ?? "",
 						applicationId: application.applicationId,
 						applicationName: application.name,
 					}),

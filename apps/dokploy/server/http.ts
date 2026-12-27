@@ -53,6 +53,9 @@ export const readBody = async (
 	sizeLimit: number,
 ): Promise<{ body: any } | null> => {
 	if (req.method === "GET" || req.method === "HEAD") return { body: undefined };
+	if ("body" in req && (req as { body?: unknown }).body !== undefined) {
+		return { body: (req as { body?: unknown }).body };
+	}
 	const chunks: Buffer[] = [];
 	let size = 0;
 	for await (const chunk of req) {

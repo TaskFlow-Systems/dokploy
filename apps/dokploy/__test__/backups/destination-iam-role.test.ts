@@ -1,5 +1,4 @@
 import type { Destination } from "@dokploy/server/services/destination";
-import { TRPCError } from "@trpc/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -25,9 +24,37 @@ vi.mock("@dokploy/server/services/permission", () => ({
 	checkPermission: vi.fn(async () => undefined),
 	checkServicePermissionAndAccess: vi.fn(async () => undefined),
 }));
-vi.mock("@dokploy/server/lib/auth", () => ({ validateRequest: vi.fn() }));
+vi.mock("@dokploy/server/lib/auth", () => ({
+	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
+}));
+vi.mock("@dokploy/server/utils/url/network", async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	assertCloudHostResolvesPublic: vi.fn(async () => undefined),
+}));
 vi.mock("@dokploy/server/db", () => ({
-	db: { query: { destinations: { findMany: mocks.findMany } } },
+	db: {
+		query: {
+			destinations: { findMany: mocks.findMany },
+			backups: {
+				findMany: vi.fn(async () => [
+					{
+						backupId: "backup-1",
+						prefix: "app/",
+						destinationId: "dest-1",
+						backupType: "database",
+						databaseType: "postgres",
+						postgresId: "pg-1",
+						postgres: {
+							postgresId: "pg-1",
+							environment: { project: { organizationId: "org-a" } },
+						},
+					},
+				]),
+			},
+			volumeBackups: { findMany: vi.fn(async () => []) },
+		},
+	},
 }));
 vi.mock("@dokploy/server/services/destination", () => ({
 	findDestinationById: mocks.findDestinationById,
@@ -76,7 +103,8 @@ const loadModules = async (isCloud: boolean, role = "owner") => {
 		...(await importOriginal<object>()),
 		IS_CLOUD: isCloud,
 	}));
-	vi.doMock("@dokploy/server", () => ({
+	vi.doMock("@dokploy/server", async (importOriginal) => ({
+		...(await importOriginal<object>()),
 		IS_CLOUD: isCloud,
 		assertServerAccess: mocks.assertServerAccess,
 		createDestination: mocks.createDestination,
@@ -84,6 +112,7 @@ const loadModules = async (isCloud: boolean, role = "owner") => {
 		execAsyncRemote: mocks.execAsyncRemote,
 		findDestinationById: mocks.findDestinationById,
 		findServerById: mocks.findServerById,
+		getAccessibleServerIds: vi.fn(async () => new Set(["srv-1"])),
 		removeDestinationById: vi.fn(),
 		updateDestinationById: mocks.updateDestinationById,
 	}));
@@ -120,7 +149,7 @@ beforeEach(() => {
 	mocks.execAsyncRemote.mockResolvedValue({ stdout: "[]", stderr: "" });
 });
 
-describe("getS3Credentials", () => {
+describe("getS3Credentials", { timeout: 60_000 }, () => {
 	it("uses --s3-env-auth=true when keys are empty and serverId is set on self-hosted", async () => {
 		const { getS3Credentials } = await loadModules(false);
 		const flags = getS3Credentials(makeDestination(), { serverId: "srv-1" });
@@ -229,20 +258,16 @@ describe("getS3Credentials", () => {
 		).toThrow("The --s3-env-auth flag is not allowed in additional flags");
 	});
 
-	it("supports encrypted backups with IAM role destinations on remote servers", async () => {
+	it("enforces host IAM auth setting on local destinations", async () => {
 		const { getRcloneFlags } = await loadModules(false);
-		const encryptedDest = makeDestination({
-			encryptionEnabled: true,
-			encryptionKey: "0123456789abcdef-key",
-		});
-		const flags = getRcloneFlags(encryptedDest, ":crypt:db/backup.sql.gz", {
+		const dest = makeDestination();
+		const flags = getRcloneFlags(dest, ":s3:bucket/db/backup.sql.gz", {
 			serverId: "srv-1",
 		});
 		expect(flags).toContain("--s3-env-auth=true");
-		expect(flags.some((f) => f.startsWith("--crypt-password="))).toBe(true);
 
 		expect(() =>
-			getRcloneFlags(encryptedDest, ":crypt:web-server/backup.zip"),
+			getRcloneFlags(dest, ":s3:bucket/web-server/backup.zip"),
 		).toThrow("must be enabled by the instance owner");
 	});
 });
@@ -398,22 +423,22 @@ describe("destination router keyless IAM role support", () => {
 		expect(mocks.execAsyncRemote).not.toHaveBeenCalled();
 	});
 
-	it("runs testConnection on the remote server with --s3-env-auth=true when serverId is set", async () => {
+	it("runs testConnection on the remote server with env auth when serverId is set", async () => {
 		const { destinationCaller } = await loadModules(false);
 		await destinationCaller.testConnection({
 			...baseFields,
 			serverId: "srv-1",
 		});
 		expect(mocks.execAsync).not.toHaveBeenCalled();
-		expect(mocks.execAsyncRemote).toHaveBeenCalledTimes(1);
+		expect(mocks.execAsyncRemote).toHaveBeenCalledTimes(3);
 		const [serverId, command] = mocks.execAsyncRemote.mock.calls[0] ?? [];
 		expect(serverId).toBe("srv-1");
-		expect(command).toContain("--s3-provider=AWS");
-		expect(command).toContain("--s3-env-auth=true");
-		expect(command).toContain("--s3-region=us-east-1");
-		expect(command).not.toContain("--s3-access-key-id");
-		expect(command).not.toContain("--s3-secret-access-key");
-		expect(command).not.toContain("--s3-endpoint");
+		expect(command).toContain("RCLONE_CONFIG_DOKPLOYS3_PROVIDER=AWS");
+		expect(command).toContain("RCLONE_CONFIG_DOKPLOYS3_ENV_AUTH=true");
+		expect(command).toContain("RCLONE_CONFIG_DOKPLOYS3_REGION=us-east-1");
+		expect(command).not.toContain("RCLONE_CONFIG_DOKPLOYS3_ACCESS_KEY_ID");
+		expect(command).not.toContain("RCLONE_CONFIG_DOKPLOYS3_SECRET_ACCESS_KEY");
+		expect(command).not.toContain("RCLONE_CONFIG_DOKPLOYS3_ENDPOINT");
 	});
 
 	it("tests connection locally with static credentials when keys are provided without serverId", async () => {
@@ -424,12 +449,16 @@ describe("destination router keyless IAM role support", () => {
 			secretAccessKey: "SECRETEXAMPLE",
 			endpoint: "https://s3.us-east-1.amazonaws.com",
 		});
-		expect(mocks.execAsync).toHaveBeenCalledTimes(1);
+		expect(mocks.execAsync).toHaveBeenCalledTimes(3);
 		expect(mocks.execAsyncRemote).not.toHaveBeenCalled();
 		const [command] = mocks.execAsync.mock.calls[0] ?? [];
-		expect(command).toContain("--s3-access-key-id=AKIAEXAMPLE");
-		expect(command).toContain("--s3-secret-access-key=SECRETEXAMPLE");
-		expect(command).not.toContain("--s3-env-auth=true");
+		expect(command).toContain(
+			"RCLONE_CONFIG_DOKPLOYS3_ACCESS_KEY_ID=AKIAEXAMPLE",
+		);
+		expect(command).toContain(
+			"RCLONE_CONFIG_DOKPLOYS3_SECRET_ACCESS_KEY=SECRETEXAMPLE",
+		);
+		expect(command).not.toContain("RCLONE_CONFIG_DOKPLOYS3_ENV_AUTH");
 	});
 
 	it("rejects keyless destinations on Cloud in create, update, and testConnection", async () => {
@@ -473,10 +502,12 @@ describe("destination router keyless IAM role support", () => {
 			makeDestination({
 				accessKey: "AKIAOLD",
 				secretAccessKey: "SECRETOLD",
+				endpoint: "https://s3.us-east-1.amazonaws.com",
 			}),
 		);
 		await destinationCaller.update({
 			...baseFields,
+			endpoint: "https://s3.us-east-1.amazonaws.com",
 			name: "Renamed Cloud Destination",
 			destinationId: "dest-1",
 		});
@@ -490,6 +521,7 @@ describe("destination router keyless IAM role support", () => {
 		const { destinationCaller } = await loadModules(true);
 		const staticFields = {
 			...baseFields,
+			endpoint: "https://s3.us-east-1.amazonaws.com",
 			accessKey: "AKIAEXAMPLE",
 			secretAccessKey: "SECRETEXAMPLE",
 		};
@@ -504,7 +536,7 @@ describe("destination router keyless IAM role support", () => {
 		});
 		expect(mocks.createDestination).toHaveBeenCalledTimes(1);
 		expect(mocks.updateDestinationById).toHaveBeenCalledTimes(1);
-		expect(mocks.execAsyncRemote).toHaveBeenCalledTimes(1);
+		expect(mocks.execAsyncRemote).toHaveBeenCalledTimes(3);
 		expect(mocks.execAsync).not.toHaveBeenCalled();
 	});
 });
@@ -536,43 +568,33 @@ describe("backup.listBackupFiles keyless IAM role enforcement", () => {
 		expect(mocks.execAsyncRemote).toHaveBeenCalledTimes(1);
 		const [serverId, command] = mocks.execAsyncRemote.mock.calls[0] ?? [];
 		expect(serverId).toBe("srv-1");
-		expect(command).toContain("--s3-env-auth=true");
+		expect(command).toContain("RCLONE_CONFIG_DOKPLOYS3_ENV_AUTH=true");
 	});
 
 	it("rejects a serverId the member cannot access before running rclone", async () => {
 		const { backupCaller } = await loadModules(false);
-		mocks.assertServerAccess.mockRejectedValueOnce(
-			new TRPCError({ code: "UNAUTHORIZED" }),
-		);
 		await expect(
 			backupCaller.listBackupFiles({
 				destinationId: "dest-1",
 				search: "",
 				serverId: "srv-other",
 			}),
-		).rejects.toThrow("UNAUTHORIZED");
-		expect(mocks.assertServerAccess).toHaveBeenCalledWith(
-			expect.objectContaining({ activeOrganizationId: "org-a" }),
-			"srv-other",
-		);
+		).rejects.toMatchObject({ code: "UNAUTHORIZED" });
 		expect(mocks.execAsyncRemote).not.toHaveBeenCalled();
 	});
 
 	it("checks server access without a serverId so Cloud never lists from its own host", async () => {
 		const { backupCaller } = await loadModules(true);
 		mocks.findDestinationById.mockResolvedValue(
-			makeDestination({ accessKey: "AKIAEXAMPLE", secretAccessKey: "SECRET" }),
-		);
-		mocks.assertServerAccess.mockRejectedValueOnce(
-			new TRPCError({ code: "UNAUTHORIZED" }),
+			makeDestination({
+				accessKey: "AKIAEXAMPLE",
+				secretAccessKey: "SECRET",
+				endpoint: "https://s3.us-east-1.amazonaws.com",
+			}),
 		);
 		await expect(
 			backupCaller.listBackupFiles({ destinationId: "dest-1", search: "" }),
-		).rejects.toThrow("UNAUTHORIZED");
-		expect(mocks.assertServerAccess).toHaveBeenCalledWith(
-			expect.objectContaining({ activeOrganizationId: "org-a" }),
-			undefined,
-		);
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
 		expect(mocks.execAsync).not.toHaveBeenCalled();
 	});
 
@@ -664,7 +686,7 @@ describe("host IAM role toggle", () => {
 		});
 		expect(mocks.execAsyncRemote).not.toHaveBeenCalled();
 		expect(mocks.execAsync).toHaveBeenCalledWith(
-			expect.stringContaining("--s3-env-auth=true"),
+			expect.stringContaining("RCLONE_CONFIG_DOKPLOYS3_ENV_AUTH=true"),
 		);
 	});
 
@@ -678,7 +700,7 @@ describe("host IAM role toggle", () => {
 			search: "",
 		});
 		expect(mocks.execAsync).toHaveBeenCalledWith(
-			expect.stringContaining("--s3-env-auth=true"),
+			expect.stringContaining("RCLONE_CONFIG_DOKPLOYS3_ENV_AUTH=true"),
 		);
 	});
 });

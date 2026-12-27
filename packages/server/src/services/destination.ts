@@ -113,7 +113,12 @@ export const updateDestinationById = async (
 
 export const findDestinationOptionsByOrganization = (organizationId: string) =>
 	db.query.destinations.findMany({
-		columns: { destinationId: true, name: true, encryptionEnabled: true },
+		columns: {
+			destinationId: true,
+			name: true,
+			ageRecipients: true,
+			encryptionEnabled: true,
+		},
 		where: eq(destinations.organizationId, organizationId),
 		orderBy: [desc(destinations.createdAt)],
 	});
