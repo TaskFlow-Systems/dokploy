@@ -58,7 +58,15 @@ const rejectTooLargeDeployWebhook = (
 	if (typeof res.once === "function") {
 		if (!res.writableFinished) {
 			res.once("finish", () => {
-				req.destroy?.();
+				// Let the TCP FIN carrying 413 flush before tearing down the socket:
+				// an immediate destroy while unread request bytes sit in SO_RCVBUF
+				// emits TCP RST on Linux and can discard the 413 on the client.
+				const timer = setTimeout(() => {
+					req.destroy?.();
+				}, 50);
+				if (typeof timer === "object" && typeof timer.unref === "function") {
+					timer.unref();
+				}
 			});
 		}
 	} else {

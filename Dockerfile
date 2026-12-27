@@ -50,17 +50,20 @@ COPY packages/server/package.json ./packages/server/package.json
 # The @trpc packages list typescript as a required peer, so the production
 # install also brings the TypeScript 7 compiler, a Go binary the panel never runs.
 FROM deps AS prod-deps
-RUN --mount=type=cache,id=bun,target=/root/.bun/install/cache \
+RUN --mount=type=cache,id=bun,target=/root/.bun/install/cache,sharing=locked \
     bun install --production --frozen-lockfile --filter dokploy --linker hoisted \
     && rm -f node_modules/dokploy node_modules/@dokploy/api node_modules/@dokploy/schedules node_modules/@dokploy/server \
     && rm -rf node_modules/typescript node_modules/@typescript node_modules/.bin/tsc \
+    && rm -rf node_modules/@rolldown node_modules/rolldown node_modules/vite node_modules/@vitejs \
+       node_modules/esbuild node_modules/@esbuild node_modules/lightningcss node_modules/lightningcss-* \
+       node_modules/prettier node_modules/drizzle-kit node_modules/tailwindcss node_modules/@tailwindcss \
     && rm -rf node_modules/node-pty/prebuilds \
     && find node_modules -type f \( -name "*.d.ts" -o -name "*.d.mts" -o -name "*.d.cts" -o -name "*.map" -o -name "*.md" \) -delete
 
 FROM deps AS build
 
 # Install dependencies
-RUN --mount=type=cache,id=bun,target=/root/.bun/install/cache bun install --frozen-lockfile
+RUN --mount=type=cache,id=bun,target=/root/.bun/install/cache,sharing=locked bun install --frozen-lockfile
 
 # Copy the rest of the source. Changes here no longer reinstall dependencies.
 COPY . /usr/src/app
