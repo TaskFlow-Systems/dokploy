@@ -228,6 +228,8 @@ describe.skipIf(!dockerAvailable)("keepLatestNBackups with real rclone", () => {
 	it("obscures the key the way rclone reveals it", () => {
 		const destination = {
 			bucket: "bucket",
+			accessKey: "ak",
+			secretAccessKey: "sk",
 			endpoint: "http://s3.local",
 			encryptionKey: 'pässwörd with "quotes" and spaces',
 		} as Destination;

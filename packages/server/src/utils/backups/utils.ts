@@ -151,15 +151,15 @@ export const getBackupFileName = (
 export const getBackupShortId = (appName: string) =>
 	appName.slice(appName.lastIndexOf("-") + 1);
 
-// files start with the backup's appName; older ones only with the timestamp or custom name
+// files start with the backup's appName or end with its short id; older ones only with the timestamp or custom name
 export const getBackupFilesInclude = (backup: BackupSchedule) => {
 	if (backup.databaseType === "web-server")
 		return "{*.zip,*.zip.bin,*.zip.age}";
-	const date = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T_]*";
+	const date = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T_]*Z";
 	const legacy = backup.customName
 		? `${date},${backup.customName}-${date}`
 		: date;
-	return `{${backup.appName}-*,${legacy}}.{sql.gz,bson.gz,sql.gz.bin,bson.gz.bin,sql.gz.age,bson.gz.age}`;
+	return `{${backup.appName}-*,*-${getBackupShortId(backup.appName)},${legacy}}.{sql.gz,bson.gz,sql.gz.bin,bson.gz.bin,sql.gz.age,bson.gz.age}`;
 };
 
 export const normalizeS3Path = (prefix: string) => {
