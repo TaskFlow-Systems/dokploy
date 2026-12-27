@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 	connectConfig: undefined as Record<string, unknown> | undefined,
 	serverType: "deploy" as "deploy" | "build",
 	updateDeploymentStatus: vi.fn(),
+	deployAgent: vi.fn(),
 	clientEnd: vi.fn(),
 	logDir: "",
 	logFiles: [] as WriteStream[],
@@ -114,7 +115,7 @@ vi.mock(
 
 vi.mock("@dokploy/server/setup/monitoring-setup", async (importOriginal) => ({
 	...(await importOriginal<object>()),
-	deployAgent: vi.fn(),
+	deployAgent: mocks.deployAgent,
 	setupMonitoring: vi.fn(),
 }));
 
@@ -176,6 +177,7 @@ describe("server setup and the exit code of its script", () => {
 			log.indexOf("step output"),
 		);
 		expect(log).toContain("Setup Server: ✅");
+		expect(mocks.deployAgent).not.toHaveBeenCalled();
 		expect(mocks.clientEnd).toHaveBeenCalled();
 	});
 

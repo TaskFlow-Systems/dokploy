@@ -306,7 +306,12 @@ export const Canvas = ({
 		service: CanvasService,
 		action: "deploy" | "start" | "stop",
 	) => {
-		await runServiceAction(action, service)
+		const isFrozenDeploy = action === "deploy" && Boolean(service.deployFreeze);
+		await runServiceAction(
+			action,
+			service,
+			isFrozenDeploy ? { force: true } : undefined,
+		)
 			?.then(() => toast.success(`${service.name}: ${action} requested`))
 			.catch((error: Error) => toast.error(error.message));
 		await Promise.all([
@@ -434,13 +439,19 @@ export const Canvas = ({
 				<AlertDialogContent>
 					<AlertDialogHeader>
 						<AlertDialogTitle>
-							{confirm?.action === "stop" ? "Stop" : "Deploy"}{" "}
+							{confirm?.action === "stop"
+								? "Stop"
+								: confirm?.service.deployFreeze
+									? "Force deploy"
+									: "Deploy"}{" "}
 							{confirm?.service.name}?
 						</AlertDialogTitle>
 						<AlertDialogDescription>
 							{confirm?.action === "stop"
 								? "The service will stop serving traffic until it is started again."
-								: "This starts a new deployment of the service."}
+								: confirm?.service.deployFreeze
+									? "Deploys are currently frozen — confirming will run a one-off forced deploy without unfreezing."
+									: "This starts a new deployment of the service."}
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
@@ -451,7 +462,11 @@ export const Canvas = ({
 								confirm && runAction(confirm.service, confirm.action)
 							}
 						>
-							{confirm?.action === "stop" ? "Stop" : "Deploy"}
+							{confirm?.action === "stop"
+								? "Stop"
+								: confirm?.service.deployFreeze
+									? "Force deploy"
+									: "Deploy"}
 						</AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>

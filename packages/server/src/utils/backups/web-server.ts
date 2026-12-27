@@ -31,6 +31,7 @@ import {
 	buildRcloneS3Command,
 	getBackupFileName,
 	getRcloneS3Destination,
+	getS3CredentialsOptions,
 	normalizeS3Path,
 } from "./utils";
 
@@ -207,10 +208,13 @@ export const runWebServerBackup = async (backup: BackupSchedule) => {
 
 			const safeDestination =
 				await assertRcloneS3DestinationAllowed(destination);
-			const uploadCommand = buildRcloneS3Command("copyto", safeDestination, [
-				uploadPath,
-				s3Path,
-			]);
+			const s3Options = await getS3CredentialsOptions(null, safeDestination);
+			const uploadCommand = buildRcloneS3Command(
+				"copyto",
+				safeDestination,
+				[uploadPath, s3Path],
+				s3Options,
+			);
 			writeStream.write("Running command to upload backup to S3\n");
 			await execAsync(uploadCommand);
 			writeStream.write("Uploaded backup to S3 ✅\n");

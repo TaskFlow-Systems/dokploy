@@ -23,11 +23,25 @@ interface Props {
 	environmentId?: string;
 	editorClassName?: string;
 	readOnly?: boolean;
+	isRevealing?: boolean;
+	onReveal?: () => Promise<void> | void;
 }
 
 export const Secrets = (props: Props) => {
 	const [masked, setMasked] = useState(true);
 	const form = useFormContext<Record<string, string>>();
+
+	const handleToggleMasked = async () => {
+		const nextMasked = !masked;
+		if (!nextMasked && props.onReveal) {
+			try {
+				await props.onReveal();
+			} catch {
+				return;
+			}
+		}
+		setMasked(nextMasked);
+	};
 
 	return (
 		<FormField
@@ -61,7 +75,8 @@ export const Secrets = (props: Props) => {
 								size="icon-sm"
 								className="text-muted-foreground"
 								aria-label={masked ? "Show values" : "Hide values"}
-								onClick={() => setMasked(!masked)}
+								disabled={props.isRevealing}
+								onClick={handleToggleMasked}
 							>
 								{masked ? (
 									<EyeIcon className="size-4" />

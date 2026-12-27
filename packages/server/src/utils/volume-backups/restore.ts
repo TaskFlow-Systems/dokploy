@@ -12,6 +12,7 @@ import {
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
 	getRcloneS3Destination,
+	getS3CredentialsOptions,
 } from "@dokploy/server/utils/backups/utils";
 import {
 	normalizeRelativeFilePath,
@@ -119,6 +120,7 @@ export const restoreVolume = async (
 	// Work dir lives inside VOLUME_BACKUPS_PATH so the host Docker daemon can bind-mount it.
 	const workDir = path.join(VOLUME_BACKUPS_PATH, `.restore-${randomUUID()}`);
 	const safeDestination = await assertRcloneS3DestinationAllowed(destination);
+	const s3Options = await getS3CredentialsOptions(serverId, safeDestination);
 	const backupPath = getRcloneS3Destination(safeDestination, backupObjectPath);
 	const localBackupPath = path.join(workDir, localBackupFileName);
 	const backupFileInContainer = `/backup/${localBackupFileName}`;
@@ -135,9 +137,12 @@ export const restoreVolume = async (
 		WORK_DIR=${quotedWorkDir}
 		mkdir -p "$WORK_DIR"
 		${buildAgeStreamDecryptSnippet({
-			rcloneCatCommand: buildRcloneS3Command("cat", safeDestination, [
-				backupPath,
-			]),
+			rcloneCatCommand: buildRcloneS3Command(
+				"cat",
+				safeDestination,
+				[backupPath],
+				s3Options,
+			),
 			workDirVar: "WORK_DIR",
 			outputPathExpr: quotedLocalBackupPath,
 		})}
@@ -146,7 +151,7 @@ export const restoreVolume = async (
 		: `
 		echo "Downloading backup from S3..."
 		mkdir -p ${quotedWorkDir}
-		${buildRcloneS3Command("copyto", safeDestination, [backupPath, localBackupPath])} </dev/null
+		${buildRcloneS3Command("copyto", safeDestination, [backupPath, localBackupPath], s3Options)} </dev/null
 		echo "Download completed ✅"
 		`;
 

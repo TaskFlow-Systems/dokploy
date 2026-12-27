@@ -28,6 +28,7 @@ import {
 	buildRcloneS3Command,
 	buildRcloneS3DeleteXargsCommand,
 	getRcloneS3Destination,
+	getS3CredentialsOptions,
 	normalizeS3Path,
 	shouldRunBackupRetention,
 } from "../backups/utils";
@@ -132,7 +133,7 @@ const VOLUME_BACKUP_TIMESTAMP_GLOB =
 	"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T_][0-9][0-9][-:][0-9][0-9][-:][0-9][0-9][-._][0-9][0-9][0-9]Z";
 
 export const getVolumeBackupFilesInclude = (volumeName: string) =>
-	`/${escapeRcloneGlob(volumeName)}-${VOLUME_BACKUP_TIMESTAMP_GLOB}.{tar,tar.bin}`;
+	`/${escapeRcloneGlob(volumeName)}-${VOLUME_BACKUP_TIMESTAMP_GLOB}.{tar,tar.bin,tar.age}`;
 
 const cleanupOldVolumeBackups = async (
 	volumeBackup: Awaited<ReturnType<typeof findVolumeBackupById>>,
@@ -147,21 +148,28 @@ const cleanupOldVolumeBackups = async (
 
 	try {
 		const safeDestination = await assertRcloneS3DestinationAllowed(destination);
+		const s3Options = await getS3CredentialsOptions(serverId, safeDestination);
 		const s3AppName = getVolumeServiceAppName(volumeBackup);
 		const backupFilesPath = getRcloneS3Destination(
 			safeDestination,
 			`${s3AppName}/${normalizeS3Path(prefix || "")}`,
 		);
-		const listCommand = buildRcloneS3Command("lsf", safeDestination, [
-			"--files-only",
-			"--include",
-			`{${volumeName}-*.tar,${volumeName}-*.tar.age}`,
-			backupFilesPath,
-		]);
+		const listCommand = buildRcloneS3Command(
+			"lsf",
+			safeDestination,
+			[
+				"--files-only",
+				"--include",
+				getVolumeBackupFilesInclude(volumeName),
+				backupFilesPath,
+			],
+			s3Options,
+		);
 		const sortAndPick = `sort -r | tail -n +$((${keepLatestCount}+1)) | xargs -I{}`;
 		const deleteCommand = buildRcloneS3DeleteXargsCommand(
 			safeDestination,
 			backupFilesPath,
+			s3Options,
 		);
 		const fullCommand = `${listCommand} | ${sortAndPick} sh -c ${quoteShellArgument(deleteCommand)} _ {}`;
 

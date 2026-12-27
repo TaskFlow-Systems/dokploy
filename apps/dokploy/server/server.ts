@@ -349,6 +349,7 @@ const main = async () => {
 			}
 			try {
 				const url = new URL(req.url ?? "/", "http://localhost");
+				decodeURIComponent(url.pathname);
 				if (isMcpRequestBlocked(url.pathname)) {
 					sendJson(res, 404, { error: "Not Found" });
 					return;
@@ -426,9 +427,9 @@ const main = async () => {
 			}
 		};
 		if (isProd) {
-			await runStartupStep("listenAgentSocket", () => {
-				listenAgentSocket(handleAgent);
-			});
+			await runStartupStep("listenAgentSocket", () =>
+				listenAgentSocket(handleAgent),
+			);
 		}
 		void runStartupStep("startAgentTunnels", () => {
 			startAgentTunnels(handleAgent);

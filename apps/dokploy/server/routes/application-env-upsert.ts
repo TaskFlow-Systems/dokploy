@@ -9,6 +9,7 @@ import {
 	validateApiRequest,
 } from "@dokploy/server";
 import { apiUpsertApplicationEnv } from "@dokploy/server/db/schema";
+import { runWithApiKey } from "@dokploy/server/services/api-key-access";
 import { assertDeploymentNotFrozen } from "@dokploy/server/services/deployment-freeze";
 import { resetKnownSecretMatcherCache } from "@dokploy/server/services/known-secrets";
 import { checkServicePermissionAndAccess } from "@dokploy/server/services/permission";
@@ -17,6 +18,7 @@ import { TRPCError } from "@trpc/server";
 import { ZodError } from "zod";
 import { audit } from "@/server/api/utils/audit";
 import { resolveForcedDeployAuditMetadata } from "@/server/api/utils/deploy-freeze-audit";
+import { isAllowedForOAuthClient } from "@/server/api/utils/oauth-access";
 import type { DeploymentJob } from "@/server/queues/queue-types";
 import { myQueue } from "@/server/queues/queueSetup";
 import { deploy } from "@/server/utils/deploy";
@@ -35,6 +37,7 @@ const getErrorStatus = (error: unknown) => {
 		case "BAD_REQUEST":
 			return 400;
 		case "UNAUTHORIZED":
+		case "FORBIDDEN":
 			return 403;
 		case "NOT_FOUND":
 			return 404;
@@ -106,6 +109,31 @@ export const handleApplicationEnvUpsert = async (
 		return;
 	}
 
+	if ("oauthClientId" in session && session.oauthClientId) {
+		if (!isAllowedForOAuthClient("application.env.upsert")) {
+			sendJson(res, 403, {
+				message: "This action is not available to connected apps",
+			});
+			return;
+		}
+	}
+
+	const restrictedApiKey =
+		"restrictedApiKey" in session ? session.restrictedApiKey : undefined;
+	if (restrictedApiKey?.access.type === "readOnly") {
+		sendJson(res, 403, {
+			message: "This action is not available to read-only API keys",
+		});
+		return;
+	}
+
+	const signInBlock =
+		"signInBlock" in session ? session.signInBlock : undefined;
+	if (signInBlock) {
+		sendJson(res, 403, { message: signInBlock });
+		return;
+	}
+
 	const parsed = await readBody(req, res, OPENAPI_MAX_JSON_BODY_SIZE);
 	if (!parsed) {
 		return;
@@ -122,7 +150,7 @@ export const handleApplicationEnvUpsert = async (
 		},
 	};
 
-	try {
+	const execute = async () => {
 		const input = apiUpsertApplicationEnv.parse(parsed.body);
 
 		await checkServicePermissionAndAccess(
@@ -213,6 +241,14 @@ export const handleApplicationEnvUpsert = async (
 			...result,
 			redeployed,
 		});
+	};
+
+	try {
+		if (restrictedApiKey) {
+			await runWithApiKey(restrictedApiKey, execute);
+		} else {
+			await execute();
+		}
 	} catch (error) {
 		sendJson(res, getErrorStatus(error), { message: getErrorMessage(error) });
 	}

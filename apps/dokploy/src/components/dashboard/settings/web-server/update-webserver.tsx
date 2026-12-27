@@ -6,7 +6,7 @@ import {
 	RefreshCw,
 	XCircle,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
 	AlertDialog,
@@ -20,9 +20,18 @@ import {
 	AlertDialogTrigger,
 } from "~/components/ui/alert-dialog";
 import { Button } from "~/components/ui/button";
-import { Progress } from "~/components/ui/progress";
 import { api } from "~/utils/api";
-import { formatBytes } from "../../database/backups/restore-backup";
+import { FreeDiskSpace } from "./free-disk-space";
+import {
+	advanceUpdateProgress,
+	createUpdateProgress,
+	failUpdateProgress,
+	isUpdateFinished,
+	UPDATE_POLL_MS,
+	type UpdateProgress,
+	type UpdateProgressEvent,
+} from "./update-progress";
+import { UpdateStatusPanel } from "./update-status-panel";
 
 type ServiceStatus = {
 	status: "healthy" | "unhealthy";
@@ -34,15 +43,9 @@ type HealthResult = {
 	traefik: ServiceStatus;
 };
 
-type ModalState = "idle" | "checking" | "results" | "pulling" | "updating";
+const HEALTH_TIMEOUT_MS = 5000;
 
-type PullProgress = {
-	status: string;
-	downloadedBytes: number;
-	totalBytes: number;
-	layersDone: number;
-	layersTotal: number;
-};
+type ModalState = "idle" | "checking" | "results" | "updating";
 
 const ServiceStatusItem = ({
 	name,
@@ -77,15 +80,20 @@ const WarningNote = ({ children }: { children: React.ReactNode }) => (
 export const UpdateWebServer = ({
 	buttonClassName,
 	latestVersion,
+	keepImages,
 }: {
 	buttonClassName?: string;
 	latestVersion?: string;
+	keepImages?: number | null;
 }) => {
 	const [modalState, setModalState] = useState<ModalState>("idle");
 	const [open, setOpen] = useState(false);
 	const [healthResult, setHealthResult] = useState<HealthResult | null>(null);
-	const [pullProgress, setPullProgress] = useState<PullProgress | null>(null);
+	const [progress, setProgress] = useState<UpdateProgress | null>(null);
+	const [now, setNow] = useState(() => Date.now());
+	const unmountedRef = useRef(false);
 
+	const utils = api.useUtils();
 	const { mutateAsync: updateServer } = api.settings.updateServer.useMutation();
 	const { refetch: checkHealth } =
 		api.settings.checkInfrastructureHealth.useQuery(undefined, {
@@ -112,83 +120,127 @@ export const UpdateWebServer = ({
 		healthResult.postgres.status === "healthy" &&
 		healthResult.traefik.status === "healthy";
 
-	const checkIsUpdateFinished = async () => {
+	const isServerUp = async () => {
 		try {
-			const response = await fetch("/api/health");
-			if (!response.ok) {
-				throw new Error("Health check failed");
-			}
+			const response = await fetch("/api/health", {
+				cache: "no-store",
+				signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+			});
+			return response.ok;
+		} catch {
+			return false;
+		}
+	};
 
+	const sleep = (ms: number) =>
+		new Promise((resolve) => setTimeout(resolve, ms));
+
+	useEffect(() => {
+		unmountedRef.current = false;
+		return () => {
+			unmountedRef.current = true;
+		};
+	}, []);
+
+	const isTracking =
+		modalState === "updating" &&
+		progress !== null &&
+		!isUpdateFinished(progress);
+
+	useEffect(() => {
+		if (!isTracking) {
+			return;
+		}
+		const interval = setInterval(() => setNow(Date.now()), 1000);
+		return () => clearInterval(interval);
+	}, [isTracking]);
+
+	// The old server answers the status query while it pulls the image; while
+	// Dokploy restarts only /api/health tells when it is back.
+	const probe = async (
+		current: UpdateProgress,
+	): Promise<UpdateProgressEvent> => {
+		if (current.phase === "restarting") {
+			return (await isServerUp())
+				? { type: "up", at: Date.now() }
+				: { type: "tick", at: Date.now() };
+		}
+		try {
+			const status = await utils.client.settings.getServerUpdateStatus.query(
+				undefined,
+				{ signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) },
+			);
+			return { type: "status", status, at: Date.now() };
+		} catch {
+			return (await isServerUp())
+				? { type: "tick", at: Date.now() }
+				: { type: "down", at: Date.now() };
+		}
+	};
+
+	const trackUpdate = async () => {
+		let current = createUpdateProgress(Date.now());
+		setNow(current.startedAt);
+		setProgress(current);
+
+		try {
+			await updateServer(keepImages === undefined ? undefined : { keepImages });
+		} catch (error) {
+			console.error("Error updating server:", error);
+			current = failUpdateProgress(
+				current,
+				"downloading",
+				error instanceof Error && error.message
+					? error.message
+					: "Could not start the update.",
+				Date.now(),
+			);
+		}
+
+		while (!isUpdateFinished(current) && !unmountedRef.current) {
+			await sleep(UPDATE_POLL_MS);
+			const event = await probe(current);
+			current = advanceUpdateProgress(advanceUpdateProgress(current, event), {
+				type: "tick",
+				at: Date.now(),
+			});
+			setProgress(current);
+		}
+		setProgress(current);
+		setNow(Date.now());
+		return current;
+	};
+
+	const handleConfirm = async () => {
+		setModalState("updating");
+		const result = await trackUpdate();
+
+		if (result.phase === "done") {
 			toast.success(
 				"The server has been updated. The page will be reloaded to reflect the changes...",
 			);
-
 			setTimeout(() => {
 				window.location.reload();
 			}, 2000);
-		} catch {
-			await new Promise((resolve) => setTimeout(resolve, 2000));
-			void checkIsUpdateFinished();
+		} else if (result.phase === "failed") {
+			toast.error(
+				"The server did not restart with the new version. Check the Dokploy service logs and try again.",
+			);
 		}
 	};
 
-	const failUpdate = (error: unknown) => {
-		setModalState("results");
-		setPullProgress(null);
-		console.error("Error updating server:", error);
-		const message =
-			error instanceof Error && error.message
-				? error.message
-				: "An error occurred while updating the server, please try again.";
-		toast.error(message);
-	};
-
-	const replaceServer = async () => {
-		try {
-			setModalState("updating");
-			await updateServer();
-
-			await new Promise((resolve) => setTimeout(resolve, 8000));
-
-			await checkIsUpdateFinished();
-		} catch (error) {
-			failUpdate(error);
-		}
-	};
-
-	api.settings.pullUpdateImage.useSubscription(undefined, {
-		enabled: modalState === "pulling",
-		onData(event) {
-			if (event.type === "progress") {
-				setPullProgress(event.progress);
-			} else if (event.type === "error") {
-				failUpdate(new Error(event.message));
-			} else {
-				void replaceServer();
-			}
-		},
-		onError(error) {
-			failUpdate(error);
-		},
-	});
-
-	const handleConfirm = () => {
-		setPullProgress(null);
-		setModalState("pulling");
-	};
-
-	const pullPercent =
-		pullProgress && pullProgress.totalBytes > 0
-			? Math.round(
-					(pullProgress.downloadedBytes / pullProgress.totalBytes) * 100,
-				)
-			: 0;
+	const updateFailed = progress?.phase === "failed";
+	const diskFull = updateFailed && !!progress?.server?.diskFull;
+	// Nothing changed on the server before the download finished, so it is safe
+	// to start over without closing the dialog.
+	const canRetry = updateFailed && progress?.failedStep === "downloading";
 
 	const handleClose = () => {
-		if (modalState !== "updating" && modalState !== "pulling") {
+		if (modalState !== "updating" || updateFailed) {
 			setOpen(false);
 			setModalState("idle");
 			setHealthResult(null);
+			setProgress(null);
 		}
 	};
 
@@ -207,21 +259,30 @@ export const UpdateWebServer = ({
 						{modalState === "checking" && "Verifying services"}
 						{modalState === "results" &&
 							(allHealthy ? "Ready to update" : "Service issues detected")}
-						{modalState === "pulling" && "Downloading new version"}
-						{modalState === "updating" && "Restarting Dokploy"}
+						{modalState === "updating" &&
+							(updateFailed
+								? "Server update failed"
+								: progress?.phase === "done"
+									? "Server updated"
+									: "Server update in progress")}
 					</AlertDialogTitle>
 					<AlertDialogDescription asChild>
 						<div className="flex flex-col gap-3">
 							{modalState === "idle" && (
 								<>
 									<span>
-										The panel will be unavailable while the update runs and the
-										page reloads once it finishes.
+										This will update the web server to the selected latest
+										build. AgentHits fork installs update from the AgentHits
+										GHCR image. The new image is downloaded first, so the panel
+										is unavailable only for about 20 seconds while Dokploy
+										restarts. The page will be reloaded once the update is
+										finished.
 									</span>
 									<span>
 										We recommend verifying that PostgreSQL and Traefik are
 										running first.
 									</span>
+									<FreeDiskSpace />
 								</>
 							)}
 
@@ -262,64 +323,48 @@ export const UpdateWebServer = ({
 								</WarningNote>
 							)}
 
-							{modalState === "pulling" && (
-								<>
-									<span>
-										The panel keeps working while the new image downloads. It
-										only restarts once the download finishes.
-									</span>
-									<div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3.5">
-										<div className="flex items-center justify-between gap-3 text-sm">
-											<span className="flex items-center gap-2 text-foreground">
-												<Loader2 className="size-3.5 animate-spin" />
-												{pullProgress?.status ?? "Starting download"}
-											</span>
-											<span className="tabular-nums text-foreground">
-												{pullPercent}%
-											</span>
-										</div>
-										<Progress value={pullPercent} className="h-1.5" />
-										{pullProgress && pullProgress.totalBytes > 0 && (
-											<div className="flex items-center justify-between text-xs tabular-nums text-muted-foreground">
-												<span>
-													{formatBytes(pullProgress.downloadedBytes)} of{" "}
-													{formatBytes(pullProgress.totalBytes)}
-												</span>
-												<span>
-													{pullProgress.layersDone}/{pullProgress.layersTotal}{" "}
-													layers
-												</span>
-											</div>
-										)}
-									</div>
-								</>
+							{modalState === "updating" && progress && (
+								<UpdateStatusPanel progress={progress} now={now} />
 							)}
 
-							{modalState === "updating" && (
-								<>
-									<span className="flex items-center gap-2 text-foreground">
-										<Loader2 className="size-4 animate-spin" />
-										Waiting for the new version to come online…
-									</span>
-									<span>
-										Keep this tab open. The page will reload automatically.
-									</span>
-								</>
+							{modalState === "updating" && diskFull && (
+								<FreeDiskSpace diskFull />
 							)}
 						</div>
 					</AlertDialogDescription>
 				</AlertDialogHeader>
-				{(modalState === "idle" || modalState === "results") && (
+				{modalState === "idle" && (
 					<AlertDialogFooter>
 						<AlertDialogCancel onClick={handleClose}>Cancel</AlertDialogCancel>
-						<Button variant="outline" onClick={handleVerify}>
+						<Button variant="secondary" onClick={handleVerify}>
 							<RefreshCw className="size-4" />
-							{modalState === "idle" ? "Verify status" : "Re-check"}
+							Verify Status
 						</Button>
 						<AlertDialogAction onClick={handleConfirm}>
-							{modalState === "results" && !allHealthy
-								? "Update anyway"
-								: "Update"}
+							Confirm
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				)}
+				{modalState === "updating" && updateFailed && (
+					<AlertDialogFooter>
+						<AlertDialogCancel onClick={handleClose}>Close</AlertDialogCancel>
+						{canRetry && (
+							<Button onClick={handleConfirm}>
+								<RefreshCw className="size-4" />
+								Try again
+							</Button>
+						)}
+					</AlertDialogFooter>
+				)}
+				{modalState === "results" && (
+					<AlertDialogFooter>
+						<AlertDialogCancel onClick={handleClose}>Cancel</AlertDialogCancel>
+						<Button variant="secondary" onClick={handleVerify}>
+							<RefreshCw className="size-4" />
+							Re-check
+						</Button>
+						<AlertDialogAction onClick={handleConfirm}>
+							{allHealthy ? "Confirm" : "Confirm Anyway"}
 						</AlertDialogAction>
 					</AlertDialogFooter>
 				)}

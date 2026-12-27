@@ -10,6 +10,8 @@ interface ServiceActionOptions {
 	panelOnly?: boolean;
 	/** Required for "move". */
 	targetEnvironmentId?: string;
+	/** Bypass an active deploy freeze for a one-off forced deploy. */
+	force?: boolean;
 }
 
 /**
@@ -92,7 +94,12 @@ export const useServiceActions = () => {
 				}
 				return action === "delete"
 					? application.delete.mutateAsync({ applicationId: id, panelOnly })
-					: application[action].mutateAsync({ applicationId: id });
+					: action === "deploy"
+						? application.deploy.mutateAsync({
+								applicationId: id,
+								...(options.force ? { force: true } : {}),
+							})
+						: application[action].mutateAsync({ applicationId: id });
 			case "compose":
 				if (action === "move") {
 					return compose.move.mutateAsync({
@@ -108,7 +115,12 @@ export const useServiceActions = () => {
 								: (options.deleteVolumes ?? false),
 							panelOnly,
 						})
-					: compose[action].mutateAsync({ composeId: id });
+					: action === "deploy"
+						? compose.deploy.mutateAsync({
+								composeId: id,
+								...(options.force ? { force: true } : {}),
+							})
+						: compose[action].mutateAsync({ composeId: id });
 			case "postgres":
 				if (action === "move") {
 					return postgres.move.mutateAsync({

@@ -60,13 +60,13 @@ describe("volume backup retention include pattern", () => {
 
 	it("anchors the volume name to an exact timestamp pattern", () => {
 		expect(getVolumeBackupFilesInclude("data")).toBe(
-			"/data-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T_][0-9][0-9][-:][0-9][0-9][-:][0-9][0-9][-._][0-9][0-9][0-9]Z.{tar,tar.bin}",
+			"/data-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T_][0-9][0-9][-:][0-9][0-9][-:][0-9][0-9][-._][0-9][0-9][0-9]Z.{tar,tar.bin,tar.age}",
 		);
 	});
 
 	it("escapes rclone glob metacharacters in the volume name", () => {
 		expect(getVolumeBackupFilesInclude("app[1]*?{a}")).toBe(
-			"/app\\[1\\]\\*\\?\\{a\\}-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T_][0-9][0-9][-:][0-9][0-9][-:][0-9][0-9][-._][0-9][0-9][0-9]Z.{tar,tar.bin}",
+			"/app\\[1\\]\\*\\?\\{a\\}-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T_][0-9][0-9][-:][0-9][0-9][-:][0-9][0-9][-._][0-9][0-9][0-9]Z.{tar,tar.bin,tar.age}",
 		);
 	});
 

@@ -10,6 +10,7 @@ export interface CanvasService {
 	serverName?: string | null;
 	icon?: string | null;
 	domain?: string;
+	deployFreeze?: RouterOutputs["overview"]["services"][number]["deployFreeze"];
 }
 
 export const getEnvironmentServices = (
@@ -58,6 +59,7 @@ export const getEnvironmentServices = (
 			serverName: s.server?.name,
 			icon: s.icon,
 			domain: s.domains[0]?.host,
+			deployFreeze: s.deployFreeze,
 		})),
 		...environment.compose.map((s) => ({
 			id: s.composeId,
@@ -68,6 +70,7 @@ export const getEnvironmentServices = (
 			serverName: s.server?.name,
 			icon: s.icon,
 			domain: s.domains[0]?.host,
+			deployFreeze: s.deployFreeze,
 		})),
 		...databases.map((s) => ({
 			id: s.id,

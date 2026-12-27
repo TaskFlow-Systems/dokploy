@@ -139,6 +139,57 @@ const AddGitProvider = () => {
 	);
 };
 
+type GithubAppInstallLinkProps = {
+	canManage: boolean;
+	githubAppName?: string | null;
+	githubId?: string | null;
+};
+
+const GithubAppInstallLink = ({
+	canManage,
+	githubAppName,
+	githubId,
+}: GithubAppInstallLinkProps) => {
+	const { data: githubAppSetupState } = api.github.appSetupState.useQuery(
+		{ action: "setup", githubId: githubId ?? "" },
+		{ enabled: canManage && !!githubAppName && !!githubId },
+	);
+
+	if (
+		!canManage ||
+		!githubAppName ||
+		!githubId ||
+		!githubAppSetupState?.state
+	) {
+		return (
+			<Button
+				disabled
+				variant="ghost"
+				size="icon-sm"
+				aria-label="Install GitHub App"
+				className="text-muted-foreground"
+			>
+				<ImportIcon className="size-3.5" />
+			</Button>
+		);
+	}
+
+	return (
+		<a
+			href={`${githubAppName}/installations/new?state=${encodeURIComponent(
+				githubAppSetupState.state,
+			)}`}
+			aria-label="Install GitHub App"
+			className={cn(
+				buttonVariants({ variant: "ghost", size: "icon-sm" }),
+				"text-muted-foreground",
+			)}
+		>
+			<ImportIcon className="size-3.5" />
+		</a>
+	);
+};
+
 export const ShowGitProviders = () => {
 	const { data, isPending, refetch } = api.gitProvider.getAll.useQuery();
 	const { mutateAsync, isPending: isRemoving } =
@@ -257,16 +308,11 @@ export const ShowGitProviders = () => {
 								<>
 									<span className="flex size-9 items-center justify-center">
 										{type === "github" && !githubReady && (
-											<a
-												href={`${gitProvider.github?.githubAppName}/installations/new?state=gh_setup:${gitProvider.github?.githubId}`}
-												aria-label="Install GitHub App"
-												className={cn(
-													buttonVariants({ variant: "ghost", size: "icon-sm" }),
-													"text-muted-foreground",
-												)}
-											>
-												<ImportIcon className="size-3.5" />
-											</a>
+											<GithubAppInstallLink
+												canManage={canManage}
+												githubAppName={gitProvider.github?.githubAppName}
+												githubId={gitProvider.github?.githubId}
+											/>
 										)}
 										{githubReady && (
 											<a
@@ -282,9 +328,11 @@ export const ShowGitProviders = () => {
 												<ExternalLinkIcon className="size-3.5" />
 											</a>
 										)}
-										{type === "gitlab" && !gitlabReady && (
+										{type === "gitlab" && !gitlabReady && canManage && (
 											<a
-												href={`/api/providers/gitlab/authorize?gitlabId=${gitProvider.gitlab?.gitlabId}`}
+												href={`/api/providers/gitlab/authorize?gitlabId=${encodeURIComponent(
+													gitProvider.gitlab?.gitlabId || "",
+												)}`}
 												target="_blank"
 												rel="noopener"
 												aria-label="Authorize GitLab"

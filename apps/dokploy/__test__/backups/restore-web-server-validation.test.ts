@@ -23,6 +23,9 @@ vi.mock("@dokploy/server/utils/backups/utils", async () => {
 	const { quote } = await import("shell-quote");
 	return {
 		assertRcloneS3DestinationAllowed: async <T>(destination: T) => destination,
+		getS3CredentialsOptions: async (serverId?: string | null) => ({
+			serverId,
+		}),
 		buildRcloneS3Command: (
 			command: string,
 			_destination: { bucket: string },

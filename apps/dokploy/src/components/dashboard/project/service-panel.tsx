@@ -34,6 +34,9 @@ interface Props {
 	serverId?: string | null;
 	composeType?: "docker-compose" | "stack";
 	description?: string | null;
+	isFrozen?: boolean;
+	isEnvFrozen?: boolean;
+	environmentName?: string | null;
 	banner?: ReactNode;
 	sections: Section[];
 	menu?: ReactNode;
@@ -52,6 +55,9 @@ export const ServicePanel = ({
 	serverId,
 	composeType,
 	description,
+	isFrozen,
+	isEnvFrozen,
+	environmentName,
 	banner,
 	sections,
 	menu,
@@ -221,6 +227,9 @@ export const ServicePanel = ({
 							appName={appName}
 							serverId={serverId}
 							composeType={composeType}
+							isFrozen={isFrozen}
+							isEnvFrozen={isEnvFrozen}
+							environmentName={environmentName}
 						/>
 						<span aria-hidden className="mx-1 h-5 w-px bg-border" />
 						<Button

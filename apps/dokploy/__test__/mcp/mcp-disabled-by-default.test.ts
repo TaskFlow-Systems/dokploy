@@ -75,11 +75,17 @@ describe("built-in MCP/OAuth disabled by default", () => {
 	it.each([
 		"/api/mcp",
 		"/api/mcp/messages",
+		"/api/%6dcp",
+		"/api/%6dcp-oauth/login",
+		"/api/MCP",
+		"/api/foo/../mcp",
 		"/api/mcp-oauth/login",
 		"/api/mcp-oauth/consent",
 		"/.well-known/oauth-authorization-server/api/auth",
+		"/.well-known/%6fauth-authorization-server",
 		"/.well-known/oauth-protected-resource/api/mcp",
 		"/api/auth/.well-known/oauth-authorization-server",
+		"/api/%ZZ",
 	])("blocks HTTP path %s when DOKPLOY_MCP_ENABLED is unset", (pathname) => {
 		expect(isMcpRequestBlocked(pathname)).toBe(true);
 	});

@@ -57,7 +57,6 @@ export const ShowEnvironment = ({ id, type }: Props) => {
 	const { data, refetch } = queryMap[type]
 		? queryMap[type]()
 		: api.mongo.one.useQuery({ mongoId: id }, { enabled: !!id });
-	const [isEnvVisible, setIsEnvVisible] = useState(true);
 	const completionSource = useEnvCompletionSource({
 		projectEnv: data?.environment?.project?.env,
 		environmentEnv: data?.environment?.env,
@@ -77,8 +76,19 @@ export const ShowEnvironment = ({ id, type }: Props) => {
 	const { mutateAsync, isPending } = mutationMap[type]
 		? mutationMap[type]()
 		: api.mongo.saveEnvironment.useMutation();
-	const { mutateAsync: revealComposeEnv } =
-		api.compose.revealEnvironment.useMutation();
+	const revealMutationMap = {
+		compose: () => api.compose.revealEnvironment.useMutation(),
+		libsql: () => api.libsql.revealEnvironment.useMutation(),
+		mariadb: () => api.mariadb.revealEnvironment.useMutation(),
+		mongo: () => api.mongo.revealEnvironment.useMutation(),
+		mysql: () => api.mysql.revealEnvironment.useMutation(),
+		postgres: () => api.postgres.revealEnvironment.useMutation(),
+		redis: () => api.redis.revealEnvironment.useMutation(),
+	};
+	const { mutateAsync: revealEnvironment, isPending: isRevealingEnvironment } =
+		revealMutationMap[type]
+			? revealMutationMap[type]()
+			: api.mongo.revealEnvironment.useMutation();
 	const [revealedEnvironment, setRevealedEnvironment] = useState<string | null>(
 		null,
 	);
@@ -149,6 +159,35 @@ export const ShowEnvironment = ({ id, type }: Props) => {
 		});
 	};
 
+	const handleReveal = async () => {
+		if (revealedEnvironment !== null) {
+			return;
+		}
+		if (hasChanges) {
+			toast.error("Save or cancel changes before revealing environment");
+			throw new Error("Unsaved environment changes");
+		}
+		try {
+			const values = await revealEnvironment({
+				composeId: id || "",
+				libsqlId: id || "",
+				mariadbId: id || "",
+				mongoId: id || "",
+				mysqlId: id || "",
+				postgresId: id || "",
+				redisId: id || "",
+			});
+			setRevealedEnvironment(values.env);
+			form.reset({
+				environment: values.env,
+				createEnvFile: composeData?.createEnvFile ?? true,
+			});
+		} catch (error) {
+			toast.error("Error revealing environment");
+			throw error;
+		}
+	};
+
 	const revealForEditing = async (): Promise<boolean> => {
 		if (type !== "compose" || revealedEnvironment !== null) return true;
 		if (hasChanges) {
@@ -156,7 +195,15 @@ export const ShowEnvironment = ({ id, type }: Props) => {
 			return false;
 		}
 		try {
-			const values = await revealComposeEnv({ composeId: id });
+			const values = await revealEnvironment({
+				composeId: id || "",
+				libsqlId: id || "",
+				mariadbId: id || "",
+				mongoId: id || "",
+				mysqlId: id || "",
+				postgresId: id || "",
+				redisId: id || "",
+			});
 			setRevealedEnvironment(values.env);
 			form.setValue("environment", values.env, { shouldDirty: false });
 			return true;
@@ -225,6 +272,8 @@ export const ShowEnvironment = ({ id, type }: Props) => {
 					environmentId={data?.environment?.environmentId}
 					editorClassName="h-[45vh] min-h-64"
 					readOnly={!canWrite}
+					isRevealing={isRevealingEnvironment}
+					onReveal={handleReveal}
 				/>
 
 				{showCreateEnvFileToggle && (

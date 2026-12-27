@@ -35,6 +35,7 @@ const Schema = z.object({
 	applicationSecret: z.string().min(1, {
 		message: "Application Secret is required",
 	}),
+	webhookSecret: z.string().optional(),
 
 	redirectUri: z.string().min(1, {
 		message: "Redirect URI is required",
@@ -60,6 +61,7 @@ export const AddGitlabProviderForm = ({ onClose }: { onClose: () => void }) => {
 			name: "",
 			gitlabUrl: "https://gitlab.com",
 			gitlabInternalUrl: "",
+			webhookSecret: "",
 		},
 		resolver: zodResolver(Schema),
 	});
@@ -70,6 +72,7 @@ export const AddGitlabProviderForm = ({ onClose }: { onClose: () => void }) => {
 		await mutateAsync({
 			applicationId: data.applicationId || "",
 			secret: data.applicationSecret || "",
+			webhookSecret: data.webhookSecret || undefined,
 			groupName: data.groupName || "",
 			authId: auth?.id || "",
 			name: data.name || "",
@@ -158,6 +161,28 @@ export const AddGitlabProviderForm = ({ onClose }: { onClose: () => void }) => {
 						)}
 					/>
 				</div>
+
+				<FormField
+					control={form.control}
+					name="webhookSecret"
+					render={({ field }) => (
+						<FormItem>
+							<FormLabel>Deploy Webhook Secret (Optional)</FormLabel>
+							<FormControl>
+								<Input
+									type="password"
+									placeholder="GitLab webhook secret token"
+									autoComplete="off"
+									{...field}
+								/>
+							</FormControl>
+							<p className="text-xs text-muted-foreground">
+								Set the same value in the GitLab webhook Secret token field.
+							</p>
+							<FormMessage />
+						</FormItem>
+					)}
+				/>
 
 				<AdvancedSection hint="Groups, internal URL">
 					<FormField

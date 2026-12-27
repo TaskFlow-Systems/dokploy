@@ -184,6 +184,9 @@ vi.mock("@dokploy/server/utils/backups/utils", async () => {
 
 	return {
 		assertRcloneS3DestinationAllowed: async <T>(destination: T) => destination,
+		getS3CredentialsOptions: async (serverId?: string | null) => ({
+			serverId,
+		}),
 		buildRcloneS3Command: (
 			command: string,
 			destination: { bucket: string },

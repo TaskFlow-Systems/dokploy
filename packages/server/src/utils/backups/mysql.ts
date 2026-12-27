@@ -14,6 +14,7 @@ import {
 	buildBackupUploadCommands,
 	getBackupCommand,
 	getBackupFileName,
+	getS3CredentialsOptions,
 	normalizeS3Path,
 	runBackupCommand,
 } from "./utils";
@@ -41,8 +42,12 @@ export const runMySqlBackup = async (mysql: MySql, backup: BackupSchedule) => {
 
 	try {
 		const safeDestination = await assertRcloneS3DestinationAllowed(destination);
+		const s3Options = await getS3CredentialsOptions(
+			mysql.serverId,
+			safeDestination,
+		);
 		const { encrypted, uploadCommand, deleteCommand } =
-			buildBackupUploadCommands(safeDestination, bucketDestination);
+			buildBackupUploadCommands(safeDestination, bucketDestination, s3Options);
 
 		const backupCommand = getBackupCommand(
 			backup,

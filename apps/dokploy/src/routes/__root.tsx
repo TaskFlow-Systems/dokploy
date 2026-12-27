@@ -36,9 +36,20 @@ const NavigationProgress = () => {
 	);
 };
 
+const PRELOAD_RELOAD_STORAGE_KEY = "dokploy:vite-preload-reloaded";
+
 const Providers = ({ children }: { children: ReactNode }) => {
 	useEffect(() => {
 		const handlePreloadError = () => {
+			try {
+				const key = `${PRELOAD_RELOAD_STORAGE_KEY}:${window.location.pathname}${window.location.search}`;
+				if (window.sessionStorage.getItem(key) === "1") {
+					return;
+				}
+				window.sessionStorage.setItem(key, "1");
+			} catch {
+				// Ignore storage access failures and fall through to a single reload.
+			}
 			window.location.reload();
 		};
 		window.addEventListener("vite:preloadError", handlePreloadError);

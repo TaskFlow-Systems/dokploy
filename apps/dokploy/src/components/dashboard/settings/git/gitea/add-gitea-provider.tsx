@@ -43,6 +43,7 @@ const Schema = z.object({
 		message: "Redirect URI is required",
 	}),
 	organizationName: z.string().optional(),
+	webhookSecret: z.string().optional(),
 });
 
 type Schema = z.infer<typeof Schema>;
@@ -58,6 +59,7 @@ export const AddGiteaProviderForm = ({ onClose }: { onClose: () => void }) => {
 		defaultValues: {
 			clientId: "",
 			clientSecret: "",
+			webhookSecret: "",
 			redirectUri: webhookUrl,
 			name: "",
 			giteaUrl: "https://gitea.com",
@@ -73,6 +75,7 @@ export const AddGiteaProviderForm = ({ onClose }: { onClose: () => void }) => {
 			const result = (await mutateAsync({
 				clientId: data.clientId,
 				clientSecret: data.clientSecret,
+				webhookSecret: data.webhookSecret || undefined,
 				name: data.name,
 				redirectUri: webhookUrl,
 				giteaUrl: data.giteaUrl,
@@ -173,6 +176,29 @@ export const AddGiteaProviderForm = ({ onClose }: { onClose: () => void }) => {
 						)}
 					/>
 				</div>
+
+				<FormField
+					control={form.control}
+					name="webhookSecret"
+					render={({ field }) => (
+						<FormItem>
+							<FormLabel>Deploy Webhook Secret (Optional)</FormLabel>
+							<FormControl>
+								<Input
+									type="password"
+									placeholder="Gitea webhook secret"
+									autoComplete="off"
+									{...field}
+								/>
+							</FormControl>
+							<p className="text-xs text-muted-foreground">
+								Set the same value in the Gitea webhook Secret field. Without
+								it, the panel refuses push events from Gitea.
+							</p>
+							<FormMessage />
+						</FormItem>
+					)}
+				/>
 
 				<AdvancedSection hint="Internal URL">
 					<FormField

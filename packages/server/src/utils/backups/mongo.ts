@@ -14,6 +14,7 @@ import {
 	buildBackupUploadCommands,
 	getBackupCommand,
 	getBackupFileName,
+	getS3CredentialsOptions,
 	normalizeS3Path,
 	runBackupCommand,
 } from "./utils";
@@ -40,8 +41,12 @@ export const runMongoBackup = async (mongo: Mongo, backup: BackupSchedule) => {
 	});
 	try {
 		const safeDestination = await assertRcloneS3DestinationAllowed(destination);
+		const s3Options = await getS3CredentialsOptions(
+			mongo.serverId,
+			safeDestination,
+		);
 		const { encrypted, uploadCommand, deleteCommand } =
-			buildBackupUploadCommands(safeDestination, bucketDestination);
+			buildBackupUploadCommands(safeDestination, bucketDestination, s3Options);
 
 		const backupCommand = getBackupCommand(
 			backup,

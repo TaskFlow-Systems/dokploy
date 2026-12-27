@@ -19,6 +19,15 @@ export const AddGithubProviderForm = ({ onClose }: { onClose: () => void }) => {
 	const [githubUrl, setGithubUrl] = useState(DEFAULT_GITHUB_URL);
 
 	const { baseUrl, error: githubUrlError } = resolveGithubBaseUrl(githubUrl);
+	const { data: githubAppSetupState } = api.github.appSetupState.useQuery(
+		{
+			action: "init",
+			...(githubUrlError || !githubUrl.trim()
+				? {}
+				: { githubUrl: githubUrl.trim() }),
+		},
+		{ enabled: !!activeOrganization?.id && !!session?.user?.id },
+	);
 
 	const randomString = () => Math.random().toString(36).slice(2, 8);
 
@@ -26,13 +35,13 @@ export const AddGithubProviderForm = ({ onClose }: { onClose: () => void }) => {
 		const url = document.location.origin;
 		const manifest = JSON.stringify(
 			{
-				redirect_url: `${origin}/api/providers/github/setup?organizationId=${activeOrganization?.id ?? ""}&userId=${session?.user?.id ?? ""}&githubUrl=${encodeURIComponent(baseUrl)}`,
+				redirect_url: `${url}/api/providers/github/setup`,
 				name: `Dokploy-${format(new Date(), "yyyy-MM-dd")}-${randomString()}`,
-				url: origin,
+				url,
 				hook_attributes: {
 					url: `${url}/api/deploy/github`,
 				},
-				callback_urls: [`${origin}/api/providers/github/setup`],
+				callback_urls: [`${url}/api/providers/github/setup`],
 				public: false,
 				request_oauth_on_install: true,
 				default_permissions: {
@@ -54,8 +63,12 @@ export const AddGithubProviderForm = ({ onClose }: { onClose: () => void }) => {
 		<form
 			action={
 				isOrganization
-					? `${baseUrl}/organizations/${organizationName}/settings/apps/new?state=gh_init:${activeOrganization?.id}:${session?.user?.id ?? ""}`
-					: `${baseUrl}/settings/apps/new?state=gh_init:${activeOrganization?.id}:${session?.user?.id ?? ""}`
+					? `${baseUrl}/organizations/${organizationName}/settings/apps/new?state=${encodeURIComponent(
+							githubAppSetupState?.state ?? "",
+						)}`
+					: `${baseUrl}/settings/apps/new?state=${encodeURIComponent(
+							githubAppSetupState?.state ?? "",
+						)}`
 			}
 			method="post"
 			className="grid gap-4"
@@ -126,7 +139,9 @@ export const AddGithubProviderForm = ({ onClose }: { onClose: () => void }) => {
 				</Button>
 				<Button
 					disabled={
-						!!githubUrlError || (isOrganization && organizationName.length < 1)
+						!githubAppSetupState?.state ||
+						!!githubUrlError ||
+						(isOrganization && organizationName.length < 1)
 					}
 					type="submit"
 				>

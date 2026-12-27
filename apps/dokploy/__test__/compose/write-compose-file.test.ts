@@ -1,15 +1,21 @@
-import { writeFileSync } from "node:fs";
 import {
 	getComposePath,
 	writeDomainsToCompose,
 } from "@dokploy/server/utils/docker/domain";
+import { writeSecretFileSync } from "@dokploy/server/utils/filesystem/secret-file";
 import { writeFileRemote } from "@dokploy/server/utils/process/execAsync";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("node:fs", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("node:fs")>();
-	return { ...actual, writeFileSync: vi.fn() };
-});
+vi.mock(
+	"@dokploy/server/utils/filesystem/secret-file",
+	async (importOriginal) => {
+		const actual =
+			await importOriginal<
+				typeof import("@dokploy/server/utils/filesystem/secret-file")
+			>();
+		return { ...actual, writeSecretFileSync: vi.fn() };
+	},
+);
 
 vi.mock("@dokploy/server/utils/process/execAsync", async (importOriginal) => {
 	const actual =
@@ -50,15 +56,15 @@ const ARG_MAX_PER_STRING = 128 * 1024;
 
 describe("writeDomainsToCompose with a compose that expands past 128 KiB (#5941)", () => {
 	beforeEach(() => {
-		vi.mocked(writeFileSync).mockClear();
+		vi.mocked(writeSecretFileSync).mockClear();
 		vi.mocked(writeFileRemote).mockClear();
 	});
 
 	it("writes the file itself and keeps it out of the deploy script", async () => {
 		const command = await writeDomainsToCompose(baseCompose, []);
 
-		expect(writeFileSync).toHaveBeenCalledTimes(1);
-		const [path, content] = vi.mocked(writeFileSync).mock.calls[0]!;
+		expect(writeSecretFileSync).toHaveBeenCalledTimes(1);
+		const [path, content] = vi.mocked(writeSecretFileSync).mock.calls[0]!;
 		expect(path).toBe(getComposePath(baseCompose));
 		expect(String(content).length).toBeGreaterThan(ARG_MAX_PER_STRING);
 		expect(String(content)).toContain("svc12:");
@@ -70,7 +76,7 @@ describe("writeDomainsToCompose with a compose that expands past 128 KiB (#5941)
 		const remote = { ...baseCompose, serverId: "server-1" };
 		const command = await writeDomainsToCompose(remote, []);
 
-		expect(writeFileSync).not.toHaveBeenCalled();
+		expect(writeSecretFileSync).not.toHaveBeenCalled();
 		expect(writeFileRemote).toHaveBeenCalledWith(
 			"server-1",
 			getComposePath(remote),

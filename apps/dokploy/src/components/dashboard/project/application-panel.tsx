@@ -1,4 +1,5 @@
-import { useSearch } from "@tanstack/react-router";
+import { getRouteApi } from "@tanstack/react-router";
+import { toast } from "sonner";
 import { ShowClusterSettings } from "~/components/dashboard/application/advanced/cluster/show-cluster-settings";
 import { ShowHighAvailability } from "~/components/dashboard/application/advanced/cluster/show-high-availability";
 import { AddCommand } from "~/components/dashboard/application/advanced/general/add-command";
@@ -29,13 +30,18 @@ import { ServiceMonitoring } from "./service-monitoring";
 import { ServicePanel } from "./service-panel";
 import type { CanvasService } from "./services";
 
+const route = getRouteApi("/_app/project/$projectId");
+
 export const ApplicationPanel = ({ service }: { service: CanvasService }) => {
 	const applicationId = service.id;
-	const { deployment } = useSearch({ from: "/_app/project/$projectId" });
+	const { deployment } = route.useSearch();
+	const navigate = route.useNavigate();
 	const { data, refetch } = api.application.one.useQuery(
 		{ applicationId },
 		{ refetchInterval: 5000 },
 	);
+	const { mutateAsync: deployApplication } =
+		api.application.deploy.useMutation();
 	const { data: permissions } = api.user.getPermissions.useQuery();
 	const serverId = data?.serverId ?? "";
 	const canDeploy = !!permissions?.deployment.create;
@@ -52,6 +58,9 @@ export const ApplicationPanel = ({ service }: { service: CanvasService }) => {
 			appName={data?.appName}
 			serverId={data?.serverId}
 			description={data?.description}
+			isFrozen={Boolean(data?.deployFreeze?.active)}
+			isEnvFrozen={Boolean(data?.environmentFreeze?.active)}
+			environmentName={data?.environment?.name}
 			banner={
 				<DeployFreezeBanner
 					serviceType="application"
@@ -65,6 +74,19 @@ export const ApplicationPanel = ({ service }: { service: CanvasService }) => {
 					canDeploy={canDeploy}
 					canManageEnvironmentFreeze={canManageEnvFreeze}
 					onChanged={() => refetch()}
+					onResumeAndDeploy={async () => {
+						await deployApplication({ applicationId });
+						toast.success("Application deployed successfully");
+						await refetch();
+						await navigate({
+							search: (prev) => ({
+								...prev,
+								tab: "deployments",
+								deployment: undefined,
+							}),
+							replace: true,
+						});
+					}}
 				/>
 			}
 			menu={

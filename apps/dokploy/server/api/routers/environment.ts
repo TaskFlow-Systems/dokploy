@@ -218,22 +218,24 @@ const attachEnvironmentDeployFreezes = async <
 	]);
 
 	return {
-		...environment,
+		...(environment as Omit<T, "applications" | "compose">),
 		deployFreeze: toDeployFreezeState(envFreeze, {
 			includeActorLabel: opts.includeActorLabel,
 		}),
 		canManageDeployFreeze: opts.canManageDeployFreeze,
-		applications: environment.applications.map((app) => {
-			const ownFreeze = appFreezes.get(app.applicationId) ?? null;
-			return {
-				...app,
-				deployFreeze: toOverviewDeployFreeze(
-					pickStrictestDeployFreeze(ownFreeze, envFreeze),
-				),
-				serviceFreeze: toOverviewDeployFreeze(ownFreeze),
-			};
-		}),
-		compose: environment.compose.map((comp) => {
+		applications: environment.applications.map(
+			(app: T["applications"][number]) => {
+				const ownFreeze = appFreezes.get(app.applicationId) ?? null;
+				return {
+					...app,
+					deployFreeze: toOverviewDeployFreeze(
+						pickStrictestDeployFreeze(ownFreeze, envFreeze),
+					),
+					serviceFreeze: toOverviewDeployFreeze(ownFreeze),
+				};
+			},
+		),
+		compose: environment.compose.map((comp: T["compose"][number]) => {
 			const ownFreeze = composeFreezes.get(comp.composeId) ?? null;
 			return {
 				...comp,

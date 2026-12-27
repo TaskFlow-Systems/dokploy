@@ -166,6 +166,31 @@ jobs:
             console.log(`node-schedule on Bun: ${fires} fires`);
             process.exit(fires >= 2 ? 0 : 1);
           '
+          # @react-email/render and @react-email/tailwind load prettier and
+          # tailwindcss at runtime from production node_modules; verify a real
+          # email render succeeds inside the shipped image.
+          docker run --rm --entrypoint bun dokploy-bun-check:main -e '
+            const React = await import("react");
+            const { Html, Body, Text, Tailwind } = await import("@react-email/components");
+            const { render } = await import("@react-email/render");
+            const html = await render(
+              React.createElement(
+                Tailwind,
+                null,
+                React.createElement(
+                  Html,
+                  null,
+                  React.createElement(
+                    Body,
+                    { className: "bg-white text-black" },
+                    React.createElement(Text, null, "Smoke email OK"),
+                  ),
+                ),
+              ),
+            );
+            console.log(`react-email render on Bun: ${html.length} bytes`);
+            process.exit(html.includes("Smoke email OK") ? 0 : 1);
+          '
 
       # The panel's server runs on Bun. This starts the image as it ships, with
       # Postgres and a swarm, and fails unless the server answers, its process

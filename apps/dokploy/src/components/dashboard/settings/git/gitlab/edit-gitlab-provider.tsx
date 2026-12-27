@@ -36,6 +36,8 @@ const Schema = z.object({
 		.union([z.string().url(), z.literal("")])
 		.optional()
 		.transform((v) => (v === "" ? undefined : v)),
+	secret: z.string().optional(),
+	webhookSecret: z.string().optional(),
 	groupName: z.string().optional(),
 });
 
@@ -65,6 +67,8 @@ export const EditGitlabProvider = ({ gitlabId }: Props) => {
 			name: "",
 			gitlabUrl: "https://gitlab.com",
 			gitlabInternalUrl: "",
+			secret: "",
+			webhookSecret: "",
 		},
 		resolver: zodResolver(Schema),
 	});
@@ -77,6 +81,8 @@ export const EditGitlabProvider = ({ gitlabId }: Props) => {
 			name: gitlab?.gitProvider.name || "",
 			gitlabUrl: gitlab?.gitlabUrl || "",
 			gitlabInternalUrl: gitlab?.gitlabInternalUrl || "",
+			secret: "",
+			webhookSecret: "",
 		});
 	}, [form, isOpen]);
 
@@ -88,6 +94,8 @@ export const EditGitlabProvider = ({ gitlabId }: Props) => {
 			name: data.name || "",
 			gitlabUrl: data.gitlabUrl || "",
 			gitlabInternalUrl: data.gitlabInternalUrl ?? null,
+			secret: data.secret || undefined,
+			webhookSecret: data.webhookSecret || undefined,
 		})
 			.then(async () => {
 				await utils.gitProvider.getAll.invalidate();
@@ -146,6 +154,53 @@ export const EditGitlabProvider = ({ gitlabId }: Props) => {
 										<FormControl>
 											<Input placeholder="https://gitlab.com" {...field} />
 										</FormControl>
+										<FormMessage />
+									</FormItem>
+								)}
+							/>
+						</div>
+
+						<div className="grid gap-4 sm:grid-cols-2">
+							<FormField
+								control={form.control}
+								name="secret"
+								render={({ field }) => (
+									<FormItem>
+										<FormLabel>Application Secret (Optional)</FormLabel>
+										<FormControl>
+											<Input
+												type="password"
+												placeholder="Leave blank to keep existing value"
+												autoComplete="off"
+												{...field}
+											/>
+										</FormControl>
+										<p className="text-xs text-muted-foreground">
+											Required when changing the GitLab URL. Authorize the
+											provider again after the change.
+										</p>
+										<FormMessage />
+									</FormItem>
+								)}
+							/>
+							<FormField
+								control={form.control}
+								name="webhookSecret"
+								render={({ field }) => (
+									<FormItem>
+										<FormLabel>Deploy Webhook Secret (Optional)</FormLabel>
+										<FormControl>
+											<Input
+												type="password"
+												placeholder="Leave blank to keep existing value"
+												autoComplete="off"
+												{...field}
+											/>
+										</FormControl>
+										<p className="text-xs text-muted-foreground">
+											Set the same value in the GitLab webhook Secret token
+											field.
+										</p>
 										<FormMessage />
 									</FormItem>
 								)}

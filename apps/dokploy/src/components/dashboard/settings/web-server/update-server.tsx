@@ -6,7 +6,7 @@ import {
 	Loader2,
 	RefreshCcw,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "~/components/ui/button";
 import {
@@ -26,6 +26,7 @@ import {
 import { cn } from "~/lib/utils";
 import { api } from "~/utils/api";
 import { ToggleAutoCheckUpdates } from "./toggle-auto-check-updates";
+import { ToggleImageCleanup } from "./toggle-image-cleanup";
 import { UpdateWebServer } from "./update-webserver";
 
 interface Props {
@@ -42,29 +43,45 @@ export const UpdateServer = ({
 	onOpenChange: onOpenChangeProp,
 }: Props) => {
 	const [hasCheckedUpdate, setHasCheckedUpdate] = useState(!!updateData);
-	const [isUpdateAvailable, setIsUpdateAvailable] = useState(
+	const [isUpdateFound, setIsUpdateFound] = useState(
 		!!updateData?.updateAvailable,
 	);
 	const { mutateAsync: getUpdateData, isPending } =
 		api.settings.getUpdateData.useMutation();
-	const { data: dokployVersion } = api.settings.getDokployVersion.useQuery();
-	const { data: releaseTag } = api.settings.getReleaseTag.useQuery();
+	const { data: dokployVersionData, refetch: refetchVersionData } =
+		api.settings.getDokployVersionData.useQuery();
 	const [latestVersion, setLatestVersion] = useState(
 		updateData?.latestVersion ?? "",
 	);
+	const [updateSource, setUpdateSource] = useState(
+		updateData?.updateSource ?? "official",
+	);
 	const [isOpenInternal, setIsOpenInternal] = useState(false);
+	const { data: savedKeepImages } =
+		api.settings.getDokployImageKeepCount.useQuery();
+	const [keepImagesChoice, setKeepImagesChoice] = useState<number | null>();
+	// Stays undefined until the saved value loads, so the update leaves it as is.
+	const keepImages =
+		keepImagesChoice !== undefined ? keepImagesChoice : savedKeepImages;
+	const isAgentHitsUpdate =
+		updateSource === "agenthits" || dokployVersionData?.isFork;
 
 	const handleCheckUpdates = async () => {
 		try {
-			const updateData = await getUpdateData();
-			const versionToUpdate = updateData.latestVersion || "";
+			const nextUpdateData = await getUpdateData();
+			const versionToUpdate = nextUpdateData.latestVersion || "";
+			const nextUpdateSource = nextUpdateData.updateSource ?? "official";
 			setHasCheckedUpdate(true);
-			setIsUpdateAvailable(updateData.updateAvailable);
+			setIsUpdateFound(nextUpdateData.updateAvailable);
 			setLatestVersion(versionToUpdate);
+			setUpdateSource(nextUpdateSource);
 
-			if (updateData.updateAvailable) {
+			if (nextUpdateData.updateAvailable) {
 				toast.success(versionToUpdate, {
-					description: "New version available!",
+					description:
+						nextUpdateSource === "agenthits"
+							? "New AgentHits build available!"
+							: "New version available!",
 				});
 			} else {
 				toast.info("No updates available");
@@ -72,18 +89,36 @@ export const UpdateServer = ({
 		} catch (error) {
 			console.error("Error checking for updates:", error);
 			setHasCheckedUpdate(true);
-			setIsUpdateAvailable(false);
+			setIsUpdateFound(false);
 			toast.error(
 				"An error occurred while checking for updates, please try again.",
 			);
 		}
 	};
 
+	// The result may predate an update made since, e.g. from another tab.
+	const isUpdateAvailable =
+		isUpdateFound && latestVersion !== dokployVersionData?.forkVersion;
+
 	const isOpen = isOpenInternal || isOpenProp;
+
+	useEffect(() => {
+		if (isOpen) {
+			void refetchVersionData();
+		}
+	}, [isOpen, refetchVersionData]);
+
 	const onOpenChange = (open: boolean) => {
 		setIsOpenInternal(open);
 		onOpenChangeProp?.(open);
 	};
+
+	const currentVersionLabel = dokployVersionData?.isFork
+		? (dokployVersionData.forkVersion ?? dokployVersionData.officialVersion)
+		: dokployVersionData?.officialVersion;
+	const releaseNotesUrl = isAgentHitsUpdate
+		? "https://github.com/TaskFlow-Systems/dokploy/releases"
+		: "https://github.com/Dokploy/dokploy/releases";
 
 	return (
 		<Dialog open={isOpen} onOpenChange={onOpenChange}>
@@ -126,11 +161,13 @@ export const UpdateServer = ({
 					</TooltipProvider>
 				)}
 			</DialogTrigger>
-			<DialogContent className="gap-0 p-0 sm:max-w-[520px]">
+			<DialogContent className="gap-0 p-0 sm:max-w-[560px]">
 				<DialogHeader className="gap-1.5 p-5 pb-4">
 					<DialogTitle>Web Server Update</DialogTitle>
 					<DialogDescription>
-						Check for new Dokploy releases and update this server.
+						{isAgentHitsUpdate
+							? "Check for new AgentHits Dokploy builds and update this server."
+							: "Check for new Dokploy releases and update this server."}
 					</DialogDescription>
 				</DialogHeader>
 
@@ -138,11 +175,18 @@ export const UpdateServer = ({
 					<div className="divide-y divide-border rounded-lg border border-border bg-card">
 						<div className="flex items-center justify-between gap-3 px-3.5 py-3">
 							<span className="app-label">Current</span>
-							<span className="flex items-center gap-2 text-sm font-medium">
-								{dokployVersion ?? "—"}
-								{(releaseTag === "canary" || releaseTag === "feature") && (
+							<span className="flex flex-wrap items-center justify-end gap-2 text-sm font-medium">
+								{currentVersionLabel ?? "—"}
+								{dokployVersionData?.isFork &&
+									dokployVersionData.officialVersion && (
+										<span className="rounded-md border border-border px-1.5 py-0.5 text-xs font-normal text-muted-foreground">
+											base {dokployVersionData.officialVersion}
+										</span>
+									)}
+								{(dokployVersionData?.releaseTag === "canary" ||
+									dokployVersionData?.releaseTag === "feature") && (
 									<span className="rounded-md border border-border px-1.5 py-0.5 text-xs font-normal text-muted-foreground">
-										{releaseTag}
+										{dokployVersionData.releaseTag}
 									</span>
 								)}
 							</span>
@@ -178,9 +222,9 @@ export const UpdateServer = ({
 						<p className="text-sm text-muted-foreground">
 							Updating brings the latest features and fixes. Review the{" "}
 							<a
-								href="https://github.com/Dokploy/dokploy/releases"
+								href={releaseNotesUrl}
 								target="_blank"
-								rel="noopener"
+								rel="noopener noreferrer"
 								className="inline-flex items-center gap-0.5 text-foreground underline underline-offset-3 hover:text-foreground/80"
 							>
 								release notes
@@ -198,6 +242,16 @@ export const UpdateServer = ({
 							security fixes.
 						</p>
 					)}
+
+					<ToggleImageCleanup
+						keepImages={keepImages ?? null}
+						onChange={setKeepImagesChoice}
+						disabled={isPending}
+						pendingVersion={
+							isUpdateAvailable && latestVersion ? latestVersion : null
+						}
+						loadImages={Boolean(isOpen)}
+					/>
 				</div>
 
 				<div className="flex flex-col gap-3 border-t border-border bg-muted/40 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
@@ -207,7 +261,10 @@ export const UpdateServer = ({
 							Cancel
 						</Button>
 						{isUpdateAvailable ? (
-							<UpdateWebServer latestVersion={latestVersion} />
+							<UpdateWebServer
+								latestVersion={latestVersion}
+								keepImages={keepImages}
+							/>
 						) : (
 							<Button onClick={handleCheckUpdates} disabled={isPending}>
 								<RefreshCcw

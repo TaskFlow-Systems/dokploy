@@ -11,6 +11,7 @@ import {
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
 	getRcloneS3Destination,
+	getS3CredentialsOptions,
 	getServiceContainerCommand,
 } from "../backups/utils";
 import { execAsync, execAsyncRemote } from "../process/execAsync";
@@ -75,6 +76,7 @@ export const restoreLibsqlBackup = async (
 			);
 		}
 		const safeDestination = await assertRcloneS3DestinationAllowed(destination);
+		const s3Options = await getS3CredentialsOptions(serverId, safeDestination);
 		const backupPath = getRcloneS3Destination(safeDestination, objectPath);
 		const plainFileName = fileName.replace(/\.age$/, "");
 		const quotedPlainFileName = quoteRestoreShellArg(plainFileName);
@@ -82,13 +84,16 @@ export const restoreLibsqlBackup = async (
 
 		const acquireStep = encrypted
 			? buildAgeStreamDecryptSnippet({
-					rcloneCatCommand: buildRcloneS3Command("cat", safeDestination, [
-						backupPath,
-					]),
+					rcloneCatCommand: buildRcloneS3Command(
+						"cat",
+						safeDestination,
+						[backupPath],
+						s3Options,
+					),
 					workDirVar: "T",
 					outputPathExpr: localBackupExpr,
 				})
-			: `${buildRcloneS3Command("copyto", safeDestination, [backupPath])} ${localBackupExpr}`;
+			: `${buildRcloneS3Command("copyto", safeDestination, [backupPath], s3Options)} ${localBackupExpr}`;
 
 		const containerSearch = getServiceContainerCommand(appName);
 		const restoreCommand = `cat ${localBackupExpr} | docker exec -i "$CONTAINER_ID" sh -c ${quoteRestoreShellArg("tar xzf - -C /var/lib/sqld")}`;

@@ -166,10 +166,15 @@ export const ServicesList = ({ search, onSearchChange }: ListProps) => {
 	);
 
 	const runAction = async (service: Service, action: "deploy" | "stop") => {
-		await runServiceAction(action, service)
+		const isFrozenDeploy = action === "deploy" && Boolean(service.deployFreeze);
+		await runServiceAction(
+			action,
+			service,
+			isFrozenDeploy ? { force: true } : undefined,
+		)
 			.then(() =>
 				toast.success(
-					`${action === "deploy" ? "Deploy" : "Stop"} requested for ${service.name}`,
+					`${action === "deploy" ? (isFrozenDeploy ? "Force deploy" : "Deploy") : "Stop"} requested for ${service.name}`,
 				),
 			)
 			.catch((e: Error) => toast.error(e.message));
@@ -348,13 +353,19 @@ export const ServicesList = ({ search, onSearchChange }: ListProps) => {
 				<AlertDialogContent>
 					<AlertDialogHeader>
 						<AlertDialogTitle>
-							{confirm?.action === "stop" ? "Stop" : "Deploy"}{" "}
+							{confirm?.action === "stop"
+								? "Stop"
+								: confirm?.service.deployFreeze
+									? "Force deploy"
+									: "Deploy"}{" "}
 							{confirm?.service.name}?
 						</AlertDialogTitle>
 						<AlertDialogDescription>
 							{confirm?.action === "stop"
 								? "The service will stop serving traffic until it is started again."
-								: "This starts a new deployment of the service."}
+								: confirm?.service.deployFreeze
+									? "Deploys are currently frozen — confirming will run a one-off forced deploy without unfreezing."
+									: "This starts a new deployment of the service."}
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
@@ -365,7 +376,11 @@ export const ServicesList = ({ search, onSearchChange }: ListProps) => {
 								confirm && runAction(confirm.service, confirm.action)
 							}
 						>
-							{confirm?.action === "stop" ? "Stop" : "Deploy"}
+							{confirm?.action === "stop"
+								? "Stop"
+								: confirm?.service.deployFreeze
+									? "Force deploy"
+									: "Deploy"}
 						</AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>

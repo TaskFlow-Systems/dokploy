@@ -13,6 +13,10 @@ import {
 	DialogTrigger,
 } from "~/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import {
+	buildAuthorizedKeysAppendCommand,
+	buildSshLoginCommand,
+} from "~/lib/shell-command";
 import { cn } from "~/lib/utils";
 import { api } from "~/utils/api";
 import { ShowDeployment } from "../../application/deployments/show-deployment";
@@ -48,7 +52,14 @@ export const SetupServer = ({
 	);
 
 	const [activeLog, setActiveLog] = useState<string | null>(null);
-	const isBuildServer = server?.serverType === "build";
+	const { data: permissions } = api.user.getPermissions.useQuery();
+	const sshLoginCommand = buildSshLoginCommand(
+		server?.username,
+		server?.ipAddress,
+	);
+	const authorizedKeysCommand = buildAuthorizedKeysAppendCommand(
+		server?.sshKey?.publicKey || "Generate a SSH Key",
+	);
 	const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 	const [filteredLogs, setFilteredLogs] = useState<LogLine[]>([]);
 	const [isDeploying, setIsDeploying] = useState(false);
@@ -129,12 +140,9 @@ export const SetupServer = ({
 									</SetupBlock>
 									<SetupBlock
 										title="Or run this on the server"
-										description={`Log in with ssh ${server?.username}@${server?.ipAddress} and run:`}
+										description={`Log in with ${sshLoginCommand} and run:`}
 									>
-										<CopyField
-											value={`echo "${server?.sshKey?.publicKey}" >> ~/.ssh/authorized_keys`}
-											wrap
-										/>
+										<CopyField value={authorizedKeysCommand} wrap />
 									</SetupBlock>
 									<div className="flex flex-col gap-3 border-t border-border pt-4">
 										<div className="flex flex-col gap-0.5">
@@ -157,7 +165,10 @@ export const SetupServer = ({
 											>
 												<Button>Setup server</Button>
 											</DialogAction>
-											<EditScript serverId={server?.serverId || ""} />
+											{permissions?.server.update &&
+												permissions?.server.execute && (
+													<EditScript serverId={server?.serverId || ""} />
+												)}
 										</div>
 									</div>
 									<ShowDeployment

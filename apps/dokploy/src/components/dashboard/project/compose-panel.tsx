@@ -1,4 +1,5 @@
-import { useSearch } from "@tanstack/react-router";
+import { getRouteApi } from "@tanstack/react-router";
+import { toast } from "sonner";
 import { ShowImport } from "~/components/dashboard/application/advanced/import/show-import";
 import { ShowVolumes } from "~/components/dashboard/application/advanced/volumes/show-volumes";
 import { ShowDeployments } from "~/components/dashboard/application/deployments/show-deployments";
@@ -26,13 +27,17 @@ import { ServiceMonitoring } from "./service-monitoring";
 import { ServicePanel } from "./service-panel";
 import type { CanvasService } from "./services";
 
+const route = getRouteApi("/_app/project/$projectId");
+
 export const ComposePanel = ({ service }: { service: CanvasService }) => {
 	const composeId = service.id;
-	const { deployment } = useSearch({ from: "/_app/project/$projectId" });
+	const { deployment } = route.useSearch();
+	const navigate = route.useNavigate();
 	const { data, refetch } = api.compose.one.useQuery(
 		{ composeId },
 		{ refetchInterval: 5000 },
 	);
+	const { mutateAsync: deployCompose } = api.compose.deploy.useMutation();
 	const { data: permissions } = api.user.getPermissions.useQuery();
 	const serverId = data?.serverId ?? "";
 	const appName = data?.appName ?? "";
@@ -49,6 +54,9 @@ export const ComposePanel = ({ service }: { service: CanvasService }) => {
 			serverId={data?.serverId}
 			composeType={data?.composeType}
 			description={data?.description}
+			isFrozen={Boolean(data?.deployFreeze?.active)}
+			isEnvFrozen={Boolean(data?.environmentFreeze?.active)}
+			environmentName={data?.environment?.name}
 			banner={
 				<DeployFreezeBanner
 					serviceType="compose"
@@ -62,6 +70,19 @@ export const ComposePanel = ({ service }: { service: CanvasService }) => {
 					canDeploy={canDeploy}
 					canManageEnvironmentFreeze={canManageEnvFreeze}
 					onChanged={() => refetch()}
+					onResumeAndDeploy={async () => {
+						await deployCompose({ composeId });
+						toast.success("Compose deployed successfully");
+						await refetch();
+						await navigate({
+							search: (prev) => ({
+								...prev,
+								tab: "deployments",
+								deployment: undefined,
+							}),
+							replace: true,
+						});
+					}}
 				/>
 			}
 			menu={

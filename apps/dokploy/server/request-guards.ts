@@ -1,4 +1,5 @@
 import type http from "node:http";
+import path from "node:path";
 import { isMcpPolicyEnabled } from "@dokploy/server";
 
 export const isLoopbackAddress = (req: http.IncomingMessage) => {
@@ -24,13 +25,32 @@ export const applyDevLoopbackForwardedHost = (
 	}
 };
 
-export const isMcpHttpPath = (pathname: string) =>
+const matchesMcpPath = (pathname: string) =>
 	pathname === "/api/mcp" ||
 	pathname.startsWith("/api/mcp/") ||
 	pathname === "/api/mcp-oauth" ||
 	pathname.startsWith("/api/mcp-oauth/") ||
 	pathname.startsWith("/.well-known/oauth-") ||
 	pathname === "/api/auth/.well-known/oauth-authorization-server";
+
+export const isMcpHttpPath = (pathname: string) => {
+	if (matchesMcpPath(pathname) || matchesMcpPath(pathname.toLowerCase())) {
+		return true;
+	}
+	let decoded: string;
+	try {
+		decoded = decodeURIComponent(pathname);
+	} catch {
+		// Fail closed on malformed percent-encoding if caller did not pre-validate.
+		return true;
+	}
+	const normalized = path.posix.normalize(decoded);
+	return (
+		matchesMcpPath(decoded) ||
+		matchesMcpPath(normalized) ||
+		matchesMcpPath(normalized.toLowerCase())
+	);
+};
 
 export const isMcpRequestBlocked = (pathname: string) =>
 	isMcpHttpPath(pathname) && !isMcpPolicyEnabled();

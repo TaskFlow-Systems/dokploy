@@ -506,7 +506,8 @@ export const AddApiKey = () => {
 					<DialogHeader>
 						<DialogTitle>Save your API key</DialogTitle>
 						<DialogDescription>
-							This is the only time it will be shown. Store it somewhere safe.
+							Copy your API key now. You can reveal it again later from this
+							page.
 						</DialogDescription>
 					</DialogHeader>
 					<div className="flex items-start gap-2 rounded-lg border bg-muted/40 p-3">

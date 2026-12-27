@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { paths } from "@dokploy/server/constants";
 import { db } from "@dokploy/server/db";
@@ -147,7 +147,7 @@ exit 1;
 		if (compose.serverId) {
 			await writeFileRemote(compose.serverId, path, composeString);
 		} else {
-			writeFileSync(path, composeString, { mode: 0o600 });
+			writeSecretFileSync(path, composeString);
 		}
 		return "";
 	} catch (error) {

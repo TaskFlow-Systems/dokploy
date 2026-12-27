@@ -166,8 +166,8 @@ export const SSOSettings = () => {
 				["Scopes", oidc?.scopes?.join(" ")],
 				["SSO URL", saml?.entryPoint],
 				[
-					"Callback URL",
-					`${baseURL || "{baseURL}"}${detailsProvider.samlConfig ? "/api/auth/sso/saml2/callback/" : "/api/auth/sso/callback/"}${detailsProvider.providerId}`,
+					detailsProvider.samlConfig ? "ACS URL" : "Callback URL",
+					`${baseURL || "{baseURL}"}${detailsProvider.samlConfig ? "/api/auth/sso/saml2/sp/acs/" : "/api/auth/sso/callback/"}${detailsProvider.providerId}`,
 					true,
 				],
 			]

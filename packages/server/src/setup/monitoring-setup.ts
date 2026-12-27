@@ -203,11 +203,25 @@ export const setupWebMonitoring = async () => {
 	);
 };
 
-export const listenAgentSocket = (handler: RequestListener) => {
-	mkdirSync(AGENT_SOCKET_DIR, { recursive: true });
-	rmSync(AGENT_SOCKET, { force: true });
-	createServer(handler).listen(AGENT_SOCKET);
-};
+export const listenAgentSocket = (handler: RequestListener): Promise<Server> =>
+	new Promise((resolve, reject) => {
+		mkdirSync(AGENT_SOCKET_DIR, { recursive: true });
+		rmSync(AGENT_SOCKET, { force: true });
+		const server = createServer(handler);
+		let listening = false;
+		server.on("error", (error) => {
+			if (!listening) {
+				reject(error);
+				return;
+			}
+			console.error("Agent socket server error:", error);
+		});
+		server.once("listening", () => {
+			listening = true;
+			resolve(server);
+		});
+		server.listen(AGENT_SOCKET);
+	});
 
 const tunnels = new Map<string, Client>();
 

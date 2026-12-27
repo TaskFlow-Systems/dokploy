@@ -33,6 +33,9 @@ interface Props {
 	appName?: string;
 	serverId?: string | null;
 	composeType?: "docker-compose" | "stack";
+	isFrozen?: boolean;
+	isEnvFrozen?: boolean;
+	environmentName?: string | null;
 }
 
 export const ServiceActions = ({
@@ -40,6 +43,9 @@ export const ServiceActions = ({
 	appName,
 	serverId,
 	composeType,
+	isFrozen = false,
+	isEnvFrozen = false,
+	environmentName,
 }: Props) => {
 	const utils = api.useUtils();
 	const { data: permissions } = api.user.getPermissions.useQuery();
@@ -69,11 +75,23 @@ export const ServiceActions = ({
 		]);
 	};
 
+	const frozenDeployWarning = isEnvFrozen
+		? `Deploys are currently frozen for environment ${environmentName ?? ""} — confirming will run a one-off forced deploy without unfreezing.`
+		: "Deploys are currently frozen — confirming will run a one-off forced deploy without unfreezing.";
+
 	const redeploy =
 		service.type === "application"
-			? () => redeployApplication.mutateAsync({ applicationId: service.id })
+			? () =>
+					redeployApplication.mutateAsync({
+						applicationId: service.id,
+						...(isFrozen ? { force: true } : {}),
+					})
 			: service.type === "compose"
-				? () => redeployCompose.mutateAsync({ composeId: service.id })
+				? () =>
+						redeployCompose.mutateAsync({
+							composeId: service.id,
+							...(isFrozen ? { force: true } : {}),
+						})
 				: undefined;
 
 	const reload =
@@ -142,14 +160,15 @@ export const ServiceActions = ({
 						<DropdownMenuItem
 							onSelect={() =>
 								setConfirm({
-									label: "Redeploy",
-									description:
-										"Rebuilds and restarts the service with its current settings.",
+									label: isFrozen ? "Force redeploy" : "Redeploy",
+									description: isFrozen
+										? frozenDeployWarning
+										: "Rebuilds and restarts the service with its current settings.",
 									action: redeploy,
 								})
 							}
 						>
-							Redeploy
+							{isFrozen ? "Force redeploy" : "Redeploy"}
 						</DropdownMenuItem>
 					)}
 					{canDeploy && reload && (
@@ -242,14 +261,20 @@ export const ServiceActions = ({
 				/>
 			) : (
 				<DialogAction
-					title={`Deploy ${service.name}?`}
-					description="This starts a new deployment of the service."
+					title={`${isFrozen ? "Force deploy" : "Deploy"} ${service.name}?`}
+					description={
+						isFrozen
+							? frozenDeployWarning
+							: "This starts a new deployment of the service."
+					}
 					onClick={() =>
-						run("Deploy", () => runServiceAction("deploy", service))
+						run(isFrozen ? "Force deploy" : "Deploy", () =>
+							runServiceAction("deploy", service, { force: isFrozen }),
+						)
 					}
 				>
 					<Button size="sm" className="h-8 px-4 font-semibold">
-						Deploy
+						{isFrozen ? "Force deploy" : "Deploy"}
 					</Button>
 				</DialogAction>
 			)}

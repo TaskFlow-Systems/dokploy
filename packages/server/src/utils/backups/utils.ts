@@ -148,8 +148,8 @@ export const getBackupFileName = (
 ) =>
 	`${[fixedPrefix, customName, getBackupTimestamp()].filter(Boolean).join("-")}.${extension}`;
 
-export const getBackupShortId = (appName: string) =>
-	appName.slice(appName.lastIndexOf("-") + 1);
+export const getBackupShortId = (appName?: string | null) =>
+	appName ? appName.slice(appName.lastIndexOf("-") + 1) : "";
 
 // files start with the backup's appName or end with its short id; older ones only with the timestamp or custom name
 export const getBackupFilesInclude = (backup: BackupSchedule) => {
@@ -159,7 +159,13 @@ export const getBackupFilesInclude = (backup: BackupSchedule) => {
 	const legacy = backup.customName
 		? `${date},${backup.customName}-${date}`
 		: date;
-	return `{${backup.appName}-*,*-${getBackupShortId(backup.appName)},${legacy}}.{sql.gz,bson.gz,sql.gz.bin,bson.gz.bin,sql.gz.age,bson.gz.age}`;
+	const shortId = getBackupShortId(backup.appName);
+	const ownPatterns = [
+		...(backup.appName ? [`${backup.appName}-*`] : []),
+		...(shortId ? [`*-${shortId}`] : []),
+		legacy,
+	];
+	return `{${ownPatterns.join(",")}}.{sql.gz,bson.gz,sql.gz.bin,bson.gz.bin,sql.gz.age,bson.gz.age}`;
 };
 
 export const normalizeS3Path = (prefix: string) => {
@@ -190,8 +196,13 @@ export interface S3CredentialsOptions {
 
 export const getS3CredentialsOptions = async (
 	serverId?: string | null,
+	destination?: Pick<RcloneS3Destination, "accessKey" | "secretAccessKey">,
 ): Promise<S3CredentialsOptions> => {
-	if (IS_CLOUD || serverId?.trim()) {
+	if (
+		IS_CLOUD ||
+		serverId?.trim() ||
+		(destination?.accessKey?.trim() && destination?.secretAccessKey?.trim())
+	) {
 		return { serverId };
 	}
 	const settings = await getWebServerSettings();
@@ -749,18 +760,25 @@ export const generateBackupCommand = (backup: BackupSchedule) => {
 export const buildBackupUploadCommands = (
 	destination: RcloneS3Destination & { ageRecipients?: string | null },
 	bucketDestination: string,
+	options?: S3CredentialsOptions,
 ) =>
 	buildAgeStreamUpload({
 		recipients: parseAgeRecipients(destination.ageRecipients),
 		bucketDestination,
 		buildRcat: (objectPath) =>
-			buildRcloneS3Command("rcat", destination, [
-				getRcloneS3Destination(destination, objectPath),
-			]),
+			buildRcloneS3Command(
+				"rcat",
+				destination,
+				[getRcloneS3Destination(destination, objectPath)],
+				options,
+			),
 		buildDelete: (objectPath) =>
-			buildRcloneS3Command("deletefile", destination, [
-				getRcloneS3Destination(destination, objectPath),
-			]),
+			buildRcloneS3Command(
+				"deletefile",
+				destination,
+				[getRcloneS3Destination(destination, objectPath)],
+				options,
+			),
 	});
 
 export const getBackupCommand = (

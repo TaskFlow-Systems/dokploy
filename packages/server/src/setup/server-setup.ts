@@ -33,7 +33,6 @@ import {
 	PINNED_VERSIONS,
 	RAILPACK_VERSION,
 } from "./component-versions";
-import { deployAgent } from "./monitoring-setup";
 import { getServerHardening, serverHardeningStep } from "./server-hardening";
 
 export const slugify = (text: string | undefined) => {
@@ -92,16 +91,6 @@ export const serverSetup = async (
 			onData?.("\nInstalling age: ✅\n");
 		}
 		onData?.(`\n${dependenciesLabel}: ✅\n`);
-
-		if (!isBuildServer) {
-			onData?.("\nConfiguring Monitoring: 🔄\n");
-			try {
-				await deployAgent(serverId);
-				onData?.("\nMonitoring Configured: ✅\n");
-			} catch (error) {
-				onData?.(`\nMonitoring could not be configured: ${error} ❌\n`);
-			}
-		}
 
 		await updateDeploymentStatus(deployment.deploymentId, "done");
 

@@ -71,6 +71,7 @@ vi.mock("@dokploy/server/utils/notifications/volume-backup", () => ({
 vi.mock("@dokploy/server/utils/volume-backups/backup", () => ({
 	backupVolume: async () => "true",
 	getVolumeServiceAppName: () => "my-app",
+	resolveVolumeBackupServerId: () => null,
 }));
 
 vi.mock("@dokploy/server/utils/process/execAsync", () => ({
@@ -80,7 +81,7 @@ vi.mock("@dokploy/server/utils/process/execAsync", () => ({
 			execFileSync("sh", [
 				"-c",
 				command
-					.replace(/\\?:s3\\?:bucket/g, state.dir)
+					.replace(/dokploys3\\?:bucket|\\?:s3\\?:bucket/g, state.dir)
 					.replace(/\brclone /g, `${RCLONE_BIN} `),
 			]);
 		}
@@ -142,7 +143,7 @@ describe.skipIf(!rcloneAvailable)(
 				"x",
 			);
 			writeFileSync(
-				path.join(folder, "data-2026-12-03T00-00-00-000Z.tar"),
+				path.join(folder, "data-2026-12-03T00-00-00-000Z.tar.age"),
 				"x",
 			);
 			writeFileSync(
@@ -156,7 +157,7 @@ describe.skipIf(!rcloneAvailable)(
 			expect(readdirSync(folder).sort()).toEqual([
 				"data-2026-12-01T00-00-00-000Z-extra.tar",
 				"data-2026-12-02T00-00-00-000Z.tar.bin",
-				"data-2026-12-03T00-00-00-000Z.tar",
+				"data-2026-12-03T00-00-00-000Z.tar.age",
 				"data-2026-12-04T00-00-00-000Z.tar",
 				"notes.txt",
 			]);

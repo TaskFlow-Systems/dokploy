@@ -10,6 +10,7 @@ export interface DeployWebhookRequest {
 	headers: IncomingHttpHeaders;
 	body?: any;
 	rawBody?: Buffer;
+	resume?: () => unknown;
 	destroy?: () => unknown;
 	iterator?: (options?: {
 		destroyOnReturn?: boolean;
@@ -56,18 +57,22 @@ const rejectTooLargeDeployWebhook = (
 	// Close the request stream only after the 413 response has finished flushing,
 	// so the shared node:http socket is not reset before the client reads 413.
 	if (typeof res.once === "function") {
-		if (!res.writableFinished) {
-			res.once("finish", () => {
-				// Let the TCP FIN carrying 413 flush before tearing down the socket:
-				// an immediate destroy while unread request bytes sit in SO_RCVBUF
-				// emits TCP RST on Linux and can discard the 413 on the client.
-				const timer = setTimeout(() => {
-					req.destroy?.();
-				}, 50);
-				if (typeof timer === "object" && typeof timer.unref === "function") {
-					timer.unref();
-				}
-			});
+		const cleanup = () => {
+			req.resume?.();
+			// Let the TCP FIN carrying 413 flush before tearing down the socket:
+			// an immediate destroy while unread request bytes sit in SO_RCVBUF
+			// emits TCP RST on Linux and can discard the 413 on the client.
+			const timer = setTimeout(() => {
+				req.destroy?.();
+			}, 50);
+			if (typeof timer === "object" && typeof timer.unref === "function") {
+				timer.unref();
+			}
+		};
+		if (res.writableFinished) {
+			cleanup();
+		} else {
+			res.once("finish", cleanup);
 		}
 	} else {
 		req.destroy?.();
