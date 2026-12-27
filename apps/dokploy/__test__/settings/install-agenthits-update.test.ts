@@ -173,6 +173,15 @@ case "$1" in
 		printf 'fake package\\n' > "\${2%%=*}.deb"
 		;;
 	install)
+		if [ -n "$FAKE_HELD_PACKAGES" ]; then
+			case " $* " in
+				*" --allow-change-held-packages "*) ;;
+				*)
+					echo "E: Held packages were changed and -y was used without --allow-change-held-packages." >&2
+					exit 100
+					;;
+			esac
+		fi
 		case "$*" in
 			*--download-only*)
 				[ "$FAKE_PREDOWNLOAD_FAILS" = 1 ] && exit 1
@@ -188,6 +197,18 @@ case "$1" in
 				fi
 				;;
 		esac
+		;;
+esac
+exit 0
+`;
+
+const FAKE_APT_MARK = `#!/bin/sh
+printf 'apt-mark %s\\n' "$*" >> "$DOCKER_CALL_LOG"
+case "$1" in
+	showhold)
+		for pkg in $FAKE_HELD_PACKAGES; do
+			printf '%s\\n' "$pkg"
+		done
 		;;
 esac
 exit 0
@@ -308,6 +329,7 @@ type OperatorScenario = {
 	hostCodename?: string;
 	repoCodename?: string;
 	settleSeconds?: string;
+	heldPackages?: string;
 };
 
 const runInstaller = (
@@ -344,6 +366,7 @@ const runInstaller = (
 		const fakes: Record<string, string> = {
 			docker: FAKE_DOCKER,
 			"apt-get": FAKE_APT_GET,
+			"apt-mark": FAKE_APT_MARK,
 			"apt-cache": FAKE_APT_CACHE,
 			"dpkg-query": FAKE_DPKG_QUERY,
 			systemctl: FAKE_SYSTEMCTL,
@@ -403,6 +426,7 @@ const runInstaller = (
 				FAKE_ROLLBACK_FAILS: scenario.rollbackFails ? "1" : "0",
 				FAKE_DOWNLOAD_FAILS: scenario.downloadFails ? "1" : "0",
 				FAKE_PREDOWNLOAD_FAILS: scenario.predownloadFails ? "1" : "0",
+				FAKE_HELD_PACKAGES: scenario.heldPackages ?? "",
 			},
 		});
 
@@ -803,10 +827,10 @@ describe("install-agenthits.sh Docker Engine upgrade", () => {
 			expect(result.stdout).toContain("Docker Engine is 29.8.2");
 			const save = calls.indexOf(`apt-get download docker-ce=${DOCKER_OLD}`);
 			const predownload = calls.indexOf(
-				`apt-get install -y -qq --download-only docker-ce=${DOCKER_NEW} docker-ce-cli=${DOCKER_NEW} containerd.io docker-buildx-plugin docker-compose-plugin`,
+				`apt-get install -y -qq --download-only --allow-change-held-packages docker-ce=${DOCKER_NEW} docker-ce-cli=${DOCKER_NEW} containerd.io docker-buildx-plugin docker-compose-plugin`,
 			);
 			const install = calls.indexOf(
-				`apt-get install -y -qq --no-download docker-ce=${DOCKER_NEW} docker-ce-cli=${DOCKER_NEW} containerd.io docker-buildx-plugin docker-compose-plugin`,
+				`apt-get install -y -qq --no-download --allow-change-held-packages docker-ce=${DOCKER_NEW} docker-ce-cli=${DOCKER_NEW} containerd.io docker-buildx-plugin docker-compose-plugin`,
 			);
 			expect(save).toBeGreaterThanOrEqual(0);
 			expect(save).toBeLessThan(predownload);
@@ -845,7 +869,7 @@ describe("install-agenthits.sh Docker Engine upgrade", () => {
 			expect(result.stderr).not.toContain("rolled back");
 			expect(
 				calls.includes(
-					`apt-get install -y -qq --no-download docker-ce=${DOCKER_NEW} docker-ce-cli=${DOCKER_NEW} containerd.io docker-buildx-plugin docker-compose-plugin`,
+					`apt-get install -y -qq --no-download --allow-change-held-packages docker-ce=${DOCKER_NEW} docker-ce-cli=${DOCKER_NEW} containerd.io docker-buildx-plugin docker-compose-plugin`,
 				),
 			).toBe(true);
 		},
@@ -918,7 +942,7 @@ describe("install-agenthits.sh Docker Engine upgrade", () => {
 				calls.some(
 					(call) =>
 						call.startsWith(
-							"apt-get install -y --allow-downgrades --no-download ",
+							"apt-get install -y --allow-downgrades --allow-change-held-packages --no-download ",
 						) && call.includes(rollbackDir),
 				),
 			).toBe(true);
@@ -966,9 +990,110 @@ describe("install-agenthits.sh Docker Engine upgrade", () => {
 				"the Docker Engine rollback did not finish",
 			);
 			expect(result.stderr).toContain(
-				"apt-get install -y --allow-downgrades --no-download",
+				"apt-get install -y --allow-downgrades --allow-change-held-packages --no-download",
 			);
 			expect(result.stderr).toContain("docker-rollback-");
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+	it(
+		"upgrades held Docker packages and restores hold only for those Docker packages",
+		() => {
+			const heldDocker =
+				"docker-ce docker-ce-cli docker-buildx-plugin docker-compose-plugin";
+			const { result, calls } = runInstaller({
+				upgradeEngine: true,
+				engineVersion: "28.3.0",
+				heldPackages: `${heldDocker} openssh-server`,
+			});
+
+			expect(result.status).toBe(0);
+			expect(result.stdout).toContain("Docker Engine is 29.8.2");
+			const showhold = calls.indexOf("apt-mark showhold");
+			const install = calls.indexOf(
+				`apt-get install -y -qq --no-download --allow-change-held-packages docker-ce=${DOCKER_NEW} docker-ce-cli=${DOCKER_NEW} containerd.io docker-buildx-plugin docker-compose-plugin`,
+			);
+			const restore = calls.indexOf(`apt-mark hold ${heldDocker}`);
+			expect(showhold).toBeGreaterThanOrEqual(0);
+			expect(install).toBeGreaterThan(showhold);
+			expect(restore).toBeGreaterThan(install);
+			expect(calls.some((call) => call.includes("openssh-server"))).toBe(false);
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+	it(
+		"rolls back held Docker packages with --allow-change-held-packages and restores hold",
+		() => {
+			const heldDocker = "docker-ce docker-ce-cli";
+			const { result, calls, backupEntries } = runInstaller({
+				upgradeEngine: true,
+				engineVersion: "28.3.0",
+				upgradeKeepsOld: true,
+				heldPackages: `${heldDocker} openssh-server`,
+			});
+
+			expect(result.status).not.toBe(0);
+			expect(result.stderr).toContain(
+				"Docker Engine was rolled back to 28.3.0",
+			);
+			const rollbackDir = backupEntries[0]?.name ?? "";
+			const rollback = calls.findIndex(
+				(call) =>
+					call.startsWith(
+						"apt-get install -y --allow-downgrades --allow-change-held-packages --no-download ",
+					) && call.includes(rollbackDir),
+			);
+			const restore = calls.lastIndexOf(`apt-mark hold ${heldDocker}`);
+			expect(rollback).toBeGreaterThanOrEqual(0);
+			expect(restore).toBeGreaterThan(rollback);
+			expect(calls.some((call) => call.includes("openssh-server"))).toBe(false);
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+	it(
+		"restores hold and prints apt-mark hold in the manual rollback hint when rollback fails",
+		() => {
+			const heldDocker = "docker-ce docker-ce-cli";
+			const { result, calls, backupEntries } = runInstaller({
+				upgradeEngine: true,
+				engineVersion: "28.3.0",
+				upgradeKeepsOld: true,
+				rollbackFails: true,
+				heldPackages: `${heldDocker} openssh-server`,
+			});
+
+			expect(result.status).not.toBe(0);
+			expect(result.stderr).toContain(
+				"the Docker Engine rollback did not finish",
+			);
+			expect(result.stderr).toContain(`  apt-mark hold ${heldDocker}`);
+			const rollbackDir = backupEntries[0]?.name ?? "";
+			const rollback = calls.findIndex(
+				(call) =>
+					call.startsWith(
+						"apt-get install -y --allow-downgrades --allow-change-held-packages --no-download ",
+					) && call.includes(rollbackDir),
+			);
+			const restore = calls.lastIndexOf(`apt-mark hold ${heldDocker}`);
+			expect(rollback).toBeGreaterThanOrEqual(0);
+			expect(restore).toBeGreaterThan(rollback);
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+	it(
+		"does not call apt-mark hold when no Docker packages are held",
+		() => {
+			const { result, calls } = runInstaller({
+				upgradeEngine: true,
+				engineVersion: "28.3.0",
+				heldPackages: "openssh-server",
+			});
+
+			expect(result.status).toBe(0);
+			expect(calls).toContain("apt-mark showhold");
+			expect(calls.some((call) => call.startsWith("apt-mark hold"))).toBe(
+				false,
+			);
 		},
 		SPAWN_TEST_TIMEOUT_MS,
 	);
@@ -1034,7 +1159,7 @@ describe("install-agenthits.sh Traefik and host settings", () => {
 		const installer = readFileSync(installerScript, "utf8");
 
 		expect(installer).toContain(
-			"apt-get install -y --allow-downgrades --no-download",
+			"apt-get install -y --allow-downgrades --allow-change-held-packages --no-download",
 		);
 		expect(installer).toContain("docker-rollback-");
 	});

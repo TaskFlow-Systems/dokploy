@@ -56,6 +56,15 @@ case "$1" in
 		printf 'fake package\\n' > "\${2%%=*}.deb"
 		;;
 	install)
+		if [ -n "$FAKE_HELD_PACKAGES" ]; then
+			case " $* " in
+				*" --allow-change-held-packages "*) ;;
+				*)
+					echo "E: Held packages were changed and -y was used without --allow-change-held-packages." >&2
+					exit 100
+					;;
+			esac
+		fi
 		case "$*" in
 			*--download-only*)
 				[ "$FAKE_PREDOWNLOAD_FAILS" = 1 ] && exit 1
@@ -70,6 +79,17 @@ case "$1" in
 				fi
 				;;
 		esac
+		;;
+esac
+exit 0
+`,
+	"apt-mark": `#!/bin/sh
+printf 'apt-mark %s\\n' "$*" >> "$CALL_LOG"
+case "$1" in
+	showhold)
+		for pkg in $FAKE_HELD_PACKAGES; do
+			printf '%s\\n' "$pkg"
+		done
 		;;
 esac
 exit 0
