@@ -5,7 +5,7 @@
 export const PINNED_VERSIONS = {
 	node: "26.15.1",
 	docker: "29.10.2",
-	traefik: "3.7.23",
+	traefik: "3.8.3",
 	postgres: "18.7",
 	redis: "8.10.5",
 	nixpacks: "1.41.0",

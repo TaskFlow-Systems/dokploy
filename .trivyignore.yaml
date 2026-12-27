@@ -24,7 +24,7 @@ vulnerabilities:
       - pkg:apk/alpine/busybox@1.38.0-r9
       - pkg:apk/alpine/busybox-binsh@1.38.0-r9
       - pkg:apk/alpine/ssl_client@1.38.0-r9
-    statement: "redis 8.10.5-alpine (Alpine 3.23, built 2026-12-08) ships BusyBox 1.37.0-r30 (fix r34) and traefik v3.7.23 (Alpine 3.25, built 2026-12-17, the latest 3.7 patch) ships 1.38.0-r9 (fix r12); both await a newer Alpine rebuild (rechecked 2026-12-26)."
+    statement: "redis 8.10.5-alpine (Alpine 3.23, built 2026-12-08) ships BusyBox 1.37.0-r30 (fix r34) and traefik v3.8.3 (Alpine 3.25.1, built 2026-12-17, the latest 3.8 patch) ships 1.38.0-r9 (fix r12); both await a newer Alpine rebuild (rechecked 2026-12-27)."
     expired_at: 2027-01-10
   - id: CVE-2026-140044
     purls:
