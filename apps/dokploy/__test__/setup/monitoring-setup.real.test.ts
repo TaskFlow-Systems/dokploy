@@ -4,7 +4,8 @@ import { setupMonitoring } from "@dokploy/server/setup/monitoring-setup";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const REAL_TEST_TIMEOUT = 120000;
-const SERVICE_NAME = "dokploy-monitoring";
+const SERVICE_NAME = "dokploy-agent";
+const LEGACY_SERVICE_NAME = "dokploy-monitoring";
 const TEST_IMAGE = "busybox:latest";
 
 // Mock ONLY db-backed lookups and remote I/O. Dockerode stays real and talks to
@@ -13,18 +14,11 @@ vi.mock("@dokploy/server/services/server", () => ({
 	findServerById: vi.fn().mockResolvedValue({
 		serverId: "test-server",
 		serverType: "deploy",
-		metricsConfig: {
-			server: {
-				type: "Remote",
-				port: 4500,
-				token: "test-token",
-				urlCallback: "http://localhost/callback",
-				cronJob: "0 0 * * *",
-				retentionDays: 2,
-				refreshRate: 60,
-				thresholds: { cpu: 0, memory: 0 },
-			},
-			containers: { refreshRate: 60, services: { include: [], exclude: [] } },
+		agentConfig: {
+			token: "test-token",
+			interval: 60,
+			retentionDays: 2,
+			thresholds: { cpu: 0, memory: 0 },
 		},
 	}),
 }));
@@ -97,16 +91,22 @@ const swarmTaskNames = async () => {
 	const list = await docker.listContainers({ all: true });
 	return list
 		.flatMap((c) => c.Names.map((n) => n.replace(/^\//, "")))
-		.filter((n) => n.startsWith(`${SERVICE_NAME}.`));
+		.filter(
+			(n) =>
+				n.startsWith(`${SERVICE_NAME}.`) ||
+				n.startsWith(`${LEGACY_SERVICE_NAME}.`),
+		);
 };
 
 const cleanup = async () => {
-	try {
-		await docker.getService(SERVICE_NAME).remove();
-	} catch {}
-	try {
-		await docker.getContainer(SERVICE_NAME).remove({ force: true });
-	} catch {}
+	for (const name of [SERVICE_NAME, LEGACY_SERVICE_NAME]) {
+		try {
+			await docker.getService(name).remove();
+		} catch {}
+		try {
+			await docker.getContainer(name).remove({ force: true });
+		} catch {}
+	}
 	for (const name of await swarmTaskNames()) {
 		try {
 			await docker.getContainer(name).remove({ force: true });
@@ -114,10 +114,10 @@ const cleanup = async () => {
 	}
 };
 
-// Recreates the pre-v0.30.0 standalone agent stuck in a crash loop.
+// Recreates the pre-v0.32.0 standalone monitoring container stuck in a crash loop.
 const createLegacyZombie = async () => {
 	const container = await docker.createContainer({
-		name: SERVICE_NAME,
+		name: LEGACY_SERVICE_NAME,
 		Image: TEST_IMAGE,
 		Cmd: [
 			"sh",
@@ -163,7 +163,10 @@ const hasRealMonitoring = () => {
 			`docker service ls --filter name=${SERVICE_NAME} --format '{{.Name}}'`,
 		) !== "" ||
 		query(
-			`docker ps -a --filter name=^${SERVICE_NAME}$ --format '{{.Names}}'`,
+			`docker service ls --filter name=${LEGACY_SERVICE_NAME} --format '{{.Name}}'`,
+		) !== "" ||
+		query(
+			`docker ps -a --filter name=^${LEGACY_SERVICE_NAME}$ --format '{{.Names}}'`,
 		) !== ""
 	);
 };
@@ -193,11 +196,11 @@ describe.skipIf(!hasDocker() || hasRealMonitoring() || !process.env.CI)(
 			"removes the legacy standalone container left behind by the swarm migration",
 			async () => {
 				await createLegacyZombie();
-				expect(await containerExists(SERVICE_NAME)).toBe(true);
+				expect(await containerExists(LEGACY_SERVICE_NAME)).toBe(true);
 
 				await setupMonitoring("test-server");
 
-				expect(await containerExists(SERVICE_NAME)).toBe(false);
+				expect(await containerExists(LEGACY_SERVICE_NAME)).toBe(false);
 				expect(await serviceExists(SERVICE_NAME)).toBe(true);
 			},
 			REAL_TEST_TIMEOUT,
@@ -206,7 +209,7 @@ describe.skipIf(!hasDocker() || hasRealMonitoring() || !process.env.CI)(
 		it(
 			"removes the legacy container without touching swarm tasks, which are named dokploy-monitoring.<slot>.<id>",
 			async () => {
-				const taskName = `${SERVICE_NAME}.1.qh3ldvg2h9x0test`;
+				const taskName = `${LEGACY_SERVICE_NAME}.1.qh3ldvg2h9x0test`;
 				const task = await docker.createContainer({
 					name: taskName,
 					Image: TEST_IMAGE,
@@ -217,7 +220,7 @@ describe.skipIf(!hasDocker() || hasRealMonitoring() || !process.env.CI)(
 
 				await setupMonitoring("test-server");
 
-				expect(await containerExists(SERVICE_NAME)).toBe(false);
+				expect(await containerExists(LEGACY_SERVICE_NAME)).toBe(false);
 				expect(await containerExists(taskName)).toBe(true);
 				const inspect = await docker.getContainer(taskName).inspect();
 				expect(inspect.State.Running).toBe(true);
@@ -228,7 +231,7 @@ describe.skipIf(!hasDocker() || hasRealMonitoring() || !process.env.CI)(
 		it(
 			"is idempotent when no legacy container exists",
 			async () => {
-				expect(await containerExists(SERVICE_NAME)).toBe(false);
+				expect(await containerExists(LEGACY_SERVICE_NAME)).toBe(false);
 
 				await expect(setupMonitoring("test-server")).resolves.not.toThrow();
 				await waitForServiceConvergence(SERVICE_NAME);
@@ -252,6 +255,7 @@ describe.skipIf(!hasDocker() || hasRealMonitoring() || !process.env.CI)(
 					}),
 					getService: docker.getService.bind(docker),
 					createService: docker.createService.bind(docker),
+					info: docker.info.bind(docker),
 				};
 
 				const remoteDocker = await import(
