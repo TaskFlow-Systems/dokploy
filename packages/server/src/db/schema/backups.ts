@@ -11,6 +11,7 @@ import {
 import { createInsertSchema } from "drizzle-zod";
 import { nanoid } from "nanoid";
 import { z } from "zod";
+import { cronExpressionSchema } from "../validations/cron";
 import { generateAppName } from ".";
 import { compose } from "./compose";
 import { deployments } from "./deployment";
@@ -201,7 +202,7 @@ const createSchema = createInsertSchema(backups, {
 	customName: customNameSchema.nullable(),
 	database: safeBackupShellName("Database name"),
 	serviceName: safeBackupShellName("Service name").nullable().optional(),
-	schedule: z.string(),
+	schedule: cronExpressionSchema,
 	keepLatestCount: safeBackupRetentionCount,
 	databaseType: z.enum([
 		"postgres",

@@ -11,7 +11,7 @@ const read = (file: string) =>
 describe("deploy webhook URL", () => {
 	it("is built from the revealed token, never from the placeholder", () => {
 		const source = read(
-			"components/dashboard/application/deployments/show-deployments.tsx",
+			"src/components/dashboard/application/deployments/show-deployments.tsx",
 		);
 		expect(source).toContain("revealWebhookToken");
 		expect(source).toContain("onRefreshed");

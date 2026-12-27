@@ -4,8 +4,10 @@ import {
 	type apiFindOneSshKey,
 	type apiRemoveSshKey,
 	type apiUpdateSshKey,
+	server,
 	sshKeys,
 } from "@dokploy/server/db/schema";
+import { retireSshConnections } from "@dokploy/server/utils/process/sshPool";
 import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
 import type { z } from "zod";
@@ -33,14 +35,31 @@ export const createSshKey = async (input: z.infer<typeof apiCreateSshKey>) => {
 	});
 };
 
+const retireServersUsingSshKey = async (sshKeyId: string) => {
+	const servers = await db.query.server.findMany({
+		where: eq(server.sshKeyId, sshKeyId),
+		columns: { serverId: true },
+	});
+	for (const item of servers) {
+		retireSshConnections(item.serverId);
+	}
+};
+
 export const removeSSHKeyById = async (
 	sshKeyId: z.infer<typeof apiRemoveSshKey>["sshKeyId"],
 ) => {
+	const affectedServers = await db.query.server.findMany({
+		where: eq(server.sshKeyId, sshKeyId),
+		columns: { serverId: true },
+	});
 	const result = await db
 		.delete(sshKeys)
 		.where(eq(sshKeys.sshKeyId, sshKeyId))
 		.returning();
 
+	for (const item of affectedServers) {
+		retireSshConnections(item.serverId);
+	}
 	return result[0];
 };
 
@@ -54,6 +73,7 @@ export const updateSSHKeyById = async ({
 		.where(eq(sshKeys.sshKeyId, sshKeyId))
 		.returning();
 
+	await retireServersUsingSshKey(sshKeyId);
 	return result[0];
 };
 

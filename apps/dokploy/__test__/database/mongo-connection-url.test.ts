@@ -2,8 +2,7 @@ import { DATABASE_PASSWORD_REGEX } from "@dokploy/server/db/schema/utils";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ShowExternalMongoCredentials } from "@/components/dashboard/mongo/general/show-external-mongo-credentials";
-import { ShowInternalMongoCredentials } from "@/components/dashboard/mongo/general/show-internal-mongo-credentials";
+import { MongoConnection } from "@/components/dashboard/project/database-connection";
 import {
 	buildExternalMongoUrl,
 	buildInternalMongoUrl,
@@ -20,6 +19,11 @@ vi.mock("@/utils/api", () => {
 			useUtils: () => ({ mongo: { one: { invalidate: vi.fn() } } }),
 			settings: {
 				getIp: { useQuery: () => ({ data: "203.0.113.10" }) },
+			},
+			user: {
+				getPermissions: {
+					useQuery: () => ({ data: { service: { create: true } } }),
+				},
 			},
 			mongo: {
 				one: {
@@ -203,51 +207,16 @@ describe("the credentials components", () => {
 
 	const encoded = encodeURIComponent(SPECIAL_PASSWORD);
 
-	it("shows the internal string of a replica set", () => {
-		const html = htmlOf(
-			createElement(ShowInternalMongoCredentials, { mongoId: "m1" }),
-		);
-		expect(html).toContain(
-			`value="mongodb://panel_user:${encoded}@db-abc:27017/?authSource=admin"`,
-		);
+	it("masks secret connection strings in MongoConnection and renders host details", () => {
+		const html = htmlOf(createElement(MongoConnection, { id: "m1" }));
+		expect(html).toContain("db-abc");
+		expect(html).toContain("••••••••");
+		expect(html).not.toContain(encoded);
 	});
 
-	it("shows the internal string of a standalone database", () => {
-		mongoRow.current = { ...mongoRow.current, replicaSets: false };
-		const html = htmlOf(
-			createElement(ShowInternalMongoCredentials, { mongoId: "m1" }),
-		);
-		expect(html).toContain(
-			`value="mongodb://panel_user:${encoded}@db-abc:27017/?authSource=admin&directConnection=true"`,
-		);
-	});
-
-	it("shows the external string of a replica set with the panel's IP", () => {
-		const html = htmlOf(
-			createElement(ShowExternalMongoCredentials, { mongoId: "m1" }),
-		);
-		expect(html).toContain(
-			`value="mongodb://panel_user:${encoded}@203.0.113.10:27018/?authSource=admin&directConnection=true"`,
-		);
-	});
-
-	it("uses the IP of the server that runs the database", () => {
-		mongoRow.current = {
-			...mongoRow.current,
-			serverId: "s1",
-			server: { ipAddress: "198.51.100.7" },
-		};
-		const html = htmlOf(
-			createElement(ShowExternalMongoCredentials, { mongoId: "m1" }),
-		);
-		expect(html).toContain("@198.51.100.7:27018/");
-	});
-
-	it("shows no external string without a port", () => {
+	it("shows no external URL row without an external port", () => {
 		mongoRow.current = { ...mongoRow.current, externalPort: null };
-		const html = htmlOf(
-			createElement(ShowExternalMongoCredentials, { mongoId: "m1" }),
-		);
+		const html = htmlOf(createElement(MongoConnection, { id: "m1" }));
 		expect(html).not.toContain("mongodb://");
 	});
 });

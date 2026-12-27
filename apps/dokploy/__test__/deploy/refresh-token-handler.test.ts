@@ -1,13 +1,14 @@
 import { createHmac } from "node:crypto";
-import type { NextApiRequest, NextApiResponse } from "next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createNodeResponse } from "../utils/node-http";
 
 const mocks = vi.hoisted(() => ({
 	applicationsFindFirst: vi.fn(),
 	queueAdd: vi.fn(),
 }));
 
-vi.mock("drizzle-orm", () => ({
+vi.mock("drizzle-orm", async (importOriginal) => ({
+	...(await importOriginal<typeof import("drizzle-orm")>()),
 	eq: vi.fn((field: string, value: unknown) => ({ field, value })),
 }));
 
@@ -55,33 +56,18 @@ vi.mock("@dokploy/server/services/deployment-freeze", () => ({
 	recordSkippedEffectiveDeploymentFreeze: vi.fn(async () => undefined),
 }));
 
-import handler from "@/pages/api/deploy/[refreshToken]";
+import handler from "@/server/routes/deploy/refresh-token";
 
 const IMAGE = "ghcr.io/dokploy/app";
 
-const createResponse = () => {
-	const res = {
-		status: vi.fn(),
-		json: vi.fn(),
-		setHeader: vi.fn(),
-	} as unknown as NextApiResponse & {
-		status: ReturnType<typeof vi.fn>;
-		json: ReturnType<typeof vi.fn>;
-	};
-
-	res.status.mockImplementation(() => res);
-	res.json.mockImplementation(() => res);
-
-	return res;
-};
+const createResponse = createNodeResponse;
 
 const createRequest = (headers: Record<string, string>, body: unknown) =>
 	({
 		method: "POST",
-		query: { refreshToken: "refresh-token" },
 		headers,
 		body,
-	}) as unknown as NextApiRequest;
+	}) as unknown as Parameters<typeof handler>[0];
 
 // The fork accepts GitHub webhooks only with a valid signature.
 const WEBHOOK_SECRET = "webhook-secret";
@@ -142,7 +128,11 @@ describe("Deploy webhook for docker applications", () => {
 	])("skips untagged registry_package events (%s)", async (_, mediaType) => {
 		const res = createResponse();
 
-		await handler(createRegistryPackageRequest("", mediaType), res);
+		await handler(
+			createRegistryPackageRequest("", mediaType),
+			res,
+			"refresh-token",
+		);
 
 		expect(res.status).toHaveBeenCalledExactlyOnceWith(200);
 		expect(res.json).toHaveBeenCalledWith({
@@ -154,7 +144,11 @@ describe("Deploy webhook for docker applications", () => {
 	it("deploys registry_package events for the configured tag", async () => {
 		const res = createResponse();
 
-		await handler(createRegistryPackageRequest("latest", INDEX), res);
+		await handler(
+			createRegistryPackageRequest("latest", INDEX),
+			res,
+			"refresh-token",
+		);
 
 		expect(res.status).toHaveBeenCalledExactlyOnceWith(200);
 		expect(mocks.queueAdd).toHaveBeenCalledTimes(1);
@@ -170,7 +164,11 @@ describe("Deploy webhook for docker applications", () => {
 	])("rejects registry_package events for other tags (%s)", async (tag) => {
 		const res = createResponse();
 
-		await handler(createRegistryPackageRequest(tag, INDEX), res);
+		await handler(
+			createRegistryPackageRequest(tag, INDEX),
+			res,
+			"refresh-token",
+		);
 
 		expect(res.status).toHaveBeenCalledExactlyOnceWith(301);
 		expect(mocks.queueAdd).not.toHaveBeenCalled();
@@ -179,7 +177,7 @@ describe("Deploy webhook for docker applications", () => {
 	it("deploys the configured image when the request has no image info", async () => {
 		const res = createResponse();
 
-		await handler(createRequest({}, {}), res);
+		await handler(createRequest({}, {}), res, "refresh-token");
 
 		expect(res.status).toHaveBeenCalledExactlyOnceWith(200);
 		expect(mocks.queueAdd).toHaveBeenCalledTimes(1);
@@ -204,6 +202,7 @@ describe("Deploy webhook for docker applications", () => {
 				},
 			),
 			res,
+			"refresh-token",
 		);
 
 		expect(res.status).toHaveBeenCalledExactlyOnceWith(200);

@@ -1,4 +1,5 @@
 import {
+	assertResourceLimitsWrite,
 	checkPortInUse,
 	createMount,
 	createRedis,
@@ -23,6 +24,7 @@ import {
 	assertNoTraefikLabels,
 	checkEnvironmentAccess,
 	checkServiceAccess,
+	checkServiceCreationAccess,
 	checkServicePermissionAndAccess,
 	findMemberByUserId,
 } from "@dokploy/server/services/permission";
@@ -75,7 +77,7 @@ export const redisRouter = createTRPCRouter({
 				);
 				const project = environment.project;
 
-				await checkServiceAccess(ctx, project.projectId, "create");
+				await checkServiceCreationAccess(ctx, environment);
 
 				const webServerSettings = await getWebServerSettings();
 				if (
@@ -428,6 +430,7 @@ export const redisRouter = createTRPCRouter({
 				findRedisById(redisId),
 			);
 			const currentRedis = await findRedisById(redisId);
+			await assertResourceLimitsWrite(ctx, "redis", currentRedis, rest);
 			const redis = await updateRedisById(
 				redisId,
 				preserveSecretPlaceholderFields(rest, currentRedis, [

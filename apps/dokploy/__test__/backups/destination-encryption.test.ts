@@ -14,7 +14,10 @@ vi.mock("@dokploy/server/services/sensitive-action", () => ({
 vi.mock("@dokploy/server/services/permission", () => ({
 	checkPermission: vi.fn(async () => undefined),
 }));
-vi.mock("@dokploy/server/lib/auth", () => ({ validateRequest: vi.fn() }));
+vi.mock("@dokploy/server/lib/auth", () => ({
+	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
+}));
 vi.mock("@dokploy/server/db", () => ({
 	db: { query: { destinations: { findMany: mocks.findMany } } },
 }));

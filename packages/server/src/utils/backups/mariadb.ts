@@ -14,6 +14,7 @@ import {
 	buildBackupUploadCommands,
 	getBackupCommand,
 	getBackupFileName,
+	getS3CredentialsOptions,
 	normalizeS3Path,
 	runBackupCommand,
 } from "./utils";
@@ -43,8 +44,12 @@ export const runMariadbBackup = async (
 	});
 	try {
 		const safeDestination = await assertRcloneS3DestinationAllowed(destination);
+		const s3Options = await getS3CredentialsOptions(
+			mariadb.serverId,
+			safeDestination,
+		);
 		const { encrypted, uploadCommand, deleteCommand } =
-			buildBackupUploadCommands(safeDestination, bucketDestination);
+			buildBackupUploadCommands(safeDestination, bucketDestination, s3Options);
 
 		const backupCommand = getBackupCommand(
 			backup,
@@ -67,6 +72,7 @@ export const runMariadbBackup = async (
 				databaseType: "mariadb",
 				type: "success",
 				organizationId: project.organizationId,
+				projectId: project.projectId,
 				databaseName: backup.database,
 			}),
 		);
@@ -82,6 +88,7 @@ export const runMariadbBackup = async (
 				// @ts-expect-error
 				errorMessage: error?.message || "Error message not provided",
 				organizationId: project.organizationId,
+				projectId: project.projectId,
 				databaseName: backup.database,
 			}),
 		);

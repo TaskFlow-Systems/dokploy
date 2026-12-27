@@ -63,6 +63,8 @@ import {
 import { ExecError } from "@dokploy/server/utils/process/ExecError";
 import { execAsync } from "@dokploy/server/utils/process/execAsync";
 
+const activeClients = new Set<ssh2.Connection>();
+
 let server: ssh2.Server;
 
 beforeAll(async () => {
@@ -81,6 +83,8 @@ beforeAll(async () => {
 	sshState.privateKey = String(clientKey);
 
 	server = new ssh2.Server({ hostKeys: [hostKey] }, (client) => {
+		activeClients.add(client);
+		client.on("close", () => activeClients.delete(client));
 		client.on("authentication", (ctx) => ctx.accept());
 		client.on("ready", () => {
 			client.on("session", (accept) => {
@@ -136,6 +140,10 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+	for (const client of activeClients) {
+		client.end();
+	}
+	activeClients.clear();
 	if (!server) return;
 	await new Promise<void>((resolve) => server.close(() => resolve()));
 });

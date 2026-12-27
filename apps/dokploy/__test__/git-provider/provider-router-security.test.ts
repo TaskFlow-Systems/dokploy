@@ -60,6 +60,7 @@ vi.mock("@dokploy/server/services/sensitive-action", () => ({
 vi.mock("@dokploy/server", () => ({
 	assertGitProviderAccess: mocks.assertGitProviderAccess,
 	assertGitProviderManagementAccess: mocks.assertGitProviderManagementAccess,
+	canViewGitProviderSecrets: vi.fn(async () => false),
 	createGitea: mocks.createGitea,
 	createGitlab: mocks.createGitlab,
 	findBitbucketById: mocks.findBitbucketById,
@@ -81,6 +82,7 @@ vi.mock("@dokploy/server", () => ({
 	haveGiteaRequirements: mocks.haveGiteaRequirements,
 	haveGithubRequirements: mocks.haveGithubRequirements,
 	haveGitlabRequirements: mocks.haveGitlabRequirements,
+	omitRepositoryExclusions: <T>(provider: T) => provider,
 	redactGiteaProvider: redactGithubProvider,
 	redactGithubProvider,
 	redactGitlabProvider: redactGithubProvider,

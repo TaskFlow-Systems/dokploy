@@ -40,7 +40,7 @@ const isBlocked = (requestPath: string) =>
 	(!exempt.test(requestPath) || exemptUnsafe.test(requestPath)) &&
 	(!apiFiles.test(requestPath) || apiFilesUnsafe.test(requestPath));
 
-const PANEL_API_DIR = path.resolve(__dirname, "../../pages/api");
+const PANEL_API_DIR = path.resolve(__dirname, "../../server/routes");
 
 const panelApiRoutes = (dir = PANEL_API_DIR): string[] =>
 	fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -48,13 +48,15 @@ const panelApiRoutes = (dir = PANEL_API_DIR): string[] =>
 		if (entry.isDirectory()) {
 			return panelApiRoutes(full);
 		}
-		const route = path
-			.relative(path.resolve(PANEL_API_DIR, ".."), full)
-			.replace(/\.[tj]sx?$/, "")
-			.replace(/\/index$/, "")
-			.replace(/\[\.\.\.[^\]]+\]/g, "a/b")
-			.replace(/\[[^\]]+\]/g, "0a1b2c3d4e");
-		return [`/${route}`];
+		const rel = path.relative(PANEL_API_DIR, full).replace(/\.[tj]sx?$/, "");
+		if (rel === "deploy/refresh-token") return ["/api/deploy/0a1b2c3d4e"];
+		if (rel === "deploy/compose") return ["/api/deploy/compose/0a1b2c3d4e"];
+		if (rel === "connect") return ["/api/connect/0a1b2c3d4e"];
+		if (rel === "trpc") return ["/api/trpc/settings.health"];
+		if (rel === "mcp-oauth") return ["/api/mcp-oauth/login"];
+		if (rel === "openapi") return ["/api/a/b"];
+		if (rel === "auth") return ["/api/auth/get-session"];
+		return [`/api/${rel}`];
 	});
 
 const BLOCKED = [

@@ -28,6 +28,7 @@ import {
 	buildRcloneS3Command,
 	buildRcloneS3DeleteXargsCommand,
 	getRcloneS3Destination,
+	getS3CredentialsOptions,
 	normalizeS3Path,
 	shouldRunBackupRetention,
 } from "../backups/utils";
@@ -86,6 +87,29 @@ const getOrganizationId = (
 	return "";
 };
 
+const getProjectId = (
+	volumeBackup: Awaited<ReturnType<typeof findVolumeBackupById>>,
+): string => {
+	const services = [
+		volumeBackup.application,
+		volumeBackup.compose,
+		volumeBackup.postgres,
+		volumeBackup.mysql,
+		volumeBackup.mariadb,
+		volumeBackup.mongo,
+		volumeBackup.redis,
+		volumeBackup.libsql,
+	];
+
+	for (const service of services) {
+		if (service?.environment?.project?.projectId) {
+			return service.environment.project.projectId;
+		}
+	}
+
+	return "";
+};
+
 export const scheduleVolumeBackup = async (volumeBackupId: string) => {
 	const volumeBackup = await findVolumeBackupById(volumeBackupId);
 	// runVolumeBackup has already marked the deployment and sent the
@@ -102,6 +126,15 @@ export const removeVolumeBackupJob = async (volumeBackupId: string) => {
 	currentJob?.cancel();
 };
 
+const escapeRcloneGlob = (value: string) =>
+	value.replace(/[\\*?[\]{}]/g, "\\$&");
+
+const VOLUME_BACKUP_TIMESTAMP_GLOB =
+	"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T_][0-9][0-9][-:][0-9][0-9][-:][0-9][0-9][-._][0-9][0-9][0-9]Z";
+
+export const getVolumeBackupFilesInclude = (volumeName: string) =>
+	`/${escapeRcloneGlob(volumeName)}-${VOLUME_BACKUP_TIMESTAMP_GLOB}.{tar,tar.bin,tar.age}`;
+
 const cleanupOldVolumeBackups = async (
 	volumeBackup: Awaited<ReturnType<typeof findVolumeBackupById>>,
 	serverId?: string | null,
@@ -115,20 +148,28 @@ const cleanupOldVolumeBackups = async (
 
 	try {
 		const safeDestination = await assertRcloneS3DestinationAllowed(destination);
+		const s3Options = await getS3CredentialsOptions(serverId, safeDestination);
 		const s3AppName = getVolumeServiceAppName(volumeBackup);
 		const backupFilesPath = getRcloneS3Destination(
 			safeDestination,
 			`${s3AppName}/${normalizeS3Path(prefix || "")}`,
 		);
-		const listCommand = buildRcloneS3Command("lsf", safeDestination, [
-			"--include",
-			`{${volumeName}-*.tar,${volumeName}-*.tar.age}`,
-			backupFilesPath,
-		]);
+		const listCommand = buildRcloneS3Command(
+			"lsf",
+			safeDestination,
+			[
+				"--files-only",
+				"--include",
+				getVolumeBackupFilesInclude(volumeName),
+				backupFilesPath,
+			],
+			s3Options,
+		);
 		const sortAndPick = `sort -r | tail -n +$((${keepLatestCount}+1)) | xargs -I{}`;
 		const deleteCommand = buildRcloneS3DeleteXargsCommand(
 			safeDestination,
 			backupFilesPath,
+			s3Options,
 		);
 		const fullCommand = `${listCommand} | ${sortAndPick} sh -c ${quoteShellArgument(deleteCommand)} _ {}`;
 
@@ -147,6 +188,7 @@ export const runVolumeBackup = async (volumeBackupId: string) => {
 	const serverId = resolveVolumeBackupServerId(volumeBackup);
 	const projectName = getProjectName(volumeBackup);
 	const organizationId = getOrganizationId(volumeBackup);
+	const projectId = getProjectId(volumeBackup);
 	const destination = await findDestinationByIdForOrganization(
 		volumeBackup.destinationId,
 		organizationId,
@@ -215,6 +257,7 @@ export const runVolumeBackup = async (volumeBackupId: string) => {
 				serviceType: mappedServiceType,
 				type: "success",
 				organizationId,
+				projectId,
 			}),
 		);
 	} catch (error) {
@@ -234,6 +277,7 @@ export const runVolumeBackup = async (volumeBackupId: string) => {
 				serviceType: mappedServiceType,
 				type: "error",
 				organizationId,
+				projectId,
 				errorMessage: formatCommandFailure(error),
 			}),
 		);

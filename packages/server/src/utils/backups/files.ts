@@ -19,6 +19,7 @@ import {
 	getBackupFilesInclude,
 	getBackupFolder,
 	getRcloneS3Destination,
+	getS3CredentialsOptions,
 } from "./utils";
 
 export interface RcloneFile {
@@ -130,15 +131,21 @@ export const listRcloneBackupObjects = async ({
 	recursive?: boolean;
 	serverId?: string | null;
 }): Promise<RcloneFile[]> => {
-	const command = buildRcloneS3Command("lsjson", destination, [
-		...(recursive ? ["--recursive"] : []),
-		"--files-only",
-		"--no-mimetype",
-		"--use-server-modtime",
-		"--include",
-		include,
-		path,
-	]);
+	const s3Options = await getS3CredentialsOptions(serverId, destination);
+	const command = buildRcloneS3Command(
+		"lsjson",
+		destination,
+		[
+			...(recursive ? ["--recursive"] : []),
+			"--files-only",
+			"--no-mimetype",
+			"--use-server-modtime",
+			"--include",
+			include,
+			path,
+		],
+		s3Options,
+	);
 
 	try {
 		const { stdout } = await runRclone(command, serverId);
@@ -188,11 +195,13 @@ export const getBackupDownloadUrl = async (
 		ctx,
 		backupId,
 	);
-	const command = buildRcloneS3Command("link", destination, [
-		"--expire",
-		"15m",
-		`${path}${fileName}`,
-	]);
+	const s3Options = await getS3CredentialsOptions(serverId, destination);
+	const command = buildRcloneS3Command(
+		"link",
+		destination,
+		["--expire", "15m", `${path}${fileName}`],
+		s3Options,
+	);
 
 	try {
 		const { stdout } = await runRclone(command, serverId);

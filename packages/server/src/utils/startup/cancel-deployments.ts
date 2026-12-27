@@ -12,7 +12,7 @@ import {
 	redis,
 	schedules,
 } from "@dokploy/server/db/schema";
-import { eq, inArray, sql } from "drizzle-orm";
+import { eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "../../db/index";
 
 export const initCancelDeployments = async () => {
@@ -41,17 +41,44 @@ export const initCancelDeployments = async () => {
 			)
 			.map((deployment) => deployment.deploymentId);
 
-		let cancelled = 0;
-		if (deploymentIdsToCancel.length > 0) {
-			const result = await tx
-				.update(deployments)
-				.set({
-					status: "cancelled",
-				})
-				.where(inArray(deployments.deploymentId, deploymentIdsToCancel))
-				.returning({ deploymentId: deployments.deploymentId });
-			cancelled = result.length;
-		}
+		const result =
+			deploymentIdsToCancel.length > 0
+				? await tx
+						.update(deployments)
+						.set({
+							status: "cancelled",
+						})
+						.where(inArray(deployments.deploymentId, deploymentIdsToCancel))
+						.returning({
+							deploymentId: deployments.deploymentId,
+							applicationId: deployments.applicationId,
+							composeId: deployments.composeId,
+							previewDeploymentId: deployments.previewDeploymentId,
+						})
+				: [];
+		const cancelled = result.length;
+
+		const applicationIds = [
+			...new Set(
+				result
+					.map((deployment) => deployment.applicationId)
+					.filter((id): id is string => !!id),
+			),
+		];
+		const composeIds = [
+			...new Set(
+				result
+					.map((deployment) => deployment.composeId)
+					.filter((id): id is string => !!id),
+			),
+		];
+		const previewDeploymentIds = [
+			...new Set(
+				result
+					.map((deployment) => deployment.previewDeploymentId)
+					.filter((id): id is string => !!id),
+			),
+		];
 
 		// Reset stuck running rows regardless of deployments: database deploys have no
 		// deployment rows, and deployment.reconcile skips running operations.
@@ -68,15 +95,39 @@ export const initCancelDeployments = async () => {
 		await tx
 			.update(applications)
 			.set({ applicationStatus: "idle" })
-			.where(eq(applications.applicationStatus, "running"));
+			.where(
+				applicationIds.length > 0
+					? or(
+							eq(applications.applicationStatus, "running"),
+							inArray(applications.applicationId, applicationIds),
+						)
+					: eq(applications.applicationStatus, "running"),
+			);
 		await tx
 			.update(compose)
 			.set({ composeStatus: "idle" })
-			.where(eq(compose.composeStatus, "running"));
+			.where(
+				composeIds.length > 0
+					? or(
+							eq(compose.composeStatus, "running"),
+							inArray(compose.composeId, composeIds),
+						)
+					: eq(compose.composeStatus, "running"),
+			);
 		await tx
 			.update(previewDeployments)
 			.set({ previewStatus: "idle" })
-			.where(eq(previewDeployments.previewStatus, "running"));
+			.where(
+				previewDeploymentIds.length > 0
+					? or(
+							eq(previewDeployments.previewStatus, "running"),
+							inArray(
+								previewDeployments.previewDeploymentId,
+								previewDeploymentIds,
+							),
+						)
+					: eq(previewDeployments.previewStatus, "running"),
+			);
 		await tx
 			.update(postgres)
 			.set({ applicationStatus: "idle" })

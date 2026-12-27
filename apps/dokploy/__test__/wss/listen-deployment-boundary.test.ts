@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 	sshConnect: vi.fn(),
 	sshExec: vi.fn(),
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 // The real getAccessibleServerIds over a fake database, so that roles and the
@@ -36,6 +37,7 @@ vi.mock("@dokploy/server", async () => {
 		getAccessibleServerIds,
 		isAuditStreamEnabled: () => false,
 		validateRequest: mocks.validateRequest,
+		validateApiRequest: mocks.validateRequest,
 	};
 });
 

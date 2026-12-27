@@ -80,6 +80,7 @@ vi.mock("@dokploy/server/services/deployment", () => {
 		logPath: "/etc/dokploy/logs/app/dep-1.log",
 	};
 	return {
+		appendDeploymentLog: vi.fn().mockResolvedValue(undefined),
 		createDeployment: vi.fn().mockResolvedValue(deployment),
 		createDeploymentPreview: vi.fn().mockResolvedValue(deployment),
 		findAllDeploymentsByApplicationId: mocks.findAllDeploymentsByApplicationId,
@@ -97,6 +98,7 @@ vi.mock("@dokploy/server/services/admin", () => ({
 }));
 
 vi.mock("@dokploy/server/services/github", () => ({
+	commentPreviewStatus: vi.fn().mockResolvedValue(undefined),
 	issueCommentExists: vi.fn().mockResolvedValue(true),
 	createPreviewDeploymentComment: vi.fn(),
 	getIssueComment: vi.fn().mockReturnValue(""),

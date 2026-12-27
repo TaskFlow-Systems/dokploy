@@ -28,6 +28,10 @@ const mocks = vi.hoisted(() => ({
 	writeContainerFile: vi.fn(),
 }));
 
+vi.mock("@/server/api/utils/audit-denied", () => ({
+	auditDeniedProcedure: vi.fn(),
+}));
+
 vi.mock("@dokploy/server", () => ({
 	containerKill: mocks.containerKill,
 	containerRemove: mocks.containerRemove,

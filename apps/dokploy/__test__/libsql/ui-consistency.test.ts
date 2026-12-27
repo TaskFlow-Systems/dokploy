@@ -2,12 +2,10 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ShowGeneralLibsql } from "@/components/dashboard/libsql/general/show-general-libsql";
+import { describe, expect, it, vi } from "vitest";
 import { ShowCustomCommand } from "@/components/dashboard/postgres/advanced/show-custom-command";
-import { TooltipProvider } from "@/components/ui/tooltip";
 
-const { state, database, query } = vi.hoisted(() => {
+const { database, query } = vi.hoisted(() => {
 	const query = (data: unknown) => ({
 		useQuery: () => ({ data, refetch: () => undefined }),
 	});
@@ -19,7 +17,6 @@ const { state, database, query } = vi.hoisted(() => {
 	};
 	return {
 		query,
-		state: { permissions: null as { deployment: { create: boolean } } | null },
 		database: {
 			one: query({
 				dockerImage: "image:1",
@@ -45,20 +42,11 @@ vi.mock("@/utils/api", () => ({
 		docker: { getContainersByAppNameMatch: query([]) },
 		user: {
 			getPermissions: {
-				useQuery: () => ({ data: state.permissions }),
+				useQuery: () => ({ data: { deployment: { create: true } } }),
 			},
 		},
 	},
 }));
-
-const general = () =>
-	renderToStaticMarkup(
-		createElement(
-			TooltipProvider,
-			null,
-			createElement(ShowGeneralLibsql, { libsqlId: "libsql-1" }),
-		),
-	);
 
 const advanced = (type: "libsql" | "postgres") =>
 	renderToStaticMarkup(createElement(ShowCustomCommand, { id: "id-1", type }));
@@ -69,69 +57,31 @@ describe("a libSQL database's Advanced tab", () => {
 
 		expect(html).toContain("Docker Image");
 		expect(html).toContain("Command");
-		expect(html).not.toContain("Arguments (Args)");
+		expect(html).not.toContain("Arguments");
 		expect(html).not.toContain("Add Argument");
 	});
 
 	it("keeps Arguments for Postgres", () => {
-		expect(advanced("postgres")).toContain("Arguments (Args)");
-	});
-});
-
-describe("a libSQL database's deploy buttons", () => {
-	beforeEach(() => {
-		state.permissions = { deployment: { create: true } };
-	});
-
-	it("show Deploy, Reload and Stop to someone who can deploy", () => {
-		const html = general();
-
-		expect(html).toContain("Deploy");
-		expect(html).toContain("Reload");
-		expect(html).toContain("Stop");
-	});
-
-	it("hide them from a member without deploy permission", () => {
-		state.permissions = { deployment: { create: false } };
-		const html = general();
-
-		expect(html).not.toContain("Deploy</div>");
-		expect(html).not.toContain("Reload");
-		expect(html).not.toContain("Stop");
-		expect(html).toContain("Open Terminal");
+		expect(advanced("postgres")).toContain("Arguments");
 	});
 });
 
 const appRoot = path.resolve(__dirname, "../..");
-const servicePage = (type: string, id: string) =>
-	readFileSync(
-		path.join(
-			appRoot,
-			`pages/dashboard/project/[projectId]/environment/[environmentId]/services/${type}/[${id}].tsx`,
-		),
-		"utf8",
-	);
+const databasePanelSource = readFileSync(
+	path.join(appRoot, "src/components/dashboard/project/database-panel.tsx"),
+	"utf8",
+);
 
-describe("the libSQL page's tabs", () => {
-	const postgres = servicePage("postgres", "postgresId");
-	const libsql = servicePage("libsql", "libsqlId");
-
+describe("the unified database panel's tabs (including libSQL)", () => {
 	it.each([
-		["environment", "permissions?.envVars.read"],
-		["logs", "permissions?.logs.read"],
-		["monitoring", "permissions?.monitoring.read"],
-		["advanced", "permissions?.service.create"],
-	])("hides %s behind the permission Postgres checks", (tab, permission) => {
-		const tabTrigger = new RegExp(
-			`\\{${permission.replace(/[?.]/g, "\\$&")}[^]*?<TabsTrigger\\s+value="${tab}"`,
+		["environment", "!permissions?.envVars.read"],
+		["logs", "!permissions?.logs.read"],
+		["monitoring", "!permissions?.monitoring.read"],
+		["advanced", "!permissions?.service.create"],
+	])("gates %s behind %s for all database types", (tab, hiddenExpr) => {
+		const sectionPattern = new RegExp(
+			`id:\\s*"${tab}"[^}]*hidden:\\s*${hiddenExpr.replace(/[?.!]/g, "\\$&")}`,
 		);
-		const tabContent = new RegExp(
-			`\\{${permission.replace(/[?.]/g, "\\$&")} &&\\s*\\(\\s*<TabsContent value="${tab}"`,
-		);
-
-		for (const source of [postgres, libsql]) {
-			expect(source).toMatch(tabTrigger);
-			expect(source).toMatch(tabContent);
-		}
+		expect(databasePanelSource).toMatch(sectionPattern);
 	});
 });

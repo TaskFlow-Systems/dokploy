@@ -15,6 +15,7 @@ vi.mock("@dokploy/server/db", () => ({
 }));
 
 vi.mock("@dokploy/server/constants", () => ({
+	IS_DEMO: false,
 	paths: () => ({ VOLUME_BACKUPS_PATH: "/tmp/volume-backups" }),
 }));
 
@@ -49,9 +50,13 @@ vi.mock("@dokploy/server/utils/backups/utils", async (importOriginal) => ({
 	getBackupCommand: vi.fn(() => "echo backup"),
 	getBackupTimestamp: vi.fn(() => "2024"),
 	getBackupFileName: vi.fn(() => "2024.sql.gz"),
+	getDatabaseBackupFileName: vi.fn(() => "2024.sql.gz"),
 	getBackupFolder: vi.fn(() => ""),
 	getRcloneFlags: vi.fn(() => []),
 	getS3Credentials: vi.fn(() => []),
+	getS3CredentialsOptions: vi.fn(async (serverId?: string | null) => ({
+		serverId,
+	})),
 	getUploadRemote: vi.fn(() => ""),
 	normalizeS3Path: vi.fn(() => ""),
 }));

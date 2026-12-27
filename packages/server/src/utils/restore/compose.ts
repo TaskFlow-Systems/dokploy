@@ -7,6 +7,7 @@ import {
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
 	getRcloneS3Destination,
+	getS3CredentialsOptions,
 } from "../backups/utils";
 import { execAsync, execAsyncRemote } from "../process/execAsync";
 import { formatRestoreError } from "./failure";
@@ -44,23 +45,33 @@ export const restoreComposeBackup = async (
 			);
 		}
 		const safeDestination = await assertRcloneS3DestinationAllowed(destination);
+		const s3Options = await getS3CredentialsOptions(serverId, safeDestination);
 		const backupPath = getRcloneS3Destination(safeDestination, objectPath);
 		const isMongo =
 			backupInput.databaseType === "mongo" ||
 			Boolean(backupInput.metadata?.mongo);
 		let rcloneCommand: string;
 		if (encrypted) {
-			rcloneCommand = buildRcloneS3Command("cat", safeDestination, [
-				backupPath,
-			]);
+			rcloneCommand = buildRcloneS3Command(
+				"cat",
+				safeDestination,
+				[backupPath],
+				s3Options,
+			);
 		} else if (isMongo) {
-			rcloneCommand = buildRcloneS3Command("copyto", safeDestination, [
-				backupPath,
-			]);
+			rcloneCommand = buildRcloneS3Command(
+				"copyto",
+				safeDestination,
+				[backupPath],
+				s3Options,
+			);
 		} else {
-			rcloneCommand = `${buildRcloneS3Command("cat", safeDestination, [
-				backupPath,
-			])} | gunzip`;
+			rcloneCommand = `${buildRcloneS3Command(
+				"cat",
+				safeDestination,
+				[backupPath],
+				s3Options,
+			)} | gunzip`;
 		}
 
 		let credentials: DatabaseCredentials = {};

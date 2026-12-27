@@ -14,10 +14,14 @@ export default defineConfig({
 		exclude: [
 			"**/node_modules/**",
 			"**/dist/**",
+			"**/dist-server/**",
 			"**/.docker/**",
 			...(onlyRealTests ? [] : [realTests]),
 		],
 		pool: "forks",
+		// Keep per-file isolation enabled so vi.mock() factories never bleed across
+		// test suites (fork adds hundreds of module-mocking unit tests).
+		testTimeout: 20_000,
 		setupFiles: [path.resolve(__dirname, "setup.ts")],
 	},
 	define: {
@@ -41,6 +45,7 @@ export default defineConfig({
 		dedupe: [
 			"better-auth",
 			"@better-auth/api-key",
+			"@better-auth/oauth-provider",
 			"@better-auth/passkey",
 			"@better-auth/scim",
 			"@better-auth/sso",

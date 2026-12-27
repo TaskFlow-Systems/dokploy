@@ -40,7 +40,5 @@ export const getRemoteDocker = async (
 			options?.timeoutMs,
 		),
 	};
-	const dockerode = new Dockerode(dockerOptions);
-
-	return dockerode;
+	return new Dockerode(dockerOptions);
 };

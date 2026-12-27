@@ -36,10 +36,12 @@ export const user = pgTable("user", {
 		.$defaultFn(() => nanoid()),
 	firstName: text("firstName").notNull().default(""),
 	lastName: text("lastName").notNull().default(""),
+	// legacy-v032-drop-in-pr2c
 	isRegistered: boolean("isRegistered").notNull().default(false),
-	expirationDate: text("expirationDate")
-		.notNull()
-		.$defaultFn(() => new Date().toISOString()),
+	// legacy-v032-drop-in-pr2c
+	expirationDate: text("expirationDate").$defaultFn(() =>
+		new Date().toISOString(),
+	),
 	createdAt2: text("createdAt")
 		.notNull()
 		.$defaultFn(() => new Date().toISOString()),
@@ -82,6 +84,7 @@ export const user = pgTable("user", {
 	onboardingReturnEmails: integer("onboardingReturnEmails")
 		.notNull()
 		.default(0),
+	// legacy-v032-drop-in-pr2c
 	trialPlanPromptSubscriptionId: text("trialPlanPromptSubscriptionId"),
 	serverSetupFailedEmailAt: timestamp("serverSetupFailedEmailAt"),
 	serverConnectFailure: text("serverConnectFailure"),

@@ -13,7 +13,6 @@ import {
 	createTelegramNotification,
 	findNotificationById,
 	findNotificationSecret,
-	getWebServerSettings,
 	removeNotificationById,
 	sendCustomNotification,
 	sendDiscordNotification,
@@ -24,7 +23,6 @@ import {
 	sendNtfyNotification,
 	sendPushoverNotification,
 	sendResendNotification,
-	sendServerThresholdNotifications,
 	sendSlackNotification,
 	sendTeamsNotification,
 	sendTelegramNotification,
@@ -47,19 +45,17 @@ import {
 	checkPermission,
 	type PermissionCtx,
 } from "@dokploy/server/services/permission";
-import { notifyInBackground } from "@dokploy/server/utils/notifications/background";
 import {
 	type NotificationSecretProvider,
 	redactNotificationSecrets,
 	redactNotificationSecretsList,
 } from "@dokploy/server/utils/notifications/security";
 import { TRPCError } from "@trpc/server";
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
 	createTRPCRouter,
 	protectedProcedure,
-	publicProcedure,
 	withPermission,
 } from "@/server/api/trpc";
 import { assertBrowserSession } from "@/server/api/utils/api-key-session";
@@ -103,7 +99,6 @@ import {
 	apiUpdateTeams,
 	apiUpdateTelegram,
 	notifications,
-	server,
 } from "@/server/db/schema";
 
 const assertNotificationProviderId = (
@@ -574,77 +569,7 @@ export const notificationRouter = createTRPCRouter({
 		});
 		return redactNotificationSecretsList(notificationList);
 	}),
-	receiveNotification: publicProcedure
-		.input(
-			z.object({
-				ServerType: z.enum(["Dokploy", "Remote"]).default("Dokploy"),
-				Type: z.enum(["Memory", "CPU"]),
-				Value: z.number(),
-				Threshold: z.number(),
-				Message: z.string(),
-				Timestamp: z.string(),
-				Token: z.string(),
-			}),
-		)
-		.mutation(async ({ input }) => {
-			try {
-				const token = input.Token.trim();
-				if (!token) {
-					throw new TRPCError({
-						code: "BAD_REQUEST",
-						message: "Token not found",
-					});
-				}
 
-				let organizationId = "";
-				let ServerName = "";
-				if (input.ServerType === "Dokploy") {
-					const settings = await getWebServerSettings();
-					if (
-						!settings?.metricsConfig?.server?.token ||
-						settings.metricsConfig.server.token !== token
-					) {
-						throw new TRPCError({
-							code: "BAD_REQUEST",
-							message: "Token not found",
-						});
-					}
-
-					organizationId = "";
-					ServerName = "Dokploy";
-				} else {
-					const result = await db
-						.select()
-						.from(server)
-						.where(
-							sql`${server.metricsConfig}::jsonb -> 'server' ->> 'token' = ${token}`,
-						);
-
-					if (!result?.[0]?.organizationId) {
-						throw new TRPCError({
-							code: "BAD_REQUEST",
-							message: "Token not found",
-						});
-					}
-
-					organizationId = result?.[0]?.organizationId;
-					ServerName = result?.[0]?.name ?? "Remote";
-				}
-
-				notifyInBackground("server threshold", () =>
-					sendServerThresholdNotifications(organizationId, {
-						...input,
-						ServerName,
-					}),
-				);
-			} catch (error) {
-				throw new TRPCError({
-					code: "BAD_REQUEST",
-					message: "Error sending the notification",
-					cause: error,
-				});
-			}
-		}),
 	createGotify: withPermission("notification", "create")
 		.input(apiCreateGotify)
 		.mutation(async ({ input, ctx }) => {

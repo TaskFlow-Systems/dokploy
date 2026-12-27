@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 	recordAdvancedStats: vi.fn(),
 	setupLocalServerSSHKey: vi.fn(),
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 vi.mock("@dokploy/server", () => ({
@@ -29,6 +30,7 @@ vi.mock("@dokploy/server", () => ({
 	getLastAdvancedStatsFile: mocks.getLastAdvancedStatsFile,
 	recordAdvancedStats: mocks.recordAdvancedStats,
 	validateRequest: mocks.validateRequest,
+	validateApiRequest: mocks.validateRequest,
 }));
 
 vi.mock("@dokploy/server/services/permission", () => ({
@@ -60,9 +62,6 @@ vi.mock("../../server/wss/utils", async (importOriginal) => ({
 	setupLocalServerSSHKey: mocks.setupLocalServerSSHKey,
 }));
 
-const { setupDockerStatsMonitoringSocketServer } = await import(
-	"../../server/wss/docker-stats"
-);
 const { setupTerminalWebSocketServer } = await import(
 	"../../server/wss/terminal"
 );
@@ -186,92 +185,5 @@ describe("terminal WebSocket server permission gate", () => {
 			activeOrganizationId: "org-1",
 		});
 		expect(mocks.findServerById).not.toHaveBeenCalled();
-	});
-});
-
-describe("monitoring WebSocket server permission gate", () => {
-	let server: http.Server | undefined;
-
-	beforeEach(() => {
-		vi.clearAllMocks();
-		mocks.validateRequest.mockResolvedValue({
-			user: { id: "user-1" },
-			session: { activeOrganizationId: "org-1" },
-		});
-		mocks.checkPermission.mockRejectedValue(new Error("Permission denied"));
-	});
-
-	afterEach(async () => {
-		if (server?.listening) {
-			await closeServer(server);
-		}
-		server = undefined;
-	});
-
-	it("closes monitoring sockets before host stats access when monitoring.read is denied", async () => {
-		server = http.createServer();
-		setupDockerStatsMonitoringSocketServer(server);
-		const port = await listen(server);
-
-		await expect(
-			openAndWaitForClose(
-				port,
-				"/listen-docker-stats-monitoring?appName=dokploy",
-			),
-		).resolves.toEqual({ code: 1005, reason: "" });
-
-		expect(mocks.checkPermission).toHaveBeenCalledWith(
-			{
-				user: { id: "user-1" },
-				session: { activeOrganizationId: "org-1" },
-			},
-			{ monitoring: ["read"] },
-		);
-		expect(mocks.getHostSystemStats).not.toHaveBeenCalled();
-		expect(mocks.listContainers).not.toHaveBeenCalled();
-		expect(mocks.recordAdvancedStats).not.toHaveBeenCalled();
-	});
-
-	it("closes host monitoring sockets for non-owner callers", async () => {
-		mocks.validateRequest.mockResolvedValue({
-			user: { id: "user-1", role: "member" },
-			session: { activeOrganizationId: "org-1" },
-		});
-		mocks.checkPermission.mockResolvedValue(undefined);
-		server = http.createServer();
-		setupDockerStatsMonitoringSocketServer(server);
-		const port = await listen(server);
-
-		await expect(
-			openAndWaitForClose(
-				port,
-				"/listen-docker-stats-monitoring?appName=dokploy",
-			),
-		).resolves.toEqual({ code: 1005, reason: "" });
-
-		expect(mocks.getHostSystemStats).not.toHaveBeenCalled();
-		expect(mocks.listContainers).not.toHaveBeenCalled();
-		expect(mocks.recordAdvancedStats).not.toHaveBeenCalled();
-	});
-
-	it("closes monitoring sockets with invalid appType before Docker access", async () => {
-		mocks.validateRequest.mockResolvedValue({
-			user: { id: "user-1", role: "member" },
-			session: { activeOrganizationId: "org-1" },
-		});
-		server = http.createServer();
-		setupDockerStatsMonitoringSocketServer(server);
-		const port = await listen(server);
-
-		await expect(
-			openAndWaitForClose(
-				port,
-				"/listen-docker-stats-monitoring?appName=app-one&appType=bad",
-			),
-		).resolves.toEqual({ code: 4000, reason: "Invalid appType" });
-
-		expect(mocks.checkPermission).not.toHaveBeenCalled();
-		expect(mocks.listContainers).not.toHaveBeenCalled();
-		expect(mocks.recordAdvancedStats).not.toHaveBeenCalled();
 	});
 });

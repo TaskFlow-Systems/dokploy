@@ -5,12 +5,15 @@ import {
 	IS_CLOUD,
 	validateRequest,
 } from "@dokploy/server";
+import { IS_DEMO } from "@dokploy/server/constants";
 import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { SSH_KEEPALIVE } from "@dokploy/server/utils/process/ssh-keepalive";
+import { retireSshConnections } from "@dokploy/server/utils/process/sshPool";
 import { resolveServerDestinationHost } from "@dokploy/server/utils/servers/destination";
-import { publicIpv4, publicIpv6 } from "public-ip";
 import { Client, type ClientChannel, type ConnectConfig } from "ssh2";
 import { WebSocketServer } from "ws";
+import { DEMO_TERMINAL_MESSAGE } from "@/lib/demo";
+import { audit } from "../api/utils/audit";
 import { getDockerHost } from "../utils/docker";
 import { rejectApiKeySession } from "./api-key";
 import { canAccessTerminalOverWss } from "./authorize";
@@ -21,7 +24,7 @@ import {
 	stopWhenClientIsSilent,
 } from "./connection";
 import { verifyWebSocketOrigin } from "./origin";
-import { hasPlanOverWss } from "./plan";
+import { hasPlanOverWss, isSignInBlockedOverWss } from "./plan";
 import { canAccessServerTerminalWebSocket } from "./server-permission";
 import {
 	auditWssConnection,
@@ -49,7 +52,7 @@ sudo chown -R $USER:$USER /etc/dokploy/ssh
 export const getPublicIpWithFallback = async () => {
 	let ip: string | null = null;
 	try {
-		ip = await publicIpv4();
+		ip = await (await import("public-ip")).publicIpv4();
 	} catch (error) {
 		console.log(
 			"Error to obtain public IPv4 address, falling back to IPv6",
@@ -57,7 +60,7 @@ export const getPublicIpWithFallback = async () => {
 			error.message,
 		);
 		try {
-			ip = await publicIpv6();
+			ip = await (await import("public-ip")).publicIpv6();
 		} catch (error) {
 			// @ts-expect-error
 			console.error("Error to obtain public IPv6 address", error.message);
@@ -93,9 +96,6 @@ export const setupTerminalWebSocketServer = (
 
 	server.on("upgrade", (req, socket, head) => {
 		const pathname = readUpgradePathname(req, socket);
-		if (pathname === "/_next/webpack-hmr") {
-			return;
-		}
 		if (pathname === "/terminal") {
 			wssTerm.handleUpgrade(req, socket, head, function done(ws) {
 				wssTerm.emit("connection", ws, req);
@@ -104,6 +104,11 @@ export const setupTerminalWebSocketServer = (
 	});
 
 	onWebSocketConnection(wssTerm, async (ws, req) => {
+		if (IS_DEMO) {
+			ws.send(`${DEMO_TERMINAL_MESSAGE}\r\n`);
+			ws.close(4003, DEMO_TERMINAL_MESSAGE);
+			return;
+		}
 		const url = new URL(req.url || "", `http://${req.headers.host}`);
 		const serverId = url.searchParams.get("serverId");
 		const { cols, rows } = parseTerminalSize(
@@ -114,6 +119,10 @@ export const setupTerminalWebSocketServer = (
 		auditWssConnection(ws, req, { user, session });
 		if (!(await hasPlanOverWss(user, session))) {
 			ws.close(4003, "Subscribe to a plan to use Dokploy");
+			return;
+		}
+		if (isSignInBlockedOverWss(session)) {
+			ws.close(4003, "This organization requires a stronger sign-in method");
 			return;
 		}
 		if (!user || !session?.activeOrganizationId || !serverId) {
@@ -138,6 +147,7 @@ export const setupTerminalWebSocketServer = (
 		}
 
 		let connectionDetails: ConnectConfig = {};
+		let serverName = "Dokploy server";
 
 		const isLocalServer = serverId === "local";
 
@@ -203,7 +213,7 @@ export const setupTerminalWebSocketServer = (
 				return;
 			}
 
-			const { ipAddress: host, port, username, sshKey, sshKeyId } = server;
+			const { port, username, sshKey, sshKeyId } = server;
 
 			if (!sshKeyId) {
 				ws.send("No SSH key available for this server\n");
@@ -227,6 +237,7 @@ export const setupTerminalWebSocketServer = (
 				username,
 				privateKey,
 			};
+			serverName = server.name;
 		}
 
 		// Client may have disconnected during the awaits; a later close handler would never fire.
@@ -249,6 +260,8 @@ export const setupTerminalWebSocketServer = (
 			released = true;
 			shell?.end();
 			closeSsh();
+			// Group changes made in the shell only apply to new connections.
+			retireSshConnections(serverId);
 		};
 
 		ws.once("close", release);
@@ -262,6 +275,24 @@ export const setupTerminalWebSocketServer = (
 					closeSsh();
 					return;
 				}
+
+				void audit(
+					{
+						user,
+						req,
+						session: {
+							...session,
+							activeOrganizationId: session.activeOrganizationId ?? "",
+						},
+					},
+					{
+						action: "open",
+						resourceType: "terminal",
+						resourceId: serverId,
+						resourceName: serverName,
+						metadata: { type: "server", username: connectionDetails.username },
+					},
+				);
 
 				// Clear terminal content once connected
 				ws.send("\x1bc");
@@ -320,18 +351,16 @@ export const setupTerminalWebSocketServer = (
 				});
 			})
 			.on("error", (err) => {
-				if (err.level === "client-authentication") {
-					if (isLocalServer) {
-						ws.send(
-							`Authentication failed: Please run the command below on your server to allow access. Make sure to run it as the same user as the one configured in connection settings:${COMMAND_TO_ALLOW_LOCAL_ACCESS}\nAfter running the command, reopen this window to reconnect. This procedure is required only once.`,
-						);
-					} else {
-						ws.send(
-							`Authentication failed: Unauthorized private SSH key or username.\n❌  Error: ${err.message} ${err.level}`,
-						);
-					}
-				} else {
+				if (err.level !== "client-authentication") {
 					ws.send(`SSH connection error: ${err.message} ❌ `);
+				} else if (isLocalServer) {
+					ws.send(
+						`Authentication failed: Please run the command below on your server to allow access. Make sure to run it as the same user as the one configured in connection settings:${COMMAND_TO_ALLOW_LOCAL_ACCESS}\nAfter running the command, reopen this window to reconnect. This procedure is required only once.`,
+					);
+				} else {
+					ws.send(
+						`Authentication failed: Unauthorized private SSH key or username.\n❌  Error: ${err.message} ${err.level}`,
+					);
 				}
 				ws.close();
 				release();

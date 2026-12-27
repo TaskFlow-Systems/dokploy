@@ -1,5 +1,6 @@
-import type { NextApiRequest, NextApiResponse } from "next";
+import type { IncomingMessage } from "node:http";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createNodeResponse } from "../utils/node-http";
 
 const serverMocks = vi.hoisted(() => ({
 	shouldDeploy: vi.fn(),
@@ -42,7 +43,8 @@ vi.mock("@octokit/webhooks", () => ({
 	},
 }));
 
-vi.mock("drizzle-orm", () => ({
+vi.mock("drizzle-orm", async (importOriginal) => ({
+	...(await importOriginal<typeof import("drizzle-orm")>()),
 	eq: vi.fn((left, right) => ({ left, right })),
 }));
 
@@ -76,22 +78,10 @@ vi.mock("@dokploy/server/services/deployment-freeze", () => ({
 }));
 
 const { default: composeDeployHandler } = await import(
-	"../../pages/api/deploy/compose/[refreshToken]"
+	"../../server/routes/deploy/compose"
 );
 
-const createResponse = () => {
-	const response = {
-		json: vi.fn(),
-		setHeader: vi.fn(),
-		status: vi.fn(),
-	};
-	response.status.mockReturnValue(response);
-	return response as unknown as NextApiResponse & {
-		json: ReturnType<typeof vi.fn>;
-		setHeader: ReturnType<typeof vi.fn>;
-		status: ReturnType<typeof vi.fn>;
-	};
-};
+const createResponse = createNodeResponse;
 
 const createGithubRequest = () =>
 	({
@@ -115,7 +105,7 @@ const createGithubRequest = () =>
 				},
 			],
 		},
-	}) as unknown as NextApiRequest;
+	}) as unknown as IncomingMessage & { body?: any };
 
 const createGitlabRequest = (token: string) =>
 	({
@@ -138,7 +128,7 @@ const createGitlabRequest = (token: string) =>
 				},
 			],
 		},
-	}) as unknown as NextApiRequest;
+	}) as unknown as IncomingMessage & { body?: any };
 
 const createGiteaRequest = () =>
 	({
@@ -160,7 +150,7 @@ const createGiteaRequest = () =>
 				},
 			],
 		},
-	}) as unknown as NextApiRequest;
+	}) as unknown as IncomingMessage & { body?: any };
 
 const createManualRequest = () =>
 	({
@@ -170,7 +160,7 @@ const createManualRequest = () =>
 		},
 		headers: {},
 		body: {},
-	}) as unknown as NextApiRequest;
+	}) as unknown as IncomingMessage & { body?: any };
 
 const createCompose = (overrides: Record<string, unknown> = {}) => ({
 	autoDeploy: true,
@@ -201,7 +191,11 @@ describe("compose refresh-token deploy webhook authentication", () => {
 		webhookMocks.verify.mockResolvedValue(false);
 		const response = createResponse();
 
-		await composeDeployHandler(createGithubRequest(), response);
+		await composeDeployHandler(
+			createGithubRequest() as never,
+			response,
+			"compose-refresh-token",
+		);
 
 		expect(response.status).toHaveBeenCalledWith(401);
 		expect(response.json).toHaveBeenCalledWith({
@@ -214,7 +208,11 @@ describe("compose refresh-token deploy webhook authentication", () => {
 	it("allows signed GitHub compose deploy webhooks to continue to deployment queueing", async () => {
 		const response = createResponse();
 
-		await composeDeployHandler(createGithubRequest(), response);
+		await composeDeployHandler(
+			createGithubRequest() as never,
+			response,
+			"compose-refresh-token",
+		);
 
 		expect(webhookMocks.verify).toHaveBeenCalledWith(
 			JSON.stringify(createGithubRequest().body),
@@ -245,7 +243,11 @@ describe("compose refresh-token deploy webhook authentication", () => {
 		);
 		const response = createResponse();
 
-		await composeDeployHandler(createGitlabRequest("wrong-token"), response);
+		await composeDeployHandler(
+			createGitlabRequest("wrong-token") as never,
+			response,
+			"compose-refresh-token",
+		);
 
 		expect(response.status).toHaveBeenCalledWith(401);
 		expect(response.json).toHaveBeenCalledWith({
@@ -269,8 +271,9 @@ describe("compose refresh-token deploy webhook authentication", () => {
 		const response = createResponse();
 
 		await composeDeployHandler(
-			createGitlabRequest("gitlab-webhook-secret"),
+			createGitlabRequest("gitlab-webhook-secret") as never,
 			response,
+			"compose-refresh-token",
 		);
 
 		expect(queueMocks.add).toHaveBeenCalledWith(
@@ -298,7 +301,11 @@ describe("compose refresh-token deploy webhook authentication", () => {
 		);
 		const response = createResponse();
 
-		await composeDeployHandler(createGiteaRequest(), response);
+		await composeDeployHandler(
+			createGiteaRequest() as never,
+			response,
+			"compose-refresh-token",
+		);
 
 		expect(response.status).toHaveBeenCalledWith(401);
 		expect(response.json).toHaveBeenCalledWith({
@@ -317,7 +324,11 @@ describe("compose refresh-token deploy webhook authentication", () => {
 		);
 		const response = createResponse();
 
-		await composeDeployHandler(createManualRequest(), response);
+		await composeDeployHandler(
+			createManualRequest() as never,
+			response,
+			"compose-refresh-token",
+		);
 
 		expect(queueMocks.add).toHaveBeenCalledWith(
 			"deployments",

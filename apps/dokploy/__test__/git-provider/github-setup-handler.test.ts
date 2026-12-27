@@ -13,6 +13,7 @@ const mockOctokitRequest = vi.hoisted(() => vi.fn());
 
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: mockValidateRequest,
+	validateApiRequest: mockValidateRequest,
 }));
 vi.mock("@dokploy/server/utils/providers/oauth-state", () => ({
 	canManageGitProviderOAuth: mockCanManage,
@@ -34,7 +35,9 @@ vi.mock("octokit", () => ({
 	},
 }));
 
-const { default: handler } = await import("@/pages/api/providers/github/setup");
+const { default: handler } = await import(
+	"@/server/routes/providers/github/setup"
+);
 
 const ORG = "org-1";
 const USER = "user-1";
@@ -45,16 +48,19 @@ const buildRes = () => {
 		statusCode: 0,
 		body: undefined as unknown,
 		redirectedTo: undefined as string | undefined,
-		status(code: number) {
+		setHeader() {},
+		writeHead(code: number, headers?: Record<string, string>) {
 			res.statusCode = code;
+			if (headers?.location) res.redirectedTo = headers.location;
 			return res;
 		},
-		json(payload: unknown) {
-			res.body = payload;
-			return res;
-		},
-		redirect(_code: number, url: string) {
-			res.redirectedTo = url;
+		end(data?: string) {
+			if (data === undefined) return res;
+			try {
+				res.body = JSON.parse(data);
+			} catch {
+				res.body = data;
+			}
 			return res;
 		},
 	};
@@ -62,10 +68,15 @@ const buildRes = () => {
 };
 
 const call = async (query: Record<string, unknown>) => {
+	const params = new URLSearchParams();
+	for (const [k, v] of Object.entries(query)) {
+		if (v !== undefined) params.set(k, String(v));
+	}
 	const res = buildRes();
-	const req = { query, headers: {} } as unknown as Parameters<
-		typeof handler
-	>[0];
+	const req = {
+		url: `/api/providers/github/setup?${params.toString()}`,
+		headers: { host: "localhost:3000" },
+	} as unknown as Parameters<typeof handler>[0];
 	await handler(req, res as unknown as Parameters<typeof handler>[1]);
 	return res;
 };
@@ -139,7 +150,7 @@ describe("github setup handler (signed state)", () => {
 			ORG,
 			USER,
 		);
-		expect(res.redirectedTo).toBe("/dashboard/settings/git-providers");
+		expect(res.redirectedTo).toBe("/settings/git-providers");
 	});
 
 	it("defaults to github.com when state carries no host", async () => {
@@ -154,7 +165,7 @@ describe("github setup handler (signed state)", () => {
 			ORG,
 			USER,
 		);
-		expect(res.redirectedTo).toBe("/dashboard/settings/git-providers");
+		expect(res.redirectedTo).toBe("/settings/git-providers");
 	});
 
 	it("ignores a linkable githubUrl query parameter", async () => {
@@ -173,7 +184,7 @@ describe("github setup handler (signed state)", () => {
 			ORG,
 			USER,
 		);
-		expect(res.redirectedTo).toBe("/dashboard/settings/git-providers");
+		expect(res.redirectedTo).toBe("/settings/git-providers");
 	});
 
 	it("rejects an invalid sealed host with 400 and no provider", async () => {
@@ -232,6 +243,6 @@ describe("github setup handler (signed state)", () => {
 		expect(mockUpdateGithub).toHaveBeenCalledWith("gh-1", {
 			githubInstallationId: "4242",
 		});
-		expect(res.redirectedTo).toBe("/dashboard/settings/git-providers");
+		expect(res.redirectedTo).toBe("/settings/git-providers");
 	});
 });

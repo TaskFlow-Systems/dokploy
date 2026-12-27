@@ -43,6 +43,7 @@ const {
 });
 
 vi.mock("@dokploy/server/constants", () => ({
+	IS_DEMO: false,
 	docker: {
 		getService: getServiceMock,
 		createService: createServiceMock,

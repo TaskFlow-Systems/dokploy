@@ -22,6 +22,7 @@ vi.mock("@dokploy/server", () => ({
 }));
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 vi.mock("@/server/api/utils/audit", () => ({
 	audit: vi.fn(async () => undefined),

@@ -90,6 +90,10 @@ const mocks = vi.hoisted(() => ({
 	writeTraefikSetup: vi.fn(),
 }));
 
+vi.mock("@/server/api/utils/audit-denied", () => ({
+	auditDeniedProcedure: vi.fn(),
+}));
+
 vi.mock("@dokploy/server", async () => ({
 	CLEANUP_CRON_JOB: "0 0 * * *",
 	DEFAULT_UPDATE_DATA: {},

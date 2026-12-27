@@ -1,5 +1,7 @@
 import {
 	assertGitProviderAccess,
+	canViewGitProviderSecrets,
+	filterExcludedRepositories,
 	findGithubById,
 	findGithubGitProviderId,
 	getAccessibleGitProviderIds,
@@ -7,6 +9,7 @@ import {
 	getGithubComposeFiles,
 	getGithubRepositories,
 	haveGithubRequirements,
+	omitRepositoryExclusions,
 	redactGithubProvider,
 	updateGithub,
 	updateGitProvider,
@@ -134,15 +137,27 @@ export const githubRouter = createTRPCRouter({
 			const gitProviderId = await findGithubGitProviderId(input.githubId);
 			await assertGitProviderAccess(gitProviderId, ctx.session);
 
-			return redactGithubProvider(await findGithubById(input.githubId));
+			const github = await findGithubById(input.githubId);
+			const redacted = redactGithubProvider(github);
+			if (!(await canViewGitProviderSecrets(ctx.session, github.gitProvider))) {
+				return {
+					...redacted,
+					gitProvider: omitRepositoryExclusions(redacted.gitProvider),
+				};
+			}
+
+			return redacted;
 		}),
 	getGithubRepositories: protectedProcedure
 		.input(apiFindOneGithub)
 		.query(async ({ input, ctx }) => {
-			const gitProviderId = await findGithubGitProviderId(input.githubId);
-			await assertGitProviderAccess(gitProviderId, ctx.session);
-
-			return await getGithubRepositories(input.githubId);
+			const github = await findGithubById(input.githubId);
+			await assertGitProviderAccess(ctx.session, github.gitProvider);
+			return await filterExcludedRepositories(
+				github.gitProvider,
+				await getGithubRepositories(input.githubId),
+				(repo) => String(repo.id),
+			);
 		}),
 	getGithubBranches: protectedProcedure
 		.input(apiFindGithubBranches)
@@ -167,7 +182,7 @@ export const githubRouter = createTRPCRouter({
 
 		let result = await db.query.github.findMany({
 			with: {
-				gitProvider: true,
+				gitProvider: { columns: { excludedRepositories: false } },
 			},
 		});
 

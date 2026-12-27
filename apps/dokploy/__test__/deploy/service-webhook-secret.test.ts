@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { Readable } from "node:stream";
-import type { NextApiRequest, NextApiResponse } from "next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createNodeResponse } from "../utils/node-http";
 
 const dbMocks = vi.hoisted(() => ({
 	findApplication: vi.fn(),
@@ -25,7 +25,8 @@ vi.mock("@dokploy/server/db", () => ({
 		},
 	},
 }));
-vi.mock("drizzle-orm", () => ({
+vi.mock("drizzle-orm", async (importOriginal) => ({
+	...(await importOriginal<typeof import("drizzle-orm")>()),
 	eq: vi.fn((left, right) => ({ left, right })),
 }));
 vi.mock("@/server/db/schema", () => ({
@@ -47,22 +48,15 @@ vi.mock("@dokploy/server/services/deployment-freeze", () => ({
 }));
 
 const { default: applicationHandler, extractBranchName } = await import(
-	"../../pages/api/deploy/[refreshToken]"
+	"../../server/routes/deploy/refresh-token"
 );
 const { default: composeHandler } = await import(
-	"../../pages/api/deploy/compose/[refreshToken]"
+	"../../server/routes/deploy/compose"
 );
 
 const SECRET = "service-hook-secret";
 
-const createResponse = () => {
-	const response = { json: vi.fn(), setHeader: vi.fn(), status: vi.fn() };
-	response.status.mockReturnValue(response);
-	return response as unknown as NextApiResponse & {
-		json: ReturnType<typeof vi.fn>;
-		status: ReturnType<typeof vi.fn>;
-	};
-};
+const createResponse = createNodeResponse;
 
 const streamRequest = (raw: string, headers: Record<string, string>) => {
 	const buffer = Buffer.from(raw);
@@ -70,7 +64,9 @@ const streamRequest = (raw: string, headers: Record<string, string>) => {
 	for (let at = 0; at < buffer.length; at += 5) {
 		chunks.push(buffer.subarray(at, at + 5));
 	}
-	const request = Readable.from(chunks) as unknown as NextApiRequest;
+	const request = Readable.from(chunks) as unknown as Parameters<
+		typeof applicationHandler
+	>[0];
 	Object.assign(request, {
 		method: "POST",
 		query: { refreshToken: "token" },
@@ -254,7 +250,7 @@ describe.each(targets)(
 		describe.each(formats)("$name on Custom Git", (format) => {
 			const send = async (raw: string, headers: Record<string, string>) => {
 				const response = createResponse();
-				await target.handler(streamRequest(raw, headers), response);
+				await target.handler(streamRequest(raw, headers), response, "tok");
 				return response;
 			};
 
@@ -321,6 +317,7 @@ describe.each(targets)(
 					"x-hub-signature-256": `sha256=${hmac(raw)}`,
 				}),
 				response,
+				"tok",
 			);
 			expect(response.status).toHaveBeenCalledWith(401);
 		});
@@ -340,7 +337,11 @@ describe.each(targets)(
 			vi.stubGlobal("fetch", diffstat);
 			const raw = bitbucketCloud("main");
 			const ok = createResponse();
-			await target.handler(streamRequest(raw, formats[0]!.headers(raw)), ok);
+			await target.handler(
+				streamRequest(raw, formats[0]!.headers(raw)),
+				ok,
+				"tok",
+			);
 			expect(ok.status).toHaveBeenCalledWith(200);
 			expect(queueMocks.add).toHaveBeenCalledTimes(1);
 			expect(diffstat).toHaveBeenCalledTimes(1);
@@ -356,6 +357,7 @@ describe.each(targets)(
 			await target.handler(
 				streamRequest(raw, formats[0]!.headers(raw, "nope")),
 				bad,
+				"tok",
 			);
 			expect(bad.status).toHaveBeenCalledWith(401);
 			expect(diffstat).not.toHaveBeenCalled();
@@ -374,6 +376,7 @@ describe.each(targets)(
 					"x-hub-signature-256": `sha256=${hmac(raw)}`,
 				}),
 				response,
+				"tok",
 			);
 			// the service secret is not a GitHub App secret
 			expect(response.status).toHaveBeenCalledWith(401);
@@ -390,6 +393,7 @@ describe.each(targets)(
 			await target.handler(
 				streamRequest(raw, formats[3]!.headers(raw)),
 				response,
+				"tok",
 			);
 
 			expect(response.status).toHaveBeenCalledWith(412);

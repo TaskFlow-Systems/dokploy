@@ -9,7 +9,10 @@ const mocks = vi.hoisted(() => ({
 	host: "127.0.0.1",
 }));
 
-vi.mock("@dokploy/server/constants", () => ({ docker: {} }));
+vi.mock("@dokploy/server/constants", () => ({
+	IS_DEMO: false,
+	docker: {},
+}));
 vi.mock("@dokploy/server/services/server", () => ({
 	findServerById: vi.fn(async () => mocks.server),
 }));

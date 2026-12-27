@@ -50,10 +50,12 @@ import {
 	sshKeepalive,
 	writeFileRemote,
 } from "@dokploy/server/utils/process/execAsync";
+import { retireSshConnections } from "@dokploy/server/utils/process/sshPool";
 import { getRemoteDocker } from "@dokploy/server/utils/servers/remote-docker";
 
 describe("remote exec over SSH", () => {
 	beforeEach(() => {
+		retireSshConnections("server-1");
 		clients.length = 0;
 	});
 

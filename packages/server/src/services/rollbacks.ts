@@ -11,7 +11,6 @@ import { waitForApplicationRollout } from "../utils/builders";
 import { getRegistryTag } from "../utils/cluster/upload";
 import { createOrUpdateSwarmService } from "../utils/docker/swarm-service";
 import {
-	calculateResources,
 	generateBindMounts,
 	generateConfigContainer,
 	generateVolumeMounts,
@@ -36,6 +35,7 @@ import {
 	findRegistryByIdWithCredentials,
 	type Registry,
 } from "./registry";
+import { calculateServiceResources } from "./resource-limit-profile";
 
 export const createRollback = async (
 	input: z.infer<typeof createRollbackSchema>,
@@ -65,6 +65,7 @@ export const createRollback = async (
 			github,
 			gitlab,
 			gitea,
+			azureDevops,
 			...rest
 		} = await findApplicationById(deployment.applicationId);
 
@@ -186,6 +187,7 @@ export const rollback = async (rollbackId: string) => {
 			application.appName,
 			result.image || "",
 			application.serverId,
+			application,
 			result.fullContext,
 		);
 		// A rollback replaces the task as a deployment does. Without this wait the
@@ -202,7 +204,15 @@ export const rollback = async (rollbackId: string) => {
 const rollbackApplication = async (
 	appName: string,
 	image: string,
-	serverId?: string | null,
+	serverId: string | null | undefined,
+	live: Pick<
+		Application,
+		| "resourceLimitsOverride"
+		| "memoryLimit"
+		| "memoryReservation"
+		| "cpuLimit"
+		| "cpuReservation"
+	>,
 	fullContext?: Application & {
 		environment: Environment & {
 			project: Project;
@@ -235,23 +245,23 @@ const rollbackApplication = async (
 
 	const docker = await getRemoteDocker(serverId);
 
-	const {
-		env,
-		mounts,
-		cpuLimit,
-		memoryLimit,
-		memoryReservation,
-		cpuReservation,
-		command,
-		ports,
-	} = resolvedContext;
+	const { env, mounts, command, ports } = resolvedContext;
 
-	const resources = calculateResources({
-		memoryLimit,
-		memoryReservation,
-		cpuLimit,
-		cpuReservation,
-	});
+	// A locked service keeps its live limits, not the ones in the snapshot.
+	const resources = await calculateServiceResources(
+		{
+			...resolvedContext,
+			...(live.resourceLimitsOverride && {
+				memoryLimit: live.memoryLimit,
+				memoryReservation: live.memoryReservation,
+				cpuLimit: live.cpuLimit,
+				cpuReservation: live.cpuReservation,
+			}),
+			serverId: serverId ?? null,
+			resourceLimitsOverride: live.resourceLimitsOverride,
+		},
+		"application",
+	);
 
 	const volumesMount = generateVolumeMounts(mounts);
 

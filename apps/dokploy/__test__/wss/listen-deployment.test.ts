@@ -60,6 +60,7 @@ vi.mock("@dokploy/server", () => ({
 	isAuditStreamEnabled: () => false,
 	IS_CLOUD: false,
 	validateRequest: mockValidateRequest,
+	validateApiRequest: mockValidateRequest,
 	findServerById: mockFindServerById,
 	findDeploymentById: mockFindDeploymentById,
 }));

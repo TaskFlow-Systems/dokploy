@@ -24,6 +24,7 @@ vi.mock("@dokploy/server/services/compose", () => ({
 }));
 
 vi.mock("@dokploy/server/constants", () => ({
+	IS_DEMO: false,
 	paths: mocks.paths,
 }));
 

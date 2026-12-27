@@ -22,7 +22,10 @@ vi.mock("@dokploy/server", () => ({
 	findNotificationById: vi.fn(),
 	findOrganizationById: mocks.findOrganizationById,
 	findServerById: vi.fn(),
-	findUserById: vi.fn(),
+	findUserById: vi.fn(async (id: string) => ({
+		id,
+		email: "member@example.com",
+	})),
 	getAccessibleServerIds: vi.fn(),
 	getDokployUrl: vi.fn(),
 	getUserByToken: vi.fn(),

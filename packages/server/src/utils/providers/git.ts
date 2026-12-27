@@ -6,6 +6,7 @@ import {
 	findSSHKeyById,
 	updateSSHKeyById,
 } from "@dokploy/server/services/ssh-key";
+import { quote } from "shell-quote";
 import { execAsync, execAsyncRemote } from "../process/execAsync";
 import { redactSensitiveText } from "../security/redaction";
 import { quoteShellArgs } from "../shell";
@@ -69,6 +70,18 @@ export const assertCustomGitUrlAllowed = async (
 		fieldName: "Custom Git URL",
 		lookup: options.lookup,
 	});
+};
+
+// A credential helper keeps the token out of the clone URL and build logs.
+// An Authorization extraHeader would also be sent by git-lfs on top of the
+// header in Gitea's LFS download actions, failing with HTTP 400 (#6228).
+export const getGitTokenAuthConfig = (cloneUrl: string, token: string) => {
+	const origin = new URL(cloneUrl).origin;
+	const escapedToken = token.replace(/'/g, "'\\''");
+	const helper = `!f() { test "$1" = get && printf 'username=oauth2\\npassword=%s\\n' '${escapedToken}'; }; f`;
+	// The empty helper first clears any saved credentials for this origin,
+	// so the selected token is the one git and git-lfs use.
+	return `-c ${quote([`credential.${origin}.helper=`])} -c ${quote([`credential.${origin}.helper=${helper}`])}`;
 };
 
 export const cloneGitRepository = async ({

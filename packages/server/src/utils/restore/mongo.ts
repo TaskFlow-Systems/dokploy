@@ -7,6 +7,7 @@ import {
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
 	getRcloneS3Destination,
+	getS3CredentialsOptions,
 } from "../backups/utils";
 import { execAsync, execAsyncRemote } from "../process/execAsync";
 import { formatRestoreError } from "./failure";
@@ -34,11 +35,13 @@ export const restoreMongoBackup = async (
 			);
 		}
 		const safeDestination = await assertRcloneS3DestinationAllowed(destination);
+		const s3Options = await getS3CredentialsOptions(serverId, safeDestination);
 		const backupPath = getRcloneS3Destination(safeDestination, objectPath);
 		const rcloneCommand = buildRcloneS3Command(
 			encrypted ? "cat" : "copyto",
 			safeDestination,
 			[backupPath],
+			s3Options,
 		);
 
 		const command = getRestoreCommand({

@@ -1,6 +1,7 @@
 import { db } from "@dokploy/server/db";
 import { twoFactor, user } from "@dokploy/server/db/schema";
 import { findOwner } from "@dokploy/server/services/admin";
+import { auditAccountEvent } from "@dokploy/server/services/proprietary/audit-log";
 import { eq, sql } from "drizzle-orm";
 
 (async () => {
@@ -42,6 +43,16 @@ import { eq, sql } from "drizzle-orm";
 
 			await tx.delete(twoFactor).where(eq(twoFactor.userId, userId));
 		});
+
+		await auditAccountEvent(
+			{ userId },
+			{
+				action: "disable",
+				resourceType: "twoFactor",
+				resourceId: userId,
+				metadata: { method: "Server command line" },
+			},
+		);
 
 		console.log("2FA reset successful");
 		process.exit(0);

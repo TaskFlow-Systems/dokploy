@@ -3,16 +3,13 @@ import type { FC } from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ShowExternalLibsqlCredentials } from "@/components/dashboard/libsql/general/show-external-libsql-credentials";
-import { ShowInternalLibsqlCredentials } from "@/components/dashboard/libsql/general/show-internal-libsql-credentials";
-import { ShowExternalMariadbCredentials } from "@/components/dashboard/mariadb/general/show-external-mariadb-credentials";
-import { ShowInternalMariadbCredentials } from "@/components/dashboard/mariadb/general/show-internal-mariadb-credentials";
-import { ShowExternalMysqlCredentials } from "@/components/dashboard/mysql/general/show-external-mysql-credentials";
-import { ShowInternalMysqlCredentials } from "@/components/dashboard/mysql/general/show-internal-mysql-credentials";
-import { ShowExternalPostgresCredentials } from "@/components/dashboard/postgres/general/show-external-postgres-credentials";
-import { ShowInternalPostgresCredentials } from "@/components/dashboard/postgres/general/show-internal-postgres-credentials";
-import { ShowExternalRedisCredentials } from "@/components/dashboard/redis/general/show-external-redis-credentials";
-import { ShowInternalRedisCredentials } from "@/components/dashboard/redis/general/show-internal-redis-credentials";
+import {
+	LibsqlConnection,
+	MariadbConnection,
+	MysqlConnection,
+	PostgresConnection,
+	RedisConnection,
+} from "@/components/dashboard/project/database-connection";
 import {
 	buildLibsqlUrl,
 	buildMariadbUrl,
@@ -36,6 +33,7 @@ vi.mock("@/utils/api", () => {
 		revealCredentials: { useMutation: mutation },
 		saveExternalPort: { useMutation: mutation },
 		saveExternalPorts: { useMutation: mutation },
+		update: { useMutation: mutation },
 	};
 	const invalidate = { one: { invalidate: vi.fn() } };
 	return {
@@ -49,6 +47,11 @@ vi.mock("@/utils/api", () => {
 			}),
 			settings: {
 				getIp: { useQuery: () => ({ data: "203.0.113.10" }) },
+			},
+			user: {
+				getPermissions: {
+					useQuery: () => ({ data: { service: { create: true } } }),
+				},
 			},
 			postgres: router,
 			mysql: router,
@@ -256,116 +259,61 @@ describe("the credentials components", () => {
 	});
 
 	describe.each([
-		[
-			"postgres",
-			ShowInternalPostgresCredentials,
-			ShowExternalPostgresCredentials,
-			{ postgresId: "d1" },
-			`postgresql://${credentials}@db-abc:5432/app`,
-			(host: string) => `postgresql://${credentials}@${host}:15432/app`,
-		],
-		[
-			"mysql",
-			ShowInternalMysqlCredentials,
-			ShowExternalMysqlCredentials,
-			{ mysqlId: "d1" },
-			`mysql://${credentials}@db-abc:3306/app`,
-			(host: string) => `mysql://${credentials}@${host}:15432/app`,
-		],
-		[
-			"mariadb",
-			ShowInternalMariadbCredentials,
-			ShowExternalMariadbCredentials,
-			{ mariadbId: "d1" },
-			`mariadb://${credentials}@db-abc:3306/app`,
-			(host: string) => `mariadb://${credentials}@${host}:15432/app`,
-		],
-		[
-			"redis",
-			ShowInternalRedisCredentials,
-			ShowExternalRedisCredentials,
-			{ redisId: "d1" },
-			`redis://default:${ENCODED_PASSWORD}@db-abc:6379`,
-			(host: string) => `redis://default:${ENCODED_PASSWORD}@${host}:15432`,
-		],
-		[
-			"libsql",
-			ShowInternalLibsqlCredentials,
-			ShowExternalLibsqlCredentials,
-			{ libsqlId: "d1" },
-			`http://${credentials}@db-abc:8080`,
-			(host: string) => `http://${credentials}@${host}:15432`,
-		],
-	])("%s", (_kind, Internal, External, props, internalUrl, externalUrl) => {
-		it("shows the internal string", () => {
-			expect(htmlOf(Internal, props)).toContain(`value="${internalUrl}"`);
+		["postgres", PostgresConnection],
+		["mysql", MysqlConnection],
+		["mariadb", MariadbConnection],
+		["redis", RedisConnection],
+		["libsql", LibsqlConnection],
+	] as const)("%s", (_kind, Component) => {
+		it("masks secret connection strings on initial render and never leaks raw password", () => {
+			const html = htmlOf(Component as FC<Record<string, string>>, {
+				id: "d1",
+			});
+			expect(html).toContain("db-abc");
+			expect(html).toContain("••••••••");
+			expect(html).not.toContain(ENCODED_PASSWORD);
 		});
 
-		it("shows the external string with the panel's IP", () => {
-			expect(htmlOf(External, props)).toContain(
-				`value="${externalUrl("203.0.113.10")}"`,
-			);
-		});
-
-		it("uses the IP of the server that runs the database", () => {
-			databaseRow.current = {
-				...row,
-				serverId: "s1",
-				server: { ipAddress: "198.51.100.7" },
-			};
-			expect(htmlOf(External, props)).toContain(
-				`value="${externalUrl("198.51.100.7")}"`,
-			);
-		});
-
-		it("puts a server's IPv6 address in brackets", () => {
-			databaseRow.current = {
-				...row,
-				serverId: "s1",
-				server: { ipAddress: "2001:db8::7" },
-			};
-			expect(htmlOf(External, props)).toContain(
-				`value="${externalUrl("[2001:db8::7]")}"`,
-			);
-		});
-
-		it("shows no external string without a port", () => {
+		it("shows no external URL row without an external port", () => {
 			databaseRow.current = {
 				...row,
 				externalPort: null,
 				externalGRPCPort: null,
 			};
-			expect(htmlOf(External, props)).not.toContain(credentials);
-			expect(htmlOf(External, props)).not.toContain(ENCODED_PASSWORD);
+			const html = htmlOf(Component as FC<Record<string, string>>, {
+				id: "d1",
+			});
+			expect(html).not.toContain(credentials);
+			expect(html).not.toContain(ENCODED_PASSWORD);
 		});
 
 		it("shows no half-built string while the row is loading", () => {
 			databaseRow.current = undefined;
-			expect(htmlOf(Internal, props)).not.toContain("undefined");
-			expect(htmlOf(External, props)).not.toContain("undefined");
+			const html = htmlOf(Component as FC<Record<string, string>>, {
+				id: "d1",
+			});
+			expect(html).not.toContain("undefined");
 		});
 	});
 
 	describe("libsql replication", () => {
-		const props = { libsqlId: "d1" };
-
-		it("shows the internal replication string without credentials, since the port asks for a certificate", () => {
-			const html = htmlOf(ShowInternalLibsqlCredentials, props);
-			expect(html).toContain('value="https://db-abc:5001"');
+		it("shows the internal and external replication strings without credentials on a primary", () => {
+			const html = htmlOf(LibsqlConnection as FC<Record<string, string>>, {
+				id: "d1",
+			});
+			expect(html).toContain("https://db-abc:5001");
 			expect(html).not.toContain(`${credentials}@db-abc:5001`);
-		});
-
-		it("shows the external replication string without credentials", () => {
-			const html = htmlOf(ShowExternalLibsqlCredentials, props);
-			expect(html).toContain('value="https://203.0.113.10:15001"');
+			expect(html).toContain("https://203.0.113.10:15001");
 			expect(html).not.toContain(`${credentials}@203.0.113.10:15001`);
 		});
 
-		it("hides the external replication string on a replica", () => {
+		it("hides the replication strings on a replica", () => {
 			databaseRow.current = { ...row, sqldNode: "replica" };
-			expect(htmlOf(ShowExternalLibsqlCredentials, props)).not.toContain(
-				"15001",
-			);
+			const html = htmlOf(LibsqlConnection as FC<Record<string, string>>, {
+				id: "d1",
+			});
+			expect(html).not.toContain("15001");
+			expect(html).not.toContain("https://db-abc:5001");
 		});
 	});
 });

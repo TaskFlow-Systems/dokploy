@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 	getAccessibleServerIds: vi.fn(),
 	spawn: vi.fn(),
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 vi.mock("@dokploy/server", () => ({
@@ -19,6 +20,7 @@ vi.mock("@dokploy/server", () => ({
 	IS_CLOUD: false,
 	findServerById: mocks.findServerById,
 	validateRequest: mocks.validateRequest,
+	validateApiRequest: mocks.validateRequest,
 }));
 
 vi.mock("@dokploy/server/services/permission", () => ({

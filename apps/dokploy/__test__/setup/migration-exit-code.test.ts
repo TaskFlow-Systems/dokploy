@@ -61,7 +61,7 @@ describe("server startup process.exit policy (#6168)", () => {
 		expect(serverSource).toMatch(
 			/server\.on\("error",[\s\S]*?process\.exit\(1\)/,
 		);
-		expect(serverSource).toMatch(/started\.catch\([\s\S]*?process\.exit\(1\)/);
+		expect(serverSource).toMatch(/main\(\)\.catch\([\s\S]*?process\.exit\(1\)/);
 
 		const stepsSource = readFileSync(
 			join(__dirname, "../../../../packages/server/src/utils/startup/steps.ts"),

@@ -15,6 +15,10 @@ const mocks = vi.hoisted(() => ({
 	hasValidLicense: vi.fn(),
 }));
 
+vi.mock("@/server/api/utils/audit-denied", () => ({
+	auditDeniedProcedure: vi.fn(),
+}));
+
 vi.mock("@dokploy/server/db", () => ({
 	db: {
 		query: {

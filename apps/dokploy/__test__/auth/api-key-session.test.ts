@@ -44,17 +44,21 @@ vi.mock("better-auth", () => ({
 	}),
 }));
 
-vi.mock("better-auth/api", () => ({
-	APIError: class APIError extends Error {
+vi.mock("better-auth/api", () => {
+	class APIError extends Error {
 		status: string;
 
 		constructor(status: string, options?: { message?: string }) {
 			super(options?.message ?? status);
 			this.status = status;
 		}
-	},
-	createAuthMiddleware: mocks.createAuthMiddleware,
-}));
+	}
+	return {
+		APIError,
+		isAPIError: (error: unknown) => error instanceof APIError,
+		createAuthMiddleware: mocks.createAuthMiddleware,
+	};
+});
 
 vi.mock("better-auth/adapters/drizzle", () => ({
 	drizzleAdapter: vi.fn(() => ({})),
@@ -419,7 +423,7 @@ describe("Better Auth SSO enforcement", () => {
 		await expect(
 			mocks.authOptions.hooks.before({ path: "/sign-in/email" }),
 		).rejects.toThrow(
-			"Email and password sign-in is disabled while SSO is enforced",
+			"SSO is enforced. Direct password, social, and passkey sign-in are disabled.",
 		);
 	});
 

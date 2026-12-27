@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@dokploy/server/constants", () => ({
+	IS_DEMO: false,
 	docker: {
 		getContainer: vi.fn(() => ({
 			inspect: vi.fn(),

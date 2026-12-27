@@ -1,13 +1,16 @@
 import {
 	assertGitProviderAccess,
 	assertGitProviderManagementAccess,
+	canViewGitProviderSecrets,
 	createGitlab,
+	filterExcludedRepositories,
 	findGitlabById,
 	findGitlabGitProviderId,
 	getAccessibleGitProviderIds,
 	getGitlabBranches,
 	getGitlabRepositories,
 	haveGitlabRequirements,
+	omitRepositoryExclusions,
 	redactGitlabProvider,
 	testGitlabConnection,
 	updateGitlab,
@@ -63,14 +66,23 @@ export const gitlabRouter = createTRPCRouter({
 			const gitProviderId = await findGitlabGitProviderId(input.gitlabId);
 			await assertGitProviderAccess(gitProviderId, ctx.session);
 
-			return redactGitlabProvider(await findGitlabById(input.gitlabId));
+			const gitlab = await findGitlabById(input.gitlabId);
+			const redacted = redactGitlabProvider(gitlab);
+			if (!(await canViewGitProviderSecrets(ctx.session, gitlab.gitProvider))) {
+				return {
+					...redacted,
+					gitProvider: omitRepositoryExclusions(redacted.gitProvider),
+				};
+			}
+
+			return redacted;
 		}),
 	gitlabProviders: protectedProcedure.query(async ({ ctx }) => {
 		const accessibleIds = await getAccessibleGitProviderIds(ctx.session);
 
 		let result = await db.query.gitlab.findMany({
 			with: {
-				gitProvider: true,
+				gitProvider: { columns: { excludedRepositories: false } },
 			},
 		});
 
@@ -98,10 +110,13 @@ export const gitlabRouter = createTRPCRouter({
 	getGitlabRepositories: protectedProcedure
 		.input(apiFindOneGitlab)
 		.query(async ({ input, ctx }) => {
-			const gitProviderId = await findGitlabGitProviderId(input.gitlabId);
-			await assertGitProviderAccess(gitProviderId, ctx.session);
-
-			return await getGitlabRepositories(input.gitlabId);
+			const gitlab = await findGitlabById(input.gitlabId);
+			await assertGitProviderAccess(ctx.session, gitlab.gitProvider);
+			return await filterExcludedRepositories(
+				gitlab.gitProvider,
+				await getGitlabRepositories(input.gitlabId),
+				(repo) => repo.id,
+			);
 		}),
 
 	getGitlabBranches: protectedProcedure

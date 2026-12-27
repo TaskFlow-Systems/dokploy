@@ -9,6 +9,7 @@ import type { InferResultType } from "@dokploy/server/types/with";
 import { createAppAuth } from "@octokit/auth-app";
 import { TRPCError } from "@trpc/server";
 import { Octokit } from "octokit";
+import { quote } from "shell-quote";
 import type { z } from "zod";
 import {
 	buildCreateDirectoryCommand,
@@ -16,6 +17,7 @@ import {
 	buildProviderEchoCommand,
 	buildRemovePathCommand,
 } from "./commands";
+import { getGitTokenAuthConfig } from "./git";
 
 export const DEFAULT_GITHUB_URL = "https://github.com";
 export const DEFAULT_GITHUB_API_URL = "https://api.github.com";
@@ -196,6 +198,7 @@ interface CloneGithubRepository {
 	serverId: string | null;
 	outputPathOverride?: string;
 	checkoutRevision?: string;
+	pullRequestNumber?: string | null;
 }
 export const cloneGithubRepository = async ({
 	type = "application",
@@ -213,6 +216,7 @@ export const cloneGithubRepository = async ({
 		serverId,
 		outputPathOverride,
 		checkoutRevision,
+		pullRequestNumber,
 	} = entity;
 	const { APPLICATIONS_PATH, COMPOSE_PATH } = paths(!!serverId);
 
@@ -248,6 +252,19 @@ export const cloneGithubRepository = async ({
 	command += buildProviderEchoCommand(
 		`Cloning Repo ${repoclone} to ${outputPath}: ✅`,
 	);
+	if (pullRequestNumber) {
+		// A fork's branch doesn't exist in this repository, but GitHub exposes every pull request here as refs/pull/<n>/head.
+		const authConfig = getGitTokenAuthConfig(cloneUrl, token);
+		const git = `git ${authConfig} -C ${quote([outputPath])}`;
+		command += `${git} init -q;`;
+		command += `${git} remote add origin ${quote([cloneUrl])};`;
+		command += `${git} fetch --depth 1 --progress origin ${quote([`refs/pull/${pullRequestNumber}/head`])};`;
+		command += `${git} checkout -q FETCH_HEAD;`;
+		if (enableSubmodules) {
+			command += `${git} submodule update --init --recursive --depth 1;`;
+		}
+		return command;
+	}
 	command += `${buildGitCloneCommand({
 		branch: branch!,
 		checkoutRevision,

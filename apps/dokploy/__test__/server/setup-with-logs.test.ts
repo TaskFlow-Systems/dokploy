@@ -110,6 +110,7 @@ vi.mock("@dokploy/server/index", () => ({
 
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 vi.mock("@dokploy/server/services/permission", () => ({
@@ -134,7 +135,7 @@ vi.mock("@dokploy/server/utils/url/network", () => ({
 	fetchWithPublicEgress: vi.fn(),
 }));
 
-vi.mock("@/pages/api/stripe/webhook", () => ({
+vi.mock("@/server/routes/stripe/webhook", () => ({
 	updateServersBasedOnQuantity: mocks.updateServersBasedOnQuantity,
 }));
 

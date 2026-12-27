@@ -391,7 +391,7 @@ describe("createBuildRunner", () => {
 		);
 		expect(mocks.execAsyncRemote).toHaveBeenLastCalledWith(
 			"build-server",
-			"pkill -2 -f 'docker build.*app|[:] dokploy-build:app;'",
+			"pkill -2 -f 'docker (buildx )?build .*(-t |,name=)app( |$)|[:] dokploy-build:app;'",
 		);
 	});
 
@@ -448,7 +448,7 @@ describe("killDockerBuild", () => {
 
 		expect(mocks.execAsyncRemote).toHaveBeenCalledWith(
 			"build-server",
-			"pkill -2 -f 'docker build.*my\\.app|[:] dokploy-build:my\\.app;'",
+			"pkill -2 -f 'docker (buildx )?build .*(-t |,name=)my\\.app( |$)|[:] dokploy-build:my\\.app;'",
 		);
 		expect(mocks.execAsync).not.toHaveBeenCalled();
 	});
@@ -457,7 +457,7 @@ describe("killDockerBuild", () => {
 		await killDockerBuild("compose", null, "app");
 
 		expect(mocks.execAsync).toHaveBeenCalledWith(
-			"pkill -2 -f 'docker compose.*app|[:] dokploy-build:app;'",
+			"pkill -2 -f 'docker compose .*(-p |--project-name[ =])app( |$)|[:] dokploy-build:app;'",
 		);
 	});
 

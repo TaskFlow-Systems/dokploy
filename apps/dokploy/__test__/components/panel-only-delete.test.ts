@@ -166,20 +166,20 @@ describe("PanelOnlyDeleteSection rendering", () => {
 });
 
 describe("delete dialogs and hooks wiring", () => {
-	it("DeleteService uses the shared helper, unlocks running with panelOnly, blocks closing while pending, and sends panelOnly", () => {
+	it("DeleteServiceDialog uses the shared helper, unlocks running with panelOnly, blocks closing while pending, and sends panelOnly", () => {
 		const source = readAppFile(
-			"components/dashboard/compose/delete-service.tsx",
+			"src/components/dashboard/project/delete-service.tsx",
 		);
-		expect(source).toContain("usePanelOnlyDelete(isRunning &&");
+		expect(source).toContain("usePanelOnlyDelete(isRunning)");
 		expect(source).toContain("canConfirmDelete(");
-		expect(source).toContain("if (!open && isPending) return;");
+		expect(source).toContain("if (!next && isPending) return;");
 		expect(source).toContain("panelOnly: panelOnly.enabled || undefined");
 		expect(source).toContain("PanelOnlyDeleteSection");
 		expect(source).not.toContain(".catch(() => {");
 	});
 
 	it("useServiceActions forwards panelOnly for all 8 service types on delete", () => {
-		const source = readAppFile("utils/hooks/use-service-actions.ts");
+		const source = readAppFile("src/utils/hooks/use-service-actions.ts");
 		expect(source).toContain("panelOnly?: boolean");
 		for (const call of [
 			"application.delete.mutateAsync({ applicationId: id, panelOnly })",
@@ -197,7 +197,7 @@ describe("delete dialogs and hooks wiring", () => {
 
 	it("ServerServicesList keeps its contract and offers panelOnly on server failure", () => {
 		const source = readAppFile(
-			"components/dashboard/settings/servers/server-services-list.tsx",
+			"src/components/dashboard/settings/servers/server-services-list.tsx",
 		);
 		expect(source).toContain("usePanelOnlyDelete(false)");
 		expect(source).toContain("PanelOnlyDeleteSection");
@@ -205,25 +205,9 @@ describe("delete dialogs and hooks wiring", () => {
 		expect(source).not.toContain("DialogAction");
 	});
 
-	it("environment page waits for delete response, names services, and retries only PRECONDITION_FAILED services", () => {
-		const source = readAppFile(
-			"pages/dashboard/project/[projectId]/environment/[environmentId].tsx",
-		);
-		expect(source).toContain("runBulkServiceDelete(");
-		expect(source).toContain("singleDeletePanelOnly");
-		expect(source).toContain("bulkDeletePanelOnly");
-		expect(source).toContain(
-			"setSelectedServices(preconditionFailed.map((f) => f.item.id))",
-		);
-		expect(source).toContain(
-			"Error deleting ${failure.item.name}: ${failure.message}",
-		);
-		expect(source).not.toContain("Error deleting service ${serviceId}");
-	});
-
 	it("useResourceActions formats a clear error without sending panelOnly", () => {
 		const source = readAppFile(
-			"components/dashboard/settings/users/project-assignments/use-resource-actions.ts",
+			"src/components/dashboard/settings/users/project-assignments/use-resource-actions.ts",
 		);
 		expect(source).toContain("isServerPreconditionError");
 		expect(source).not.toContain("panelOnly:");
@@ -233,7 +217,7 @@ describe("delete dialogs and hooks wiring", () => {
 describe("Traefik ports, dashboard, and env dialogs error handling", () => {
 	it("ManageTraefikPorts loads only when open, disables retries, shows errors, and blocks saving", () => {
 		const source = readAppFile(
-			"components/dashboard/settings/web-server/manage-traefik-ports.tsx",
+			"src/components/dashboard/settings/web-server/manage-traefik-ports.tsx",
 		);
 		expect(source).toContain("enabled: open");
 		expect(source).toContain("retry: false");
@@ -244,7 +228,7 @@ describe("Traefik ports, dashboard, and env dialogs error handling", () => {
 
 	it("ShowTraefikActions loads dashboard status on menu open without retries and blocks toggle on error", () => {
 		const source = readAppFile(
-			"components/dashboard/settings/servers/actions/show-traefik-actions.tsx",
+			"src/components/dashboard/settings/servers/actions/show-traefik-actions.tsx",
 		);
 		expect(source).toContain("enabled: menuOpen");
 		expect(source).toContain("retry: false");
@@ -255,7 +239,7 @@ describe("Traefik ports, dashboard, and env dialogs error handling", () => {
 
 	it("EditTraefikEnv loads only when open, disables retries, shows read errors, and blocks editing/saving", () => {
 		const source = readAppFile(
-			"components/dashboard/settings/web-server/edit-traefik-env.tsx",
+			"src/components/dashboard/settings/web-server/edit-traefik-env.tsx",
 		);
 		expect(source).toContain("enabled: isOpen");
 		expect(source).toContain("retry: false");

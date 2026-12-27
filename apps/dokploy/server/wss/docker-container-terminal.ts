@@ -1,12 +1,15 @@
 import { execFile } from "node:child_process";
 import type http from "node:http";
 import { findServerById, IS_CLOUD, validateRequest } from "@dokploy/server";
+import { IS_DEMO } from "@dokploy/server/constants";
 import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { SSH_KEEPALIVE } from "@dokploy/server/utils/process/ssh-keepalive";
 import { resolveServerDestinationHost } from "@dokploy/server/utils/servers/destination";
 import { quoteShellArgs } from "@dokploy/server/utils/shell";
 import { Client, type ClientChannel } from "ssh2";
 import { WebSocketServer } from "ws";
+import { DEMO_TERMINAL_MESSAGE } from "@/lib/demo";
+import { audit } from "../api/utils/audit";
 import { rejectApiKeySession } from "./api-key";
 import { canAccessDockerOverWss } from "./authorize";
 import {
@@ -19,7 +22,7 @@ import { containerBelongsToService } from "./container-ownership";
 import { canAccessDockerTerminalWebSocket } from "./docker-permission";
 import { runHangupScans } from "./hangup-scans";
 import { verifyWebSocketOrigin } from "./origin";
-import { hasPlanOverWss } from "./plan";
+import { hasPlanOverWss, isSignInBlockedOverWss } from "./plan";
 import { spawnPty } from "./pty";
 import {
 	auditWssConnection,
@@ -54,10 +57,6 @@ export const setupDockerContainerTerminalWebSocketServer = (
 
 	server.on("upgrade", (req, socket, head) => {
 		const pathname = readUpgradePathname(req, socket);
-
-		if (pathname === "/_next/webpack-hmr") {
-			return;
-		}
 		if (pathname === "/docker-container-terminal") {
 			wssTerm.handleUpgrade(req, socket, head, function done(ws) {
 				wssTerm.emit("connection", ws, req);
@@ -66,6 +65,11 @@ export const setupDockerContainerTerminalWebSocketServer = (
 	});
 
 	onWebSocketConnection(wssTerm, async (ws, req) => {
+		if (IS_DEMO) {
+			ws.send(`${DEMO_TERMINAL_MESSAGE}\r\n`);
+			ws.close(4003, DEMO_TERMINAL_MESSAGE);
+			return;
+		}
 		const url = new URL(req.url || "", `http://${req.headers.host}`);
 		const containerId = url.searchParams.get("containerId");
 		const activeWay = url.searchParams.get("activeWay");
@@ -79,6 +83,10 @@ export const setupDockerContainerTerminalWebSocketServer = (
 		auditWssConnection(ws, req, { user, session });
 		if (!(await hasPlanOverWss(user, session))) {
 			ws.close(4003, "Subscribe to a plan to use Dokploy");
+			return;
+		}
+		if (isSignInBlockedOverWss(session)) {
+			ws.close(4003, "This organization requires a stronger sign-in method");
 			return;
 		}
 
@@ -304,6 +312,23 @@ export const setupDockerContainerTerminalWebSocketServer = (
 							}
 
 							state.phase = "open";
+							void audit(
+								{
+									user,
+									req,
+									session: {
+										...session,
+										activeOrganizationId: session.activeOrganizationId ?? "",
+									},
+								},
+								{
+									action: "open",
+									resourceType: "terminal",
+									resourceId: containerId,
+									resourceName: containerId,
+									metadata: { type: "container", shell, serverId, serviceId },
+								},
+							);
 							stream
 								.on("close", (code: number, _signal: string) => {
 									if (ws.readyState === ws.OPEN) {
@@ -412,6 +437,24 @@ export const setupDockerContainerTerminalWebSocketServer = (
 					hangUpLocal();
 					return;
 				}
+
+				void audit(
+					{
+						user,
+						req,
+						session: {
+							...session,
+							activeOrganizationId: session.activeOrganizationId ?? "",
+						},
+					},
+					{
+						action: "open",
+						resourceType: "terminal",
+						resourceId: containerId,
+						resourceName: containerId,
+						metadata: { type: "container", shell, serverId, serviceId },
+					},
+				);
 
 				ptyProcess.onData((data) => {
 					ws.send(data);

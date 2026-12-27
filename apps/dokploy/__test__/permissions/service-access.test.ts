@@ -67,9 +67,11 @@ vi.mock("@dokploy/server/services/proprietary/license-key", () => ({
 	hasValidLicense: vi.fn(() => Promise.resolve(false)),
 }));
 
-const { checkServicePermissionAndAccess, checkServiceAccess } = await import(
-	"@dokploy/server/services/permission"
-);
+const {
+	checkServiceAccess,
+	checkServiceCreationAccess,
+	checkServicePermissionAndAccess,
+} = await import("@dokploy/server/services/permission");
 
 const ctx = {
 	user: { id: "user-1" },
@@ -158,6 +160,36 @@ describe("checkServicePermissionAndAccess", () => {
 				deployment: ["read"],
 			}),
 		).rejects.toThrow("You don't have access to this service");
+	});
+});
+
+describe("checkServiceCreationAccess", () => {
+	const environment = { projectId: "project-1", environmentId: "staging" };
+	const memberIn = (accessedEnvironments: string[]) => ({
+		...mockMemberData("member", [], ["project-1"]),
+		canCreateServices: true,
+		accessedEnvironments,
+	});
+
+	it("allows an environment the member can access", async () => {
+		memberToReturn = memberIn(["staging"]);
+		await expect(
+			checkServiceCreationAccess(ctx, environment),
+		).resolves.toBeUndefined();
+	});
+
+	it("rejects other environments of the same project", async () => {
+		memberToReturn = memberIn(["production"]);
+		await expect(checkServiceCreationAccess(ctx, environment)).rejects.toThrow(
+			"You don't have access to this environment",
+		);
+	});
+
+	it("lets owners create anywhere", async () => {
+		memberToReturn = mockMemberData("owner");
+		await expect(
+			checkServiceCreationAccess(ctx, environment),
+		).resolves.toBeUndefined();
 	});
 });
 

@@ -215,6 +215,7 @@ vi.mock("@dokploy/server/index", () => ({
 
 vi.mock("@dokploy/server/constants", () => ({
 	IS_CLOUD: false,
+	IS_DEMO: false,
 }));
 
 vi.mock("@dokploy/server/db", () => ({
@@ -234,6 +235,7 @@ vi.mock("@dokploy/server/services/permission", async (importOriginal) => ({
 	addNewService: permissionMocks.addNewService,
 	checkPermission: permissionMocks.checkPermission,
 	checkServiceAccess: permissionMocks.checkServiceAccess,
+	checkServiceCreationAccess: permissionMocks.checkServiceAccess,
 	checkServicePermissionAndAccess:
 		permissionMocks.checkServicePermissionAndAccess,
 	findMemberByUserId: permissionMocks.findMemberByUserId,

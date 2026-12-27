@@ -1,10 +1,14 @@
 import {
 	COMPONENTS_UPDATE_FAILED,
 	CONNECT_TOKEN_TTL_SECONDS,
+	checkAgentMetricsAccess,
+	checkServerConnection,
 	createConnectToken,
 	createSshKey,
 	defaultCommand,
 	deleteServer,
+	deployAgent,
+	findAgentSettings,
 	findCloudServerByServerId,
 	findCloudServerIds,
 	findPlanServersByUserId,
@@ -12,13 +16,15 @@ import {
 	findUserById,
 	generateSSHKey,
 	getAccessibleServerIds,
+	getAgentContainerMetrics,
+	getAgentHostMetrics,
+	getAgentLatestContainers,
+	getAgentSendError,
 	getAllContainerStats,
 	getContainerProcesses,
-	getDokployUrl,
 	getPostHogSessionId,
 	getPublicIpWithFallback,
 	getServicesByServerId,
-	getWebServerSettings,
 	hardenServer,
 	haveActiveServices,
 	IS_CLOUD,
@@ -26,14 +32,12 @@ import {
 	redactServers,
 	removeDeploymentsByServerId,
 	removeServerVectorAgent,
-	resolveServerMetricsConfigUpdate,
 	SERVER_HARDENING_FAILED,
 	SERVER_HARDENING_ITEMS,
 	serverAudit,
 	serverComponentsStatus,
 	serverSetup,
 	serverValidate,
-	setupMonitoring,
 	UPDATABLE_COMPONENTS,
 	updateServerById,
 	updateServerComponents,
@@ -50,14 +54,15 @@ import {
 	assertSshKeyAccess,
 	findSSHKeyById,
 } from "@dokploy/server/services/ssh-key";
-import { isRedactedSecretValue } from "@dokploy/server/utils/security/redaction";
+import {
+	isRedactedSecretValue,
+	redactSecretFields,
+} from "@dokploy/server/utils/security/redaction";
 import { assertServerDestinationAllowed } from "@dokploy/server/utils/servers/destination";
-import { fetchWithPublicEgress } from "@dokploy/server/utils/url/network";
 import { TRPCError } from "@trpc/server";
 import { observable } from "@trpc/server/observable";
 import { and, desc, eq, getTableColumns, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { updateServersBasedOnQuantity } from "@/pages/api/stripe/webhook";
 import {
 	createTRPCRouter,
 	protectedProcedure,
@@ -68,6 +73,7 @@ import { audit } from "@/server/api/utils/audit";
 import {
 	apiCreateServer,
 	apiFindOneServer,
+	apiFindServerAgentConfig,
 	apiGenerateConnectCommand,
 	apiRemoveServer,
 	apiUpdateServer,
@@ -84,6 +90,7 @@ import {
 	server,
 } from "@/server/db/schema";
 import { assertBuildsConcurrencyAllowed } from "@/server/queues/concurrency";
+import { updateServersBasedOnQuantity } from "@/server/routes/stripe/webhook";
 import {
 	canOwnerCreateMoreServers,
 	createServerWithSideEffects,
@@ -91,42 +98,6 @@ import {
 } from "@/server/utils/connect-server";
 import { applyDockerCleanupSchedule } from "@/server/utils/docker-cleanup";
 import { cancelScheduleJobsByOwner } from "@/server/utils/schedule-jobs";
-
-const getMetricsTarget = async (
-	input: { serverId?: string },
-	ctx: { session: Parameters<typeof getAccessibleServerIds>[0] },
-) => {
-	if (input.serverId) {
-		const accessibleIds = await getAccessibleServerIds(ctx.session);
-		if (!accessibleIds.has(input.serverId)) {
-			throw new TRPCError({
-				code: "UNAUTHORIZED",
-				message: "You are not authorized to access this server",
-			});
-		}
-
-		const currentServer = await findServerById(input.serverId);
-		if (currentServer.organizationId !== ctx.session.activeOrganizationId) {
-			throw new TRPCError({
-				code: "UNAUTHORIZED",
-				message: "You are not authorized to access this server",
-			});
-		}
-
-		return {
-			host: currentServer.ipAddress,
-			port: currentServer.metricsConfig?.server?.port,
-			token: currentServer.metricsConfig?.server?.token,
-		};
-	}
-
-	const settings = await getWebServerSettings();
-	return {
-		host: settings?.serverIp,
-		port: settings?.metricsConfig?.server?.port,
-		token: settings?.metricsConfig?.server?.token,
-	};
-};
 
 const assertServerAccess = async (
 	ctx: { session: Parameters<typeof getAccessibleServerIds>[0] },
@@ -179,52 +150,6 @@ const assertServerCloudDestinationAllowed = async (input: {
 	}
 };
 
-const buildMetricsRequest = ({
-	host,
-	port,
-	token,
-	dataPoints,
-}: {
-	host?: string | null;
-	port?: number | string | null;
-	token?: string | null;
-	dataPoints: string;
-}) => {
-	const normalizedHost = host?.trim();
-	const normalizedToken = token?.trim();
-	const normalizedPort = Number(port);
-
-	if (
-		!normalizedHost ||
-		!Number.isInteger(normalizedPort) ||
-		normalizedPort <= 0 ||
-		normalizedPort > 65535 ||
-		!normalizedToken
-	) {
-		throw new TRPCError({
-			code: "BAD_REQUEST",
-			message: "Monitoring metrics target is not configured",
-		});
-	}
-
-	const urlHost =
-		normalizedHost.includes(":") && !normalizedHost.startsWith("[")
-			? `[${normalizedHost}]`
-			: normalizedHost;
-	const url = new URL(`http://${urlHost}:${normalizedPort}/metrics`);
-	url.searchParams.append("limit", dataPoints);
-
-	return {
-		url,
-		token: normalizedToken,
-	};
-};
-
-const metricsFetchOptions = {
-	allowPrivateNetwork: true,
-	fieldName: "Monitoring metrics URL",
-} as const;
-
 // Users without server.read only get what the server pickers render
 const toServerOptions = async (
 	ctx: Parameters<typeof hasPermission>[0],
@@ -274,6 +199,7 @@ export const serverRouter = createTRPCRouter({
 					actor: ctx.user,
 					ownerId: ctx.user.ownerId,
 					sessionId: getPostHogSessionId(ctx.req.headers),
+					auditCtx: ctx,
 				});
 				return redactServer(project);
 			} catch (error) {
@@ -305,7 +231,6 @@ export const serverRouter = createTRPCRouter({
 			const keys = await generateSSHKey("ed25519");
 			const sshKey = await createSshKey({
 				name: input.name,
-				description: input.description,
 				privateKey: keys.privateKey,
 				publicKey: keys.publicKey,
 				organizationId,
@@ -432,10 +357,11 @@ export const serverRouter = createTRPCRouter({
 		}),
 	all: withPermission("server", "read").query(async ({ ctx }) => {
 		const accessibleIds = await getAccessibleServerIds(ctx.session);
+		const { agentConfig: _, ...serverColumns } = getTableColumns(server);
 
 		const result = await db
 			.select({
-				...getTableColumns(server),
+				...serverColumns,
 				totalSum: sql<number>`cast(count(${applications.applicationId}) + count(${compose.composeId}) + count(${redis.redisId}) + count(${mariadb.mariadbId}) + count(${mongo.mongoId}) + count(${mysql.mysqlId}) + count(${postgres.postgresId}) as integer)`,
 			})
 			.from(server)
@@ -479,6 +405,15 @@ export const serverRouter = createTRPCRouter({
 				orderBy: desc(server.createdAt),
 				where: eq(server.organizationId, ctx.session.activeOrganizationId),
 			});
+		}),
+	checkConnection: withPermission("server", "read")
+		.input(apiFindOneServer)
+		.query(async ({ input, ctx }) => {
+			const server = await findServerById(input.serverId);
+			if (server.organizationId !== ctx.session.activeOrganizationId) {
+				throw new TRPCError({ code: "UNAUTHORIZED" });
+			}
+			return checkServerConnection(input.serverId);
 		}),
 	count: protectedProcedure.query(async ({ ctx }) => {
 		const servers = await findPlanServersByUserId(ctx.user.id);
@@ -827,46 +762,32 @@ export const serverRouter = createTRPCRouter({
 					});
 				}
 
-				const metricsConfig = resolveServerMetricsConfigUpdate(
-					{
-						server: {
-							type: "Remote",
-							refreshRate: input.metricsConfig.server.refreshRate,
-							retentionDays: input.metricsConfig.server.retentionDays,
-							port: input.metricsConfig.server.port,
-							token: input.metricsConfig.server.token,
-							urlCallback: `${await getDokployUrl()}/api/trpc/notification.receiveNotification`,
-							cronJob: input.metricsConfig.server.cronJob,
-							thresholds: {
-								cpu: input.metricsConfig.server.thresholds.cpu,
-								memory: input.metricsConfig.server.thresholds.memory,
-							},
-						},
-						containers: {
-							refreshRate: input.metricsConfig.containers.refreshRate,
-							services: {
-								include: input.metricsConfig.containers.services.include || [],
-								exclude: input.metricsConfig.containers.services.exclude || [],
-							},
-						},
-					},
-					server.metricsConfig,
-				);
-
-				await updateServerById(input.serverId, {
-					metricsConfig,
-				});
-				const currentServer = await setupMonitoring(input.serverId);
+				await deployAgent(input.serverId, input.agentConfig);
 				await audit(ctx, {
 					action: "update",
 					resourceType: "server",
 					resourceId: input.serverId,
 					resourceName: server.name,
 				});
-				return currentServer;
+				return true;
 			} catch (error) {
 				throw error;
 			}
+		}),
+	getAgentSettings: withPermission("server", "create")
+		.input(apiFindServerAgentConfig)
+		.query(async ({ input, ctx }) => {
+			await assertServerAccess(ctx, input.serverId);
+			const server = await findServerById(input.serverId);
+			if (server.organizationId !== ctx.session.activeOrganizationId) {
+				throw new TRPCError({
+					code: "UNAUTHORIZED",
+					message: "You are not authorized to access this server",
+				});
+			}
+			return redactSecretFields(await findAgentSettings(input.serverId), [
+				"token",
+			]);
 		}),
 	remove: withPermission("server", "delete")
 		.use(requireSensitiveVerification)
@@ -1011,6 +932,13 @@ export const serverRouter = createTRPCRouter({
 			const updatedServer = await updateServerById(input.serverId, {
 				buildsConcurrency: input.buildsConcurrency,
 			});
+			await audit(ctx, {
+				action: "update",
+				resourceType: "server",
+				resourceId: currentServer.serverId,
+				resourceName: currentServer.name,
+				metadata: { buildsConcurrency: input.buildsConcurrency },
+			});
 			return redactServer(updatedServer);
 		}),
 	updateBuildTimeout: withPermission("server", "update")
@@ -1045,72 +973,49 @@ export const serverRouter = createTRPCRouter({
 			timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 		};
 	}),
-	getServerMetrics: withPermission("monitoring", "read")
+	getAgentMetrics: withPermission("monitoring", "read")
 		.input(
-			z
-				.object({
-					serverId: z.string().optional(),
-					dataPoints: z.string(),
-				})
-				.strict(),
+			z.object({
+				serverId: z.string().optional(),
+				range: z.enum(["1h", "12h", "24h", "7d", "30d"]),
+			}),
 		)
-		.query(async ({ ctx, input }) => {
-			const target = await getMetricsTarget(input, ctx);
-			const request = buildMetricsRequest({
-				...target,
-				dataPoints: input.dataPoints,
-			});
-
-			try {
-				const response = await fetchWithPublicEgress(
-					request.url.toString(),
-					{
-						headers: {
-							Authorization: `Bearer ${request.token}`,
-						},
-					},
-					metricsFetchOptions,
-				);
-				if (!response.ok) {
-					throw new Error(
-						`Error ${response.status}: ${response.statusText}. Ensure the container is running and this service is included in the monitoring configuration.`,
-					);
-				}
-
-				const data = await response.json();
-				if (!Array.isArray(data) || data.length === 0) {
-					throw new Error(
-						[
-							"No monitoring data available. This could be because:",
-							"",
-							"1. You don't have setup the monitoring service, you can do in web server section.",
-							"2. If you already have setup the monitoring service, wait a few minutes and refresh the page.",
-						].join("\n"),
-					);
-				}
-				return data as {
-					cpu: string;
-					cpuModel: string;
-					cpuCores: number;
-					cpuPhysicalCores: number;
-					cpuSpeed: number;
-					os: string;
-					distro: string;
-					kernel: string;
-					arch: string;
-					memUsed: string;
-					memUsedGB: string;
-					memTotal: string;
-					uptime: number;
-					diskUsed: string;
-					totalDisk: string;
-					networkIn: string;
-					networkOut: string;
-					timestamp: string;
-				}[];
-			} catch (error) {
-				throw error;
-			}
+		.query(async ({ input, ctx }) => {
+			const { serverId } = await checkAgentMetricsAccess(ctx, input);
+			return getAgentHostMetrics(serverId, input.range);
+		}),
+	getAgentLatestContainers: withPermission("monitoring", "read")
+		.input(z.object({ serverId: z.string().optional() }))
+		.query(async ({ input, ctx }) => {
+			const { serverId } = await checkAgentMetricsAccess(ctx, input);
+			return getAgentLatestContainers(serverId);
+		}),
+	getAgentSendError: withPermission("monitoring", "read")
+		.input(z.object({ serverId: z.string().optional() }))
+		.query(async ({ input, ctx }) => {
+			const { serverId } = await checkAgentMetricsAccess(ctx, input);
+			return getAgentSendError(serverId);
+		}),
+	getAgentContainerMetrics: withPermission("monitoring", "read")
+		.input(
+			z.object({
+				serverId: z.string().optional(),
+				serviceId: z.string().optional(),
+				appName: z.string().min(1),
+				range: z.enum(["1h", "12h", "24h", "7d", "30d"]),
+			}),
+		)
+		.query(async ({ input, ctx }) => {
+			const { serverId, serviceAppName } = await checkAgentMetricsAccess(
+				ctx,
+				input,
+			);
+			return getAgentContainerMetrics(
+				serverId,
+				input.appName,
+				input.range,
+				serviceAppName,
+			);
 		}),
 	getContainerResourceStats: withPermission("monitoring", "read").query(
 		async () => {

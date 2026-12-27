@@ -8,12 +8,14 @@ import { z } from "zod";
 
 const mocks = vi.hoisted(() => ({
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 	hasValidLicense: vi.fn(),
 }));
 
 vi.mock("@dokploy/server/lib/auth", async (importOriginal) => ({
 	...(await importOriginal<object>()),
 	validateRequest: mocks.validateRequest,
+	validateApiRequest: mocks.validateRequest,
 }));
 
 vi.mock(

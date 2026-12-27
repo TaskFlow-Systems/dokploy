@@ -4,6 +4,7 @@ import {
 } from "@dokploy/server/db/schema/utils";
 import { resolveServiceNetworks } from "@dokploy/server/services/network";
 import { findRegistryByIdWithCredentials } from "@dokploy/server/services/registry";
+import { calculateServiceResources } from "@dokploy/server/services/resource-limit-profile";
 import type { InferResultType } from "@dokploy/server/types/with";
 import type { CreateServiceOptions } from "dockerode";
 import { getRegistryTag } from "../cluster/upload";
@@ -13,7 +14,6 @@ import {
 	withNextForceUpdate,
 } from "../docker/swarm-service";
 import {
-	calculateResources,
 	generateBindMounts,
 	generateConfigContainer,
 	generateFileMounts,
@@ -57,6 +57,7 @@ const assertSafeBuildFields = (application: ApplicationNested) => {
 		buildPath: application.buildPath,
 		gitlabBuildPath: application.gitlabBuildPath,
 		giteaBuildPath: application.giteaBuildPath,
+		azureDevopsBuildPath: application.azureDevopsBuildPath,
 		bitbucketBuildPath: application.bitbucketBuildPath,
 		customGitBuildPath: application.customGitBuildPath,
 		dropBuildPath: application.dropBuildPath,
@@ -140,26 +141,9 @@ export const mechanizeDockerContainer = async (
 			? { withServiceMutation: optionsOrWrapper }
 			: optionsOrWrapper;
 	const application = await withResolvedVaultRefs(rawApplication);
-	const {
-		appName,
-		env,
-		mounts,
-		cpuLimit,
-		memoryLimit,
-		memoryReservation,
-		cpuReservation,
-		shmSize,
-		command,
-		args,
-		ports,
-	} = application;
+	const { appName, env, mounts, shmSize, command, args, ports } = application;
 
-	const resources = calculateResources({
-		memoryLimit,
-		memoryReservation,
-		cpuLimit,
-		cpuReservation,
-	});
+	const resources = await calculateServiceResources(application, "application");
 
 	const volumesMount = generateVolumeMounts(mounts);
 
@@ -187,8 +171,8 @@ export const mechanizeDockerContainer = async (
 	const filesMount = generateFileMounts(appName, application);
 	const envVariables = prepareEnvironmentVariables(
 		env,
-		application.environment.project.env,
-		application.environment.env,
+		application.environment?.project?.env,
+		application.environment?.env,
 	);
 
 	const image = options?.imageOverride || (await getImageName(application));
@@ -226,11 +210,12 @@ export const mechanizeDockerContainer = async (
 				Labels: {
 					...Labels,
 					...buildDokployLabels({
-						organizationId: application.environment.project.organizationId,
-						projectId: application.environment.projectId,
-						projectName: application.environment.project.name,
-						environmentId: application.environmentId,
-						environmentName: application.environment.name,
+						organizationId:
+							application.environment?.project?.organizationId ?? "",
+						projectId: application.environment?.projectId ?? "",
+						projectName: application.environment?.project?.name ?? "",
+						environmentId: application.environmentId ?? "",
+						environmentName: application.environment?.name ?? "",
 						applicationId: application.applicationId,
 						applicationName: application.name,
 					}),

@@ -67,6 +67,9 @@ vi.mock("@dokploy/server/db", () => {
 				member: {
 					findMany: vi.fn().mockResolvedValue([]),
 				},
+				webServerSettings: {
+					findFirst: vi.fn().mockResolvedValue({ buildTimeoutMinutes: 60 }),
+				},
 			},
 		},
 	};
@@ -88,6 +91,7 @@ vi.mock("@dokploy/server/services/admin", () => ({
 }));
 
 vi.mock("@dokploy/server/services/deployment", () => ({
+	appendDeploymentLog: vi.fn(),
 	createDeployment: vi.fn(),
 	updateDeploymentStatus: vi.fn(),
 	updateDeployment: vi.fn(),

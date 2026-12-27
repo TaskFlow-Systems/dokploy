@@ -7,7 +7,8 @@
  * need to use are documented accordingly near the end.
  */
 
-import { IS_CLOUD } from "@dokploy/server/constants";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { IS_CLOUD, IS_DEMO } from "@dokploy/server/constants";
 // import { getServerAuthSession } from "@/server/auth";
 import { db } from "@dokploy/server/db";
 import type { statements } from "@dokploy/server/lib/access-control";
@@ -15,39 +16,68 @@ import {
 	emitAuditEvent,
 	isAuditStreamEnabled,
 	redactAuditValue,
+	redactResponseSecrets,
+	redactUnreadableEnv,
 	requestAuditFields,
 } from "@dokploy/server/lib/audit-stream";
-import { validateRequest } from "@dokploy/server/lib/auth";
+import { validateApiRequest } from "@dokploy/server/lib/auth";
 import { isInstanceOwner } from "@dokploy/server/services/admin";
+import {
+	type RestrictedApiKey,
+	runWithApiKey,
+} from "@dokploy/server/services/api-key-access";
 import { resetKnownSecretMatcherCache } from "@dokploy/server/services/known-secrets";
 import {
 	checkPermission,
 	resolvePermissions,
 } from "@dokploy/server/services/permission";
+import { takeAuditSnapshot } from "@dokploy/server/services/proprietary/audit-changes";
 import { hasValidLicense } from "@dokploy/server/services/proprietary/license-key";
 import {
 	isSensitiveActionAllowed,
 	SENSITIVE_VERIFICATION_REQUIRED,
 } from "@dokploy/server/services/sensitive-action";
+import {
+	getSignInBlockForOrg,
+	type SignInBlock,
+	type SignInSessionInfo,
+} from "@dokploy/server/services/sign-in-requirement";
 import type { OpenApiMeta } from "@dokploy/trpc-openapi";
 import { initTRPC, TRPCError } from "@trpc/server";
-import type { CreateNextContextOptions } from "@trpc/server/adapters/next";
 import type { Session, User } from "better-auth";
 import { nanoid } from "nanoid";
 import superjson from "superjson";
 import { ZodError } from "zod";
+import { DEMO_HIDDEN_MESSAGE, DEMO_READ_ONLY_MESSAGE } from "@/lib/demo";
 import {
 	assertNoRedactedTextInInput,
 	assertProcedureAllowedForApiKey,
 	scrubApiKeyError,
 	scrubApiKeyResult,
 } from "@/server/api/utils/api-key-output-guard";
-import { isApiKeySession } from "@/server/api/utils/api-key-session";
+import {
+	isApiKeySession,
+	isGuardedNonBrowserSession,
+	isOAuthSession,
+} from "@/server/api/utils/api-key-session";
 import { hasPlanAccess } from "@/server/utils/billing";
 import { shouldAuditProcedure } from "./utils/audit";
+import { auditDeniedProcedure } from "./utils/audit-denied";
+import {
+	hideServerDetails,
+	isHiddenInDemo,
+	maskContainerEnv,
+	maskToken,
+} from "./utils/demo-privacy";
+import { isAllowedForOAuthClient } from "./utils/oauth-access";
 
 type Resource = keyof typeof statements;
 type ActionOf<R extends Resource> = (typeof statements)[R][number];
+
+interface CreateHTTPContextOptions {
+	req: IncomingMessage;
+	res: ServerResponse;
+}
 
 /**
  * 1. CONTEXT
@@ -70,12 +100,16 @@ interface CreateContextOptions {
 		| (Session & {
 				activeOrganizationId: string;
 				impersonatedBy?: string;
-				authMethod?: "session" | "api-key";
+				authMethod?: string | null;
+				authProviderId?: string | null;
 				apiKeyId?: string;
+				signInBlock?: SignInBlock;
+				restrictedApiKey?: RestrictedApiKey;
+				oauthClientId?: string;
 		  })
 		| null;
-	req: CreateNextContextOptions["req"];
-	res: CreateNextContextOptions["res"];
+	req: IncomingMessage;
+	res: ServerResponse;
 }
 
 /**
@@ -83,7 +117,7 @@ interface CreateContextOptions {
  * it from here.
  *
  * Examples of things you may need it for:
- * - testing, so we don't have to mock Next.js' req/res
+ * - testing, so we don't have to mock HTTP req/res
  * - tRPC's `createSSGHelpers`, where we don't have req/res
  *
  * @see https://create.t3.gg/en/usage/trpc#-serverapitrpcts
@@ -104,11 +138,11 @@ const createInnerTRPCContext = (opts: CreateContextOptions) => {
  *
  * @see https://trpc.io/docs/context
  */
-export const createTRPCContext = async (opts: CreateNextContextOptions) => {
+export const createTRPCContext = async (opts: CreateHTTPContextOptions) => {
 	const { req, res } = opts;
 
 	// Get from the request
-	const { session, user } = await validateRequest(req);
+	const { session, user } = await validateApiRequest(req);
 
 	return createInnerTRPCContext({
 		req,
@@ -193,23 +227,57 @@ const t = initTRPC
  */
 export const createTRPCRouter = t.router;
 
-// An API key is the channel scripts and AI agents use, so nothing it receives
-// may contain a secret value, whatever role the key's owner has.
+const DEMO_ALLOWED_MUTATIONS = new Set(["settings.getUpdateData"]);
+
+const readOnlyDemoProcedure = t.procedure.use(
+	async ({ path, type, getRawInput, next }) => {
+		if (!IS_DEMO) return next();
+		if (type !== "query" && !DEMO_ALLOWED_MUTATIONS.has(path)) {
+			throw new TRPCError({
+				code: "FORBIDDEN",
+				message: DEMO_READ_ONLY_MESSAGE,
+			});
+		}
+		if (isHiddenInDemo(path, await getRawInput())) {
+			throw new TRPCError({
+				code: "FORBIDDEN",
+				message: DEMO_HIDDEN_MESSAGE,
+			});
+		}
+		const result = await next();
+		if (!result.ok) {
+			result.error.message = await hideServerDetails(result.error.message);
+			return result;
+		}
+		return {
+			...result,
+			data: await hideServerDetails(
+				maskContainerEnv(path, maskToken(path, result.data)),
+			),
+		};
+	},
+);
+
+// Non-browser channels (API keys, OAuth Bearer tokens, or any session without
+// a verified browser cookie session) are used by scripts and AI agents, so
+// nothing they receive may contain a secret value, whatever role the owner has.
 const apiKeyOutputGuard = t.middleware(
 	async ({ ctx, path, type, getRawInput, next }) => {
-		const viaApiKey = isApiKeySession(ctx.session);
-		if (viaApiKey) {
+		const nonBrowserSession = isGuardedNonBrowserSession(ctx.session);
+		const delegatedSession =
+			isApiKeySession(ctx.session) || isOAuthSession(ctx.session);
+		if (nonBrowserSession) {
 			assertProcedureAllowedForApiKey(path);
-			if (type === "mutation") {
-				assertNoRedactedTextInInput(path, await getRawInput());
-			}
+		}
+		if (delegatedSession && type === "mutation") {
+			assertNoRedactedTextInInput(path, await getRawInput());
 		}
 		const result = await next();
 		// Any write may have stored a new secret, whoever made it.
 		if (type === "mutation") {
 			resetKnownSecretMatcherCache();
 		}
-		if (!viaApiKey) {
+		if (!delegatedSession) {
 			return result;
 		}
 		if (result.ok) {
@@ -219,15 +287,45 @@ const apiKeyOutputGuard = t.middleware(
 	},
 );
 
-// Outermost, so a call the API-key guard refuses is audited too.
-const auditedProcedure = t.procedure
+// Outermost (after demo guard), so a call the API-key guard refuses is audited too.
+const auditedProcedure = readOnlyDemoProcedure
 	.use(async ({ ctx, path, type, getRawInput, next }) => {
-		if (!isAuditStreamEnabled()) return next();
 		const auditRequestId = nanoid();
 		const startedAt = Date.now();
-		const result = await next({ ctx: { auditRequestId } });
+		const auditSnapshot =
+			ctx.user && type === "mutation"
+				? await takeAuditSnapshot(path, getRawInput, {
+						userId: ctx.user.id,
+						organizationId: ctx.session?.activeOrganizationId ?? "",
+					})
+				: undefined;
+		const result = await next({
+			ctx: { auditRequestId, auditPath: path, auditSnapshot },
+		});
 		const errorCode = result.ok ? undefined : result.error.code;
-		if (shouldAuditProcedure(path, type, errorCode)) {
+
+		if (
+			!result.ok &&
+			type === "mutation" &&
+			(errorCode === "FORBIDDEN" || errorCode === "UNAUTHORIZED") &&
+			result.error.message !== SENSITIVE_VERIFICATION_REQUIRED &&
+			ctx.user &&
+			ctx.session?.activeOrganizationId
+		) {
+			await auditDeniedProcedure(
+				{
+					user: ctx.user,
+					session: ctx.session,
+					req: ctx.req,
+					auditRequestId,
+					auditSnapshot,
+				},
+				path,
+				result.error.message,
+			);
+		}
+
+		if (isAuditStreamEnabled() && shouldAuditProcedure(path, type, errorCode)) {
 			// The procedure already ran; a logging failure must not turn it into a 500.
 			try {
 				const input = await getRawInput().catch(() => undefined);
@@ -250,6 +348,89 @@ const auditedProcedure = t.procedure
 	})
 	.use(apiKeyOutputGuard);
 
+const delegatedAccessProcedure = auditedProcedure.use(({ ctx, path, next }) => {
+	if (ctx.session?.oauthClientId && !isAllowedForOAuthClient(path)) {
+		throw new TRPCError({
+			code: "FORBIDDEN",
+			message: "This action is not available to connected apps",
+		});
+	}
+	return next();
+});
+
+// These act on the user or the organization itself, beyond what permissions cover.
+const ROUTERS_CLOSED_TO_RESTRICTED_API_KEYS = [
+	"user.",
+	"organization.",
+	"ownershipTransfer.",
+	"sensitiveAction.",
+	"licenseKey.",
+	"stripe.",
+	"cloudServer.",
+	"mcp.",
+];
+
+const PATHS_OPEN_TO_RESTRICTED_API_KEYS = new Set([
+	"user.session",
+	"user.getPermissions",
+	"organization.active",
+]);
+
+// They return a file as plain text, where secrets can't be told apart.
+const PATHS_CLOSED_TO_READ_ONLY_API_KEYS = new Set([
+	"patch.readRepoFile",
+	"mounts.readFileContent",
+]);
+
+const restrictedApiKeyProcedure = delegatedAccessProcedure.use(
+	async ({ ctx, path, type, next }) => {
+		const apiKey = ctx.session?.restrictedApiKey;
+		if (!apiKey) return next();
+
+		if (
+			!PATHS_OPEN_TO_RESTRICTED_API_KEYS.has(path) &&
+			ROUTERS_CLOSED_TO_RESTRICTED_API_KEYS.some((router) =>
+				path.startsWith(router),
+			)
+		) {
+			throw new TRPCError({
+				code: "FORBIDDEN",
+				message: "This action requires an API key with full access",
+			});
+		}
+
+		const isReadOnly = apiKey.access.type === "readOnly";
+		if (
+			isReadOnly &&
+			(type !== "query" || PATHS_CLOSED_TO_READ_ONLY_API_KEYS.has(path))
+		) {
+			throw new TRPCError({
+				code: "FORBIDDEN",
+				message: "This action is not available to read-only API keys",
+			});
+		}
+
+		return runWithApiKey(apiKey, async () => {
+			const result = await next();
+			if (!result.ok) return result;
+			if (isReadOnly) {
+				return { ...result, data: redactResponseSecrets(result.data) };
+			}
+			const permissions = await resolvePermissions({
+				user: { id: apiKey.member.userId },
+				session: { activeOrganizationId: apiKey.member.organizationId },
+			});
+			return {
+				...result,
+				data: redactUnreadableEnv(
+					result.data,
+					(permission) => permissions[permission].read,
+				),
+			};
+		});
+	},
+);
+
 const ROUTERS_WITHOUT_PLAN = ["stripe.", "cloudServer.", "sensitiveAction."];
 
 const PATHS_WITHOUT_PLAN = new Set([
@@ -263,6 +444,7 @@ const PATHS_WITHOUT_PLAN = new Set([
 	"user.listSessions",
 	"user.revokeSession",
 	"user.listPasskeys",
+	"user.signInRequirementStatus",
 	"user.requestAccountDeletionCode",
 	"user.deleteAccount",
 	"organization.all",
@@ -282,26 +464,54 @@ const PATHS_WITHOUT_PLAN = new Set([
 	"server.withSSHKey",
 ]);
 
-const planProcedure = auditedProcedure.use(async ({ ctx, path, next }) => {
-	if (
-		!IS_CLOUD ||
-		!ctx.user?.ownerId ||
-		!ctx.session?.activeOrganizationId ||
-		PATHS_WITHOUT_PLAN.has(path) ||
-		ROUTERS_WITHOUT_PLAN.some((router) => path.startsWith(router))
-	) {
+// What the sign-in requirement page needs to let a blocked member set up 2FA, register a passkey or switch organization.
+const PATHS_ALLOWED_WHEN_SIGN_IN_BLOCKED = new Set([
+	"user.get",
+	"user.getPermissions",
+	"user.listPasskeys",
+	"user.signInRequirementStatus",
+	"organization.all",
+	"organization.active",
+	"organization.setDefault",
+]);
+
+const signInRequirementProcedure = restrictedApiKeyProcedure.use(
+	({ ctx, path, next }) => {
+		const block = ctx.session?.signInBlock;
+		if (
+			!block ||
+			PATHS_ALLOWED_WHEN_SIGN_IN_BLOCKED.has(path) ||
+			path.startsWith("sensitiveAction.")
+		) {
+			return next();
+		}
+		throw new TRPCError({ code: "FORBIDDEN", message: block });
+	},
+);
+
+const planProcedure = signInRequirementProcedure.use(
+	async ({ ctx, path, type, next }) => {
+		if (
+			!IS_CLOUD ||
+			!ctx.user?.ownerId ||
+			!ctx.session?.activeOrganizationId ||
+			PATHS_WITHOUT_PLAN.has(path) ||
+			ROUTERS_WITHOUT_PLAN.some((router) => path.startsWith(router))
+		) {
+			return next();
+		}
+		if (
+			!(await hasPlanAccess(ctx.user.ownerId, ctx.session.activeOrganizationId))
+		) {
+			if (type === "query") return next();
+			throw new TRPCError({
+				code: "FORBIDDEN",
+				message: "Subscribe to a plan in Settings → Billing to use Dokploy",
+			});
+		}
 		return next();
-	}
-	if (
-		!(await hasPlanAccess(ctx.user.ownerId, ctx.session.activeOrganizationId))
-	) {
-		throw new TRPCError({
-			code: "FORBIDDEN",
-			message: "Subscribe to a plan in Settings → Billing to use Dokploy",
-		});
-	}
-	return next();
-});
+	},
+);
 
 /**
  * Public (unauthenticated) procedure
@@ -310,7 +520,7 @@ const planProcedure = auditedProcedure.use(async ({ ctx, path, next }) => {
  * guarantee that a user querying is authorized, but you can still access user session data if they
  * are logged in.
  */
-export const publicProcedure = auditedProcedure;
+export const publicProcedure = restrictedApiKeyProcedure;
 
 /**
  * Protected (authenticated) procedure
@@ -427,7 +637,7 @@ export const selfHostedProcedure = protectedProcedure.use(({ next }) => {
 
 export const instanceOwnerProcedure = selfHostedProcedure.use(
 	async ({ ctx, next }) => {
-		if (!(await isInstanceOwner(ctx.user.id))) {
+		if (ctx.session.restrictedApiKey || !(await isInstanceOwner(ctx.user.id))) {
 			throw new TRPCError({
 				code: "FORBIDDEN",
 				message: "Only the instance owner can do this",
@@ -437,12 +647,50 @@ export const instanceOwnerProcedure = selfHostedProcedure.use(
 	},
 );
 
+// For procedures that act on an organization taken from the input instead of the active one.
+export const assertSignInRequirementForOrganization = async (
+	ctx: {
+		user: { id: string; twoFactorEnabled?: boolean | null };
+		session: SignInSessionInfo & {
+			activeOrganizationId: string;
+			authMethod?: string | null;
+			apiKeyId?: string | null;
+		};
+		req?: { headers?: Record<string, string | string[] | undefined> };
+	},
+	organizationId: string,
+) => {
+	const isApiKeyRequest =
+		isApiKeySession(ctx.session) || !!ctx.req?.headers?.["x-api-key"];
+	const block = await getSignInBlockForOrg({
+		organizationId,
+		user: ctx.user,
+		session: ctx.session,
+		// An API key is bound to one organization; it must not unlock another.
+		isApiKeyRequest:
+			isApiKeyRequest && organizationId === ctx.session.activeOrganizationId,
+	});
+	// Not the bare code: the client redirects on the code, which is only right for the active organization.
+	if (block) {
+		throw new TRPCError({
+			code: "FORBIDDEN",
+			message:
+				block === "PASSKEY_REQUIRED"
+					? "That organization requires signing in with a passkey. Switch to it to continue."
+					: "That organization requires two-factor authentication. Switch to it to set it up.",
+		});
+	}
+};
+
 export const requireSensitiveVerification = t.middleware(
 	async ({ ctx, next }) => {
 		const allowed = await isSensitiveActionAllowed({
 			sessionId: ctx.session?.id,
-			// Decided by the session validateRequest built, as the API-key guard does.
+			// Decided by the session validateApiRequest built, as the API-key guard does.
 			isApiKeyRequest: isApiKeySession(ctx.session),
+			oauthOrganizationId: ctx.session?.oauthClientId
+				? ctx.session.activeOrganizationId
+				: undefined,
 		});
 		if (!allowed) {
 			throw new TRPCError({

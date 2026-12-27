@@ -1,4 +1,5 @@
 import {
+	assertResourceLimitsWrite,
 	checkPortInUse,
 	createMariadb,
 	createMount,
@@ -28,6 +29,7 @@ import {
 	assertNoTraefikLabels,
 	checkEnvironmentAccess,
 	checkServiceAccess,
+	checkServiceCreationAccess,
 	checkServicePermissionAndAccess,
 	findMemberByUserId,
 } from "@dokploy/server/services/permission";
@@ -86,7 +88,7 @@ export const mariadbRouter = createTRPCRouter({
 				);
 				const project = environment.project;
 
-				await checkServiceAccess(ctx, project.projectId, "create");
+				await checkServiceCreationAccess(ctx, environment);
 
 				const webServerSettings = await getWebServerSettings();
 				if (
@@ -433,6 +435,7 @@ export const mariadbRouter = createTRPCRouter({
 				findMariadbById(mariadbId),
 			);
 			const currentMariadb = await findMariadbById(mariadbId);
+			await assertResourceLimitsWrite(ctx, "mariadb", currentMariadb, rest);
 			const service = await updateMariadbById(
 				mariadbId,
 				preserveSecretPlaceholderFields(rest, currentMariadb, [

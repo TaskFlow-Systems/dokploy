@@ -32,6 +32,9 @@ vi.mock("@/utils/api", () => ({
 					data: { officialVersion: "v0.31.8", forkVersion: "Fork_local" },
 				}),
 			},
+			isCloud: {
+				useQuery: () => ({ data: false }),
+			},
 			getStartupStatus: {
 				useQuery: () => ({ data: uiMocks.startupStatus }),
 			},
@@ -66,6 +69,27 @@ vi.mock(
 vi.mock("@/components/dashboard/settings/web-server/update-server", () => ({
 	UpdateServer: () => null,
 }));
+vi.mock(
+	"@/components/dashboard/settings/servers/actions/build-timeout",
+	() => ({
+		BuildTimeout: () => null,
+	}),
+);
+vi.mock(
+	"@/components/dashboard/settings/servers/actions/server-components-update",
+	() => ({
+		ServerComponentsUpdate: () => null,
+	}),
+);
+vi.mock(
+	"@/components/dashboard/settings/servers/actions/harden-server",
+	() => ({
+		HardenServer: () => null,
+	}),
+);
+vi.mock("@/components/dashboard/settings/web-server/panel-host-stack", () => ({
+	PanelHostStack: () => null,
+}));
 
 import { encryptedText } from "@dokploy/server/db/schema/utils";
 import { HARDCODED_LEGACY_SECRET } from "@dokploy/server/lib/auth-secret";
@@ -96,6 +120,7 @@ const EXPECTED_ENCRYPTED_COLUMNS = [
 	"application.previewBuildSecrets",
 	"application.previewEnv",
 	"application.webhookSecret",
+	"azure_devops.personalAccessToken",
 	"compose.env",
 	"compose.webhookSecret",
 	"custom.endpoint",
@@ -189,13 +214,13 @@ const createMockDatabase = (
 };
 
 describe("getEncryptedColumns", () => {
-	it("discovers all 38 encryptedText columns across 28 tables in Drizzle schema", () => {
+	it("discovers all 39 encryptedText columns across 29 tables in Drizzle schema", () => {
 		const columns = getEncryptedColumns();
 		const fullNames = columns.map((c) => `${c.tableName}.${c.columnName}`);
 		const uniqueTables = new Set(columns.map((c) => c.tableName));
 
-		expect(columns).toHaveLength(38);
-		expect(uniqueTables.size).toBe(28);
+		expect(columns).toHaveLength(39);
+		expect(uniqueTables.size).toBe(29);
 		expect(fullNames).toEqual(EXPECTED_ENCRYPTED_COLUMNS);
 	});
 
@@ -281,7 +306,7 @@ describe("runEncryptionCheck", () => {
 			"SET LOCAL lock_timeout = '2s'",
 			"SET LOCAL statement_timeout = '5s'",
 		]);
-		expect(queries).toHaveLength(38);
+		expect(queries).toHaveLength(39);
 		for (const q of queries) {
 			expect(q.whereSql).toContain("LIKE $1");
 			expect(q.whereParams).toEqual(["enc:v1:%"]);
@@ -289,7 +314,7 @@ describe("runEncryptionCheck", () => {
 		}
 
 		expect(summary).toEqual({
-			checkedColumns: 38,
+			checkedColumns: 39,
 			unreadable: [
 				{ table: "application", column: "env", count: 2 },
 				{ table: "ssh-key", column: "privateKey", count: 1 },
@@ -321,12 +346,12 @@ describe("runEncryptionCheck", () => {
 
 		const summary = await runEncryptionCheck(dbMock);
 
-		expect(summary.checkedColumns).toBe(38);
+		expect(summary.checkedColumns).toBe(39);
 		expect(summary.unreadable).toEqual([]);
 		expect(summary.fallbackKeyCount).toBe(0);
 		expect(warnSpy).not.toHaveBeenCalled();
 		expect(logSpy).toHaveBeenCalledWith(
-			expect.stringContaining("Checked 38 encrypted columns"),
+			expect.stringContaining("Checked 39 encrypted columns"),
 		);
 	});
 
@@ -437,6 +462,6 @@ describe("WebServer unified startup banner", () => {
 		expect(html).toContain("application.env");
 		expect(html).toContain("ssh-key.privateKey");
 		// Single unified AlertBlock wrapper
-		expect(html.match(/bg-orange-50/g)).toHaveLength(1);
+		expect(html.match(/text-yellow-600/g)).toHaveLength(1);
 	});
 });

@@ -7,6 +7,7 @@ import {
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
 	getRcloneS3Destination,
+	getS3CredentialsOptions,
 } from "../backups/utils";
 import { execAsync, execAsyncRemote } from "../process/execAsync";
 import { formatRestoreError } from "./failure";
@@ -34,10 +35,14 @@ export const restoreMySqlBackup = async (
 			);
 		}
 		const safeDestination = await assertRcloneS3DestinationAllowed(destination);
+		const s3Options = await getS3CredentialsOptions(serverId, safeDestination);
 		const backupPath = getRcloneS3Destination(safeDestination, objectPath);
-		const rcloneCatCommand = buildRcloneS3Command("cat", safeDestination, [
-			backupPath,
-		]);
+		const rcloneCatCommand = buildRcloneS3Command(
+			"cat",
+			safeDestination,
+			[backupPath],
+			s3Options,
+		);
 		const rcloneCommand = encrypted
 			? rcloneCatCommand
 			: `${rcloneCatCommand} | gunzip`;
@@ -70,7 +75,10 @@ export const restoreMySqlBackup = async (
 				encrypted ? { input: ageSecretKey } : undefined,
 			);
 		} else {
-			await execAsync(command, encrypted ? { input: ageSecretKey } : undefined);
+			await execAsync(command, {
+				shell: "/bin/bash",
+				...(encrypted ? { input: ageSecretKey } : {}),
+			});
 		}
 
 		emit("Restore completed successfully!");

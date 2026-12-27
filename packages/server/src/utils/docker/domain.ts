@@ -12,11 +12,9 @@ import {
 	normalizeRelativeFilePath,
 	quoteShellArg,
 } from "../filesystem/safe-path";
-import {
-	buildSecretFileWriteCommand,
-	writeSecretFileSync,
-} from "../filesystem/secret-file";
-import { execAsyncRemote } from "../process/execAsync";
+import { writeSecretFileSync } from "../filesystem/secret-file";
+import { execAsyncRemote, writeFileRemote } from "../process/execAsync";
+import { cloneAzureDevopsRepository } from "../providers/azure-devops";
 import { cloneBitbucketRepository } from "../providers/bitbucket";
 import { cloneGitRepository } from "../providers/git";
 import { cloneGiteaRepository } from "../providers/gitea";
@@ -48,6 +46,8 @@ export const cloneCompose = async (compose: Compose) => {
 		command += await cloneGitRepository(entity);
 	} else if (compose.sourceType === "gitea") {
 		command += await cloneGiteaRepository(entity);
+	} else if (compose.sourceType === "azure-devops") {
+		command += await cloneAzureDevopsRepository(entity);
 	} else if (compose.sourceType === "raw") {
 		command += getCreateComposeFileCommand(compose);
 	}
@@ -141,7 +141,15 @@ exit 1;
 		}
 
 		const composeString = stringify(composeConverted, { lineWidth: 1000 });
-		return `${buildSecretFileWriteCommand(path, composeString)};`;
+		// Written here rather than inlined in the deploy script: the script runs as a
+		// single `sh -c` argument, which Linux caps at 128 KiB, and resolved merge keys
+		// can push a compose file far past that (#5941).
+		if (compose.serverId) {
+			await writeFileRemote(compose.serverId, path, composeString);
+		} else {
+			writeSecretFileSync(path, composeString);
+		}
+		return "";
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		// The error message embeds user-controlled fields (e.g. serviceName) and is

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
 	applyWSSHandler: vi.fn(),
 	resolveTrustedOriginsForAuthRequest: vi.fn(),
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 vi.mock("@dokploy/server", () => ({
@@ -15,10 +16,12 @@ vi.mock("@dokploy/server", () => ({
 	resolveTrustedOriginsForAuthRequest:
 		mocks.resolveTrustedOriginsForAuthRequest,
 	validateRequest: mocks.validateRequest,
+	validateApiRequest: mocks.validateRequest,
 }));
 
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: mocks.validateRequest,
+	validateApiRequest: mocks.validateRequest,
 }));
 
 vi.mock("@dokploy/server/services/permission", () => ({
@@ -58,9 +61,6 @@ const { setupDockerContainerTerminalWebSocketServer } = await import(
 );
 const { setupDockerContainerLogsWebSocketServer } = await import(
 	"../../server/wss/docker-container-logs"
-);
-const { setupDockerStatsMonitoringSocketServer } = await import(
-	"../../server/wss/docker-stats"
 );
 const { setupDeploymentLogsWebSocketServer } = await import(
 	"../../server/wss/listen-deployment"
@@ -215,11 +215,6 @@ const handlers = [
 		"docker container logs",
 		setupDockerContainerLogsWebSocketServer,
 		"/docker-container-logs?containerId=abc123def456",
-	],
-	[
-		"docker stats",
-		setupDockerStatsMonitoringSocketServer,
-		"/listen-docker-stats-monitoring?appName=app",
 	],
 	[
 		"deployment logs",

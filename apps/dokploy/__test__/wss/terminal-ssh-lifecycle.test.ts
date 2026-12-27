@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 	findServerById: vi.fn(),
 	resolveServerDestinationHost: vi.fn(),
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 // The test opens the channels itself, through the callbacks the handlers pass.
@@ -50,6 +51,7 @@ vi.mock("@dokploy/server", () => ({
 	findServerById: mocks.findServerById,
 	resolveTrustedOriginsForAuthRequest: vi.fn(async () => []),
 	validateRequest: mocks.validateRequest,
+	validateApiRequest: mocks.validateRequest,
 }));
 vi.mock("@dokploy/server/utils/servers/destination", () => ({
 	resolveServerDestinationHost: mocks.resolveServerDestinationHost,

@@ -2,7 +2,10 @@ import { Readable } from "node:stream";
 import type { EnginePullEvent } from "@dokploy/server/utils/docker/pull-progress";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@dokploy/server/constants", () => ({ docker: {} }));
+vi.mock("@dokploy/server/constants", () => ({
+	IS_DEMO: false,
+	docker: {},
+}));
 
 const { pullImageThroughEngine } = await import(
 	"@dokploy/server/utils/docker/engine-pull"

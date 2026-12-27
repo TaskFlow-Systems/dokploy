@@ -1,4 +1,4 @@
-import * as ssh2 from "ssh2";
+import ssh2 from "ssh2";
 
 const MAX_ATTEMPTS = 10;
 

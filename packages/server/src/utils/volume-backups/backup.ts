@@ -15,6 +15,7 @@ import {
 	buildRcloneS3Command,
 	getBackupTimestamp,
 	getRcloneS3Destination,
+	getS3CredentialsOptions,
 	normalizeS3Path,
 } from "../backups/utils";
 import { quoteShellArgs } from "../shell";
@@ -138,10 +139,13 @@ export const backupVolume = async (
 	`;
 
 	const safeDestination = await assertRcloneS3DestinationAllowed(destination);
-	const rcloneCommand = buildRcloneS3Command("copyto", safeDestination, [
-		archivePath,
-		getRcloneS3Destination(safeDestination, bucketDestination),
-	]);
+	const s3Options = await getS3CredentialsOptions(serverId, safeDestination);
+	const rcloneCommand = buildRcloneS3Command(
+		"copyto",
+		safeDestination,
+		[archivePath, getRcloneS3Destination(safeDestination, bucketDestination)],
+		s3Options,
+	);
 
 	// GNU tar exits 1 when a file changes while being read, which is expected on a live volume
 	const tarStep = isEncrypted

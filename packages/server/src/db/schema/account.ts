@@ -3,11 +3,13 @@ import {
 	boolean,
 	index,
 	integer,
+	jsonb,
 	pgTable,
 	text,
 	timestamp,
 } from "drizzle-orm/pg-core";
 import { nanoid } from "nanoid";
+import type { ApiKeyAccess } from "../../lib/api-key-access";
 import { network } from "./network";
 import { projects } from "./project";
 import { server } from "./server";
@@ -33,12 +35,17 @@ export const account = pgTable("account", {
 	refreshTokenExpiresAt: timestamp("refresh_token_expires_at"),
 	scope: text("scope"),
 	password: text("password"),
+	// legacy-v032-drop-in-pr2c
 	is2FAEnabled: boolean("is2FAEnabled").notNull().default(false),
 	createdAt: timestamp("created_at").notNull(),
 	updatedAt: timestamp("updated_at").notNull(),
+	// legacy-v032-drop-in-pr2c
 	resetPasswordToken: text("resetPasswordToken"),
+	// legacy-v032-drop-in-pr2c
 	resetPasswordExpiresAt: text("resetPasswordExpiresAt"),
+	// legacy-v032-drop-in-pr2c
 	confirmationToken: text("confirmationToken"),
+	// legacy-v032-drop-in-pr2c
 	confirmationExpiresAt: text("confirmationExpiresAt"),
 });
 
@@ -73,6 +80,11 @@ export const organization = pgTable("organization", {
 	)
 		.notNull()
 		.default(false),
+	signInRequirement: text("sign_in_requirement", {
+		enum: ["none", "two_factor", "passkey"],
+	})
+		.notNull()
+		.default("none"),
 	ownerId: text("owner_id")
 		.notNull()
 		.references(() => user.id, { onDelete: "cascade" }),
@@ -287,6 +299,7 @@ export const apikey = pgTable("apikey", {
 	updatedAt: timestamp("updated_at").notNull(),
 	permissions: text("permissions"),
 	metadata: text("metadata"),
+	access: jsonb("access").$type<ApiKeyAccess>(),
 });
 
 export const apikeyRelations = relations(apikey, ({ one }) => ({

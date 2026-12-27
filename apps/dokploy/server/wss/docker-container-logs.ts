@@ -1,16 +1,19 @@
 import type http from "node:http";
 import { findServerById, IS_CLOUD, validateRequest } from "@dokploy/server";
+import { IS_DEMO } from "@dokploy/server/constants";
 import { assertDecrypted } from "@dokploy/server/lib/encryption";
+import { SSH_KEEPALIVE } from "@dokploy/server/utils/process/ssh-keepalive";
 import { resolveServerDestinationHost } from "@dokploy/server/utils/servers/destination";
 import { Client } from "ssh2";
 import { WebSocketServer } from "ws";
+import { hideServerDetailsInSocket } from "@/server/api/utils/demo-privacy";
 import { rejectApiKeySession } from "./api-key";
 import { canAccessDockerOverWss } from "./authorize";
 import { onWebSocketConnection, readUpgradePathname } from "./connection";
 import { containerBelongsToService } from "./container-ownership";
 import { canAccessDockerLogsWebSocket } from "./docker-permission";
 import { verifyWebSocketOrigin } from "./origin";
-import { hasPlanOverWss } from "./plan";
+import { hasPlanOverWss, isSignInBlockedOverWss } from "./plan";
 import { spawnPty } from "./pty";
 import {
 	auditWssConnection,
@@ -32,10 +35,6 @@ export const setupDockerContainerLogsWebSocketServer = (
 
 	server.on("upgrade", (req, socket, head) => {
 		const pathname = readUpgradePathname(req, socket);
-
-		if (pathname === "/_next/webpack-hmr") {
-			return;
-		}
 		if (pathname === "/docker-container-logs") {
 			wssTerm.handleUpgrade(req, socket, head, function done(ws) {
 				wssTerm.emit("connection", ws, req);
@@ -52,10 +51,17 @@ export const setupDockerContainerLogsWebSocketServer = (
 		const serverId = url.searchParams.get("serverId");
 		const runType = url.searchParams.get("runType");
 		const serviceId = url.searchParams.get("serviceId");
+
+		if (IS_DEMO) await hideServerDetailsInSocket(ws);
+
 		const { user, session } = await validateRequest(req);
 		auditWssConnection(ws, req, { user, session });
 		if (!(await hasPlanOverWss(user, session))) {
 			ws.close(4003, "Subscribe to a plan to use Dokploy");
+			return;
+		}
+		if (isSignInBlockedOverWss(session)) {
+			ws.close(4003, "This organization requires a stronger sign-in method");
 			return;
 		}
 
@@ -203,7 +209,7 @@ export const setupDockerContainerLogsWebSocketServer = (
 					.on("error", (err) => {
 						console.error("SSH connection error:", err);
 						ws.send(`SSH error: ${err.message}`);
-						ws.close(); // Cierra el WebSocket si hay un error con SSH
+						ws.close();
 						client.end();
 					})
 					.connect({
@@ -211,6 +217,7 @@ export const setupDockerContainerLogsWebSocketServer = (
 						port: server.port,
 						username: server.username,
 						privateKey,
+						...SSH_KEEPALIVE,
 					});
 				ws.on("close", () => {
 					client.end();

@@ -114,6 +114,7 @@ vi.mock("@dokploy/server/index", () => ({
 
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 vi.mock("@dokploy/server/services/permission", () => ({
@@ -138,7 +139,7 @@ vi.mock("@dokploy/server/utils/url/network", () => ({
 	fetchWithPublicEgress: vi.fn(),
 }));
 
-vi.mock("@/pages/api/stripe/webhook", () => ({
+vi.mock("@/server/routes/stripe/webhook", () => ({
 	updateServersBasedOnQuantity: mocks.updateServersBasedOnQuantity,
 }));
 
@@ -180,7 +181,6 @@ const createCaller = () =>
 
 const serverInput = {
 	name: "remote",
-	description: null,
 	ipAddress: "169.254.169.254",
 	port: 22,
 	username: "root",

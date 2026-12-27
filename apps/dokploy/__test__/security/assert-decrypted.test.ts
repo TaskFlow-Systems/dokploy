@@ -563,6 +563,7 @@ describe("assertDecrypted guards on notification senders", () => {
 		await expect(
 			sendBuildErrorNotifications({
 				projectName: "proj",
+				projectId: "proj-1",
 				applicationName: "app",
 				applicationType: "application",
 				errorMessage: "boom",

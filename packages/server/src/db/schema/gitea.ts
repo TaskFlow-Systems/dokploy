@@ -24,6 +24,7 @@ export const gitea = pgTable("gitea", {
 	refreshToken: text("refresh_token"),
 	expiresAt: integer("expires_at"),
 	scopes: text("scopes").default("repo,repo:status,read:user,read:org"),
+	// legacy-v032-drop-in-pr2c
 	lastAuthenticatedAt: integer("last_authenticated_at"),
 });
 
@@ -51,7 +52,6 @@ export const apiCreateGitea = createSchema.extend({
 	expiresAt: z.number().optional(),
 	organizationName: z.string().optional(),
 	scopes: z.string().optional(),
-	lastAuthenticatedAt: z.number().optional(),
 });
 
 export const apiFindOneGitea = createSchema
@@ -89,5 +89,4 @@ export const apiUpdateGitea = createSchema.extend({
 	expiresAt: z.number().optional(),
 	organizationName: z.string().optional(),
 	scopes: z.string().optional(),
-	lastAuthenticatedAt: z.number().optional(),
 });

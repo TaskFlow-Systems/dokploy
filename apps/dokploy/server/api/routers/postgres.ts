@@ -1,4 +1,5 @@
 import {
+	assertResourceLimitsWrite,
 	checkPortInUse,
 	createMount,
 	createPostgres,
@@ -27,6 +28,7 @@ import {
 	assertNoTraefikLabels,
 	checkEnvironmentAccess,
 	checkServiceAccess,
+	checkServiceCreationAccess,
 	checkServicePermissionAndAccess,
 	findMemberByUserId,
 } from "@dokploy/server/services/permission";
@@ -85,7 +87,7 @@ export const postgresRouter = createTRPCRouter({
 				);
 				const project = environment.project;
 
-				await checkServiceAccess(ctx, project.projectId, "create");
+				await checkServiceCreationAccess(ctx, environment);
 
 				const webServerSettings = await getWebServerSettings();
 				if (
@@ -454,6 +456,12 @@ export const postgresRouter = createTRPCRouter({
 			});
 			await assertNoTraefikLabels(ctx, rest.labelsSwarm, () =>
 				findPostgresById(postgresId),
+			);
+			await assertResourceLimitsWrite(
+				ctx,
+				"postgres",
+				await findPostgresById(postgresId),
+				rest,
 			);
 
 			const currentPostgres = await findPostgresById(postgresId);

@@ -81,6 +81,7 @@ describe("notification error redaction", () => {
 			buildLink: "https://dokploy.example.com/build",
 			errorMessage: sensitiveError,
 			organizationId: "org-1",
+			projectId: "proj-1",
 			projectName: "project",
 		});
 

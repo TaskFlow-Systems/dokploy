@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({ validateRequest: vi.fn() }));
 vi.mock("@dokploy/server/lib/auth", async (importOriginal) => ({
 	...(await importOriginal<object>()),
 	validateRequest: mocks.validateRequest,
+	validateApiRequest: mocks.validateRequest,
 }));
 
 vi.mock("@dokploy/server/services/known-secrets", () => ({

@@ -69,6 +69,7 @@ vi.mock("@dokploy/server/services/deployment", () => {
 		return { deploymentId: "deployment", logPath };
 	};
 	return {
+		appendDeploymentLog: vi.fn(),
 		createDeployment: newDeployment,
 		createDeploymentPreview: newDeployment,
 		updateDeployment: vi.fn(),
@@ -82,6 +83,11 @@ vi.mock("@dokploy/server/services/admin", () => ({
 }));
 
 vi.mock("@dokploy/server/services/github", () => ({
+	commentPreviewStatus: (
+		_application: unknown,
+		_preview: unknown,
+		status: string,
+	) => mocks.updateIssueComment({ body: status }),
 	issueCommentExists: vi.fn().mockResolvedValue(true),
 	createPreviewDeploymentComment: vi.fn(),
 	getIssueComment: (_name: string, status: string) => status,

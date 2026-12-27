@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ dynamicDir: "" }));
 
 vi.mock("@dokploy/server/constants", () => ({
+	IS_DEMO: false,
 	paths: () => ({ DYNAMIC_TRAEFIK_PATH: state.dynamicDir }),
 }));
 

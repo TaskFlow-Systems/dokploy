@@ -1,0 +1,3 @@
+ALTER TABLE "server" ALTER COLUMN "agentConfig" SET DEFAULT '{"token":"","interval":60,"retentionDays":30,"thresholds":{"cpu":0,"memory":0}}'::jsonb;--> statement-breakpoint
+ALTER TABLE "webServerSettings" ALTER COLUMN "agentConfig" SET DEFAULT '{"token":"","interval":60,"retentionDays":30,"thresholds":{"cpu":0,"memory":0}}'::jsonb;--> statement-breakpoint
+ALTER TABLE "user" ALTER COLUMN "expirationDate" DROP NOT NULL;

@@ -56,6 +56,7 @@ vi.mock("@dokploy/server/services/admin", () => ({
 vi.mock("@dokploy/server/lib/auth", () => ({
 	auth: {},
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 const { ssoRouter } = await import("@/server/api/routers/proprietary/sso");

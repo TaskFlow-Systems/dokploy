@@ -14,6 +14,7 @@ import {
 	buildBackupUploadCommands,
 	getBackupCommand,
 	getBackupFileName,
+	getS3CredentialsOptions,
 	normalizeS3Path,
 	runBackupCommand,
 } from "./utils";
@@ -44,8 +45,12 @@ export const runLibsqlBackup = async (
 	const bucketDestination = `${appName}/${normalizeS3Path(prefix)}${backupFileName}`;
 	try {
 		const safeDestination = await assertRcloneS3DestinationAllowed(destination);
+		const s3Options = await getS3CredentialsOptions(
+			libsql.serverId,
+			safeDestination,
+		);
 		const { encrypted, uploadCommand, deleteCommand } =
-			buildBackupUploadCommands(safeDestination, bucketDestination);
+			buildBackupUploadCommands(safeDestination, bucketDestination, s3Options);
 
 		const backupCommand = getBackupCommand(
 			backup,
@@ -65,6 +70,7 @@ export const runLibsqlBackup = async (
 				databaseType: "libsql",
 				type: "success",
 				organizationId: project.organizationId,
+				projectId: project.projectId,
 				databaseName: backup.database,
 			}),
 		);
@@ -80,6 +86,7 @@ export const runLibsqlBackup = async (
 				// @ts-expect-error
 				errorMessage: error?.message || "Error message not provided",
 				organizationId: project.organizationId,
+				projectId: project.projectId,
 				databaseName: backup.database,
 			}),
 		);

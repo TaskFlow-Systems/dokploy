@@ -10,6 +10,7 @@ export interface DeployWebhookRequest {
 	headers: IncomingHttpHeaders;
 	body?: any;
 	rawBody?: Buffer;
+	resume?: () => unknown;
 	destroy?: () => unknown;
 	iterator?: (options?: {
 		destroyOnReturn?: boolean;
@@ -56,10 +57,22 @@ const rejectTooLargeDeployWebhook = (
 	// Close the request stream only after the 413 response has finished flushing,
 	// so the shared node:http socket is not reset before the client reads 413.
 	if (typeof res.once === "function") {
-		if (!res.writableFinished) {
-			res.once("finish", () => {
+		const cleanup = () => {
+			req.resume?.();
+			// Let the TCP FIN carrying 413 flush before tearing down the socket:
+			// an immediate destroy while unread request bytes sit in SO_RCVBUF
+			// emits TCP RST on Linux and can discard the 413 on the client.
+			const timer = setTimeout(() => {
 				req.destroy?.();
-			});
+			}, 50);
+			if (typeof timer === "object" && typeof timer.unref === "function") {
+				timer.unref();
+			}
+		};
+		if (res.writableFinished) {
+			cleanup();
+		} else {
+			res.once("finish", cleanup);
 		}
 	} else {
 		req.destroy?.();
@@ -545,6 +558,10 @@ export const extractCommitMessage = (headers: any, body: any) => {
 			: "NEW COMMIT";
 	}
 
+	if (body?.eventType === "git.push") {
+		return body.resource?.commits?.[0]?.comment || "NEW COMMIT";
+	}
+
 	if (headers["user-agent"]?.includes("Go-http-client")) {
 		if (body.push_data && body.repository) {
 			return `DockerHub image pushed: ${body.repository.repo_name}:${body.push_data.tag} by ${body.push_data.pusher}`;
@@ -589,6 +606,10 @@ export const extractHash = (headers: any, body: any) => {
 		return body.after || "NEW COMMIT";
 	}
 
+	if (body?.eventType === "git.push") {
+		return body.resource?.refUpdates?.[0]?.newObjectId || "NEW COMMIT";
+	}
+
 	return "";
 };
 
@@ -614,6 +635,10 @@ export const extractBranchName = (headers: any, body: any) => {
 		if (change?.ref?.type === "BRANCH" && change.type !== "DELETE") {
 			return change.ref.displayId;
 		}
+	}
+
+	if (body?.eventType === "git.push") {
+		return body.resource?.refUpdates?.[0]?.name?.replace("refs/heads/", "");
 	}
 
 	return null;

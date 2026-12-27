@@ -24,6 +24,10 @@ const mocks = vi.hoisted(() => ({
 	updateUser: vi.fn(),
 }));
 
+vi.mock("@/server/api/utils/audit-denied", () => ({
+	auditDeniedProcedure: vi.fn(),
+}));
+
 vi.mock("@dokploy/server/services/sensitive-action", () => ({
 	isSensitiveActionAllowed: vi.fn(async () => true),
 	SENSITIVE_VERIFICATION_REQUIRED: "SENSITIVE_VERIFICATION_REQUIRED",
@@ -62,6 +66,9 @@ vi.mock("@dokploy/server/db", () => ({
 			apikey: {
 				findFirst: mocks.apiKeyFindFirst,
 			},
+			organization: {
+				findFirst: vi.fn(async () => null),
+			},
 		},
 		delete: vi.fn(() => ({
 			where: mocks.deleteApiKeyWhere,
@@ -71,6 +78,7 @@ vi.mock("@dokploy/server/db", () => ({
 
 vi.mock("@dokploy/server/lib/auth", () => ({
 	validateRequest: vi.fn(),
+	validateApiRequest: vi.fn(),
 }));
 
 vi.mock("@dokploy/server/services/permission", () => ({

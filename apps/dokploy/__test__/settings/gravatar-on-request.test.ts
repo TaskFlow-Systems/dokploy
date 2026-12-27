@@ -4,17 +4,16 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { useForm } from "react-hook-form";
 import { describe, expect, it } from "vitest";
-import { GravatarOption } from "@/components/dashboard/settings/profile/gravatar-option";
-import { Form, FormField } from "@/components/ui/form";
-import { RadioGroup } from "@/components/ui/radio-group";
-import { getAvatarType, getGravatarUrl } from "@/lib/avatar-utils";
+import { GravatarOption } from "~/components/dashboard/settings/profile/gravatar-option";
+import { Form, FormField } from "~/components/ui/form";
+import { RadioGroup } from "~/components/ui/radio-group";
+import { getAvatarType, getGravatarUrl } from "~/lib/avatar-utils";
 
 const appRoot = path.resolve(__dirname, "../..");
-const clientSources = ["components", "hooks", "lib", "pages", "utils"].flatMap(
-	(dir) =>
-		readdirSync(path.join(appRoot, dir), { recursive: true, encoding: "utf8" })
-			.filter((file) => /\.tsx?$/.test(file))
-			.map((file) => path.join(dir, file)),
+const clientSources = ["src"].flatMap((dir) =>
+	readdirSync(path.join(appRoot, dir), { recursive: true, encoding: "utf8" })
+		.filter((file) => /\.tsx?$/.test(file))
+		.map((file) => path.join(dir, file)),
 );
 
 const currentGravatar = getGravatarUrl("a".repeat(64));
@@ -114,6 +113,6 @@ describe("Gravatar option on the Profile page", () => {
 			readFileSync(path.join(appRoot, file), "utf8").includes("gravatar.com/"),
 		);
 
-		expect(withUrl).toEqual([path.join("lib", "avatar-utils.ts")]);
+		expect(withUrl).toEqual([path.join("src", "lib", "avatar-utils.ts")]);
 	});
 });

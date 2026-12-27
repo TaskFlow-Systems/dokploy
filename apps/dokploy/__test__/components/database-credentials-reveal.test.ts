@@ -1,38 +1,20 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const dashboard = join(__dirname, "../../components/dashboard");
-const cards = ["postgres", "mysql", "mariadb", "mongo", "redis", "libsql"]
-	.flatMap((type) =>
-		readdirSync(join(dashboard, type, "general"))
-			.filter((file) => file.endsWith("-credentials.tsx"))
-			.map((file) => join(type, "general", file)),
-	)
-	.map((file) => [file, readFileSync(join(dashboard, file), "utf8")] as const);
+const cardPath = "src/components/dashboard/project/database-connection.tsx";
+const source = readFileSync(join(__dirname, "../..", cardPath), "utf8");
 
-describe("database credentials cards", () => {
-	it("cover the internal and external card of every type", () => {
-		expect(cards).toHaveLength(12);
+describe("database credentials card (UI v2)", () => {
+	it("loads the passwords before showing or copying", () => {
+		expect(source).toContain("useDatabaseCredentials(");
+		expect(source).toContain("ConnectionView");
+		const resolvers = source.match(/resolve:\s*async\s*\(\)\s*=>/g) ?? [];
+		expect(resolvers.length).toBeGreaterThanOrEqual(6);
+		expect(source).not.toMatch(/value:\s*[^,\n]*\bdata\b/);
 	});
 
-	it.each(cards)(
-		"%s loads the passwords before showing or copying",
-		(_, source) => {
-			expect(source).toContain("useDatabaseCredentials(");
-			const inputs = source.match(/<ToggleVisibilityInput[\s\S]*?\/>/g) ?? [];
-			expect(inputs.length).toBeGreaterThan(0);
-			for (const input of inputs) {
-				expect(input).toContain("resolveValue=");
-				expect(input).not.toMatch(/value=\{[^}]*\bdata\b/);
-			}
-		},
-	);
-
-	it.each(cards.filter(([, source]) => source.includes("changePassword")))(
-		"%s forgets the shown passwords after a change",
-		(_, source) => {
-			expect(source).toContain("forget();");
-		},
-	);
+	it("forgets the shown passwords after a change", () => {
+		expect(source).toContain("forget();");
+	});
 });

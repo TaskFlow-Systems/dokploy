@@ -218,22 +218,24 @@ const attachEnvironmentDeployFreezes = async <
 	]);
 
 	return {
-		...environment,
+		...(environment as Omit<T, "applications" | "compose">),
 		deployFreeze: toDeployFreezeState(envFreeze, {
 			includeActorLabel: opts.includeActorLabel,
 		}),
 		canManageDeployFreeze: opts.canManageDeployFreeze,
-		applications: environment.applications.map((app) => {
-			const ownFreeze = appFreezes.get(app.applicationId) ?? null;
-			return {
-				...app,
-				deployFreeze: toOverviewDeployFreeze(
-					pickStrictestDeployFreeze(ownFreeze, envFreeze),
-				),
-				serviceFreeze: toOverviewDeployFreeze(ownFreeze),
-			};
-		}),
-		compose: environment.compose.map((comp) => {
+		applications: environment.applications.map(
+			(app: T["applications"][number]) => {
+				const ownFreeze = appFreezes.get(app.applicationId) ?? null;
+				return {
+					...app,
+					deployFreeze: toOverviewDeployFreeze(
+						pickStrictestDeployFreeze(ownFreeze, envFreeze),
+					),
+					serviceFreeze: toOverviewDeployFreeze(ownFreeze),
+				};
+			},
+		),
+		compose: environment.compose.map((comp: T["compose"][number]) => {
 			const ownFreeze = composeFreezes.get(comp.composeId) ?? null;
 			return {
 				...comp,
@@ -351,6 +353,14 @@ export const environmentRouter = createTRPCRouter({
 		.input(apiFindOneEnvironment)
 		.query(async ({ input, ctx }) => {
 			const environment = await findEnvironmentById(input.environmentId);
+			if (!(await hasPermission(ctx, { domain: ["read"] }))) {
+				for (const service of [
+					...environment.applications,
+					...environment.compose,
+				]) {
+					service.domains = [];
+				}
+			}
 			if (
 				environment.project.organizationId !== ctx.session.activeOrganizationId
 			) {
@@ -709,10 +719,13 @@ export const environmentRouter = createTRPCRouter({
 					}
 				}
 
+				await checkEnvironmentCreationPermission(ctx, environment.projectId);
+
 				const duplicatedEnvironment = await duplicateEnvironment(
 					input,
 					ctx.user.id,
 				);
+				await addNewEnvironment(ctx, duplicatedEnvironment.environmentId);
 				await audit(ctx, {
 					action: "create",
 					resourceType: "environment",

@@ -65,6 +65,10 @@ const mocks = vi.hoisted(() => ({
 
 const activeLocks = new Set<string>();
 
+vi.mock("@/server/api/utils/audit-denied", () => ({
+	auditDeniedProcedure: vi.fn(),
+}));
+
 vi.mock("@dokploy/server", () => ({
 	IS_CLOUD: false,
 	addDomainToCompose: vi.fn(),

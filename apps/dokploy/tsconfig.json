@@ -1,6 +1,5 @@
 {
 	"compilerOptions": {
-		/* Base Options: */
 		"esModuleInterop": true,
 		"skipLibCheck": true,
 		"target": "es2022",
@@ -8,24 +7,20 @@
 		"resolveJsonModule": true,
 		"moduleDetection": "force",
 		"isolatedModules": true,
-		/* Strictness */
 		"strict": true,
 		"noUncheckedIndexedAccess": true,
-		"checkJs": true,
-		/* Bundled projects */
 		"lib": ["dom", "dom.iterable", "ES2022"],
 		"noEmit": true,
+		"allowImportingTsExtensions": true,
 		"module": "ESNext",
 		"moduleResolution": "Bundler",
 		"jsx": "react-jsx",
-		"plugins": [
-			{
-				"name": "next"
-			}
-		],
-		"incremental": true,
-		/* Path Aliases */
+		"types": ["vite/client", "node"],
 		"paths": {
+			"~/*": ["./src/*"],
+			"@/components/*": ["./src/components/*"],
+			"@/lib/*": ["./src/lib/*"],
+			"@/utils/*": ["./src/utils/*"],
 			"@/*": ["./*"],
 			// Without this the package root resolves to the built dist while deep
 			// imports resolve to src, and builds bundle both copies of the server.
@@ -33,24 +28,6 @@
 			"@dokploy/server/*": ["../../packages/server/src/*"]
 		}
 	},
-	"include": [
-		"next-env.d.ts",
-		"**/*.ts",
-		"**/*.tsx",
-		"../../packages/server/src/**/*.tsx",
-		"**/*.cjs",
-		"**/*.js",
-		".next/types/**/*.ts",
-		"env.js",
-		"next.config.mjs"
-	],
-	"exclude": [
-		"node_modules",
-		"dokploy",
-		"config",
-		"dist",
-		"webpack.config.server.js",
-		"migration.ts",
-		"setup.ts"
-	]
+	"include": ["src", "server", "__test__", "scripts", "templates", "*.ts"],
+	"exclude": ["node_modules", "dist", "dist-server", ".docker"]
 }

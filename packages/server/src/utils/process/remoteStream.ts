@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { findServerById } from "@dokploy/server/services/server";
+import { resolveServerDestinationHost } from "@dokploy/server/utils/servers/destination";
 import { Client } from "ssh2";
 import { SSH_KEEPALIVE } from "./ssh-keepalive";
 
@@ -37,6 +38,8 @@ export const openProcessStream = async (
 		server.sshKey?.privateKey,
 		"SSH private key",
 	);
+
+	const host = await resolveServerDestinationHost(server);
 
 	return new Promise((resolve, reject) => {
 		const conn = new Client();
@@ -75,7 +78,7 @@ export const openProcessStream = async (
 				reject(err);
 			})
 			.connect({
-				host: server.ipAddress,
+				host,
 				port: server.port,
 				username: server.username,
 				privateKey,

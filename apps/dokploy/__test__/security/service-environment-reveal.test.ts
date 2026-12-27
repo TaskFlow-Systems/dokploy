@@ -84,6 +84,7 @@ const auditMocks = vi.hoisted(() => ({
 vi.mock("@dokploy/server", () => ({
 	IS_CLOUD: false,
 	addDomainToCompose: serverMocks.addDomainToCompose,
+	assertRepositorySourceAllowed: vi.fn(),
 	clearOldDeployments: serverMocks.clearOldDeployments,
 	cloneCompose: serverMocks.cloneCompose,
 	createApplication: serverMocks.createApplication,
@@ -241,6 +242,7 @@ const createContext = () =>
 		req: {},
 		res: {},
 		session: {
+			id: "session-1",
 			userId: "user-1",
 			activeOrganizationId: "org-1",
 		},

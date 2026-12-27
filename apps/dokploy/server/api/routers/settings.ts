@@ -45,7 +45,10 @@ import {
 	getWebServerSettings,
 	HOST_STACK_COMPONENTS,
 	hostStackRefusals,
+	type ImagePullProgress,
 	IS_CLOUD,
+	IS_DEMO,
+	isAdminPresent,
 	isHostDockerUpgradeActive,
 	isHostStackUiComponent,
 	isHostStackUpdateRunning,
@@ -58,6 +61,7 @@ import {
 	paths,
 	prepareEnvironmentVariables,
 	processLogs,
+	pullDokployImage,
 	pullTraefikImage,
 	readConfig,
 	readConfigInPath,
@@ -96,6 +100,7 @@ import {
 	writeTraefikSetup,
 } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
+import { cronExpressionSchema } from "@dokploy/server/db/validations/cron";
 import { assertNoTraefikDeletion } from "@dokploy/server/services/domain-overview";
 import { checkPermission } from "@dokploy/server/services/permission";
 import {
@@ -105,7 +110,6 @@ import {
 import { guardScheduledRun } from "@dokploy/server/utils/crons/guard";
 import { notifyInBackground } from "@dokploy/server/utils/notifications/background";
 import { isProtectedTraefikPath } from "@dokploy/server/utils/traefik/application";
-import { generateOpenApiDocument } from "@dokploy/trpc-openapi";
 import { TRPCError } from "@trpc/server";
 import { observable } from "@trpc/server/observable";
 import { eq, sql } from "drizzle-orm";
@@ -146,6 +150,7 @@ import {
 	adminProcedure,
 	createTRPCRouter,
 	enterpriseOwnerProcedure,
+	instanceOwnerProcedure,
 	protectedProcedure,
 	publicProcedure,
 	requireSensitiveVerification,
@@ -817,6 +822,30 @@ export const settingsRouter = createTRPCRouter({
 			return true;
 		}),
 
+	updateS3EnvAuth: instanceOwnerProcedure
+		.use(requireSensitiveVerification)
+		.input(z.object({ enabled: z.boolean() }))
+		.mutation(async ({ input, ctx }) => {
+			if (input.enabled && ctx.user.role !== "owner") {
+				throw new TRPCError({
+					code: "FORBIDDEN",
+					message: "You must be the owner of the active organization",
+				});
+			}
+			await updateWebServerSettings({
+				s3EnvAuthOrganizationId: input.enabled
+					? ctx.session.activeOrganizationId
+					: null,
+			});
+
+			await audit(ctx, {
+				action: "update",
+				resourceType: "settings",
+				resourceName: "s3-env-auth",
+			});
+			return true;
+		}),
+
 	updateBuildsConcurrency: adminProcedure
 		.input(apiUpdateWebServerBuildsConcurrency)
 		.mutation(async ({ input, ctx }) => {
@@ -952,12 +981,75 @@ export const settingsRouter = createTRPCRouter({
 			return true;
 		}),
 	getUpdateData: protectedProcedure.mutation(async () => {
-		if (IS_CLOUD) {
+		if (IS_CLOUD || IS_DEMO) {
 			return DEFAULT_UPDATE_DATA;
 		}
 
 		return await getUpdateData(packageInfo.version);
 	}),
+	pullUpdateImage: adminProcedure
+		.meta({
+			openapi: {
+				path: "/settings/pull-update-image",
+				method: "POST",
+				override: true,
+				enabled: false,
+			},
+		})
+		.subscription(async function* ({ signal }) {
+			if (IS_CLOUD) {
+				yield { type: "done" as const };
+				return;
+			}
+
+			const resourceType = await getDockerResourceType("dokploy");
+			if (resourceType !== "service") {
+				yield {
+					type: "error" as const,
+					message:
+						"Dokploy is not running as a Docker service, so in-panel updates are unavailable here. Update manually instead.",
+				};
+				return;
+			}
+
+			const data = await getUpdateData(packageInfo.version);
+			if (!data.updateAvailable || !data.latestVersion) {
+				yield {
+					type: "error" as const,
+					message: "No update available.",
+				};
+				return;
+			}
+
+			let latest = null as ImagePullProgress | null;
+			let finished = false;
+			let failure = null as string | null;
+
+			pullDokployImage(data.latestVersion, (progress) => {
+				latest = progress;
+			})
+				.catch((error) => {
+					failure = error instanceof Error ? error.message : String(error);
+				})
+				.finally(() => {
+					finished = true;
+				});
+
+			while (!finished) {
+				if (signal?.aborted) return;
+				if (latest) {
+					yield { type: "progress" as const, progress: latest };
+					latest = null;
+				}
+				await new Promise((r) => setTimeout(r, 300));
+			}
+
+			if (failure) {
+				yield { type: "error" as const, message: failure };
+				return;
+			}
+			yield { type: "done" as const, version: data.latestVersion };
+		}),
 	updateServer: adminProcedure
 		.input(
 			z
@@ -1184,6 +1276,7 @@ export const settingsRouter = createTRPCRouter({
 			await checkPermission(ctx, { api: ["read"] });
 			const protocol = ctx.req.headers["x-forwarded-proto"];
 			const url = `${protocol}://${ctx.req.headers.host}/api`;
+			const { generateOpenApiDocument } = await import("@dokploy/trpc-openapi");
 			const openApiDocument = generateOpenApiDocument(appRouter, {
 				title: "tRPC OpenAPI",
 				version: packageInfo.version,
@@ -1221,6 +1314,7 @@ export const settingsRouter = createTRPCRouter({
 					"github",
 					"gitlab",
 					"gitea",
+					"azureDevops",
 					"tag",
 					"patch",
 					"server",
@@ -1498,6 +1592,16 @@ export const settingsRouter = createTRPCRouter({
 		}),
 	isCloud: publicProcedure.query(async () => {
 		return IS_CLOUD;
+	}),
+	demo: publicProcedure.query(() => {
+		if (!IS_DEMO) return null;
+		return {
+			email: process.env.DEMO_EMAIL ?? "",
+			password: process.env.DEMO_PASSWORD ?? "",
+		};
+	}),
+	isAdminPresent: publicProcedure.query(async () => {
+		return await isAdminPresent();
 	}),
 	getPostHogConfig: publicProcedure.query(() => {
 		const key = getPostHogKey();
@@ -1823,7 +1927,7 @@ export const settingsRouter = createTRPCRouter({
 	updateLogCleanup: adminProcedure
 		.input(
 			z.object({
-				cronExpression: z.string().nullable(),
+				cronExpression: cronExpressionSchema.or(z.literal("")).nullable(),
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {

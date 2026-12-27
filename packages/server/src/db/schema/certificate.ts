@@ -19,6 +19,7 @@ export const certificates = pgTable("certificate", {
 		.notNull()
 		.$defaultFn(() => generateAppName("certificate"))
 		.unique(),
+	// legacy-v032-drop-in-pr2c
 	autoRenew: boolean("autoRenew"),
 	organizationId: text("organizationId")
 		.notNull()

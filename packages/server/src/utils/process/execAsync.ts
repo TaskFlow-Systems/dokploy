@@ -5,9 +5,10 @@ import util from "node:util";
 import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { findServerById } from "@dokploy/server/services/server";
 import { resolveServerDestinationHost } from "@dokploy/server/utils/servers/destination";
-import ssh2, { Client, type SFTPWrapper } from "ssh2";
+import ssh2, { Client, type ClientChannel, type SFTPWrapper } from "ssh2";
 import { ExecError } from "./ExecError";
 import { SSH_KEEPALIVE } from "./ssh-keepalive";
+import { openSshChannel } from "./sshPool";
 
 // Alias kept for callers and tests written against the upstream name.
 export const sshKeepalive = SSH_KEEPALIVE;
@@ -440,148 +441,206 @@ export const execAsyncRemote = async (
 	);
 	const host = await resolveServerDestinationHost(server);
 
-	let stdout = "";
-	let stderr = "";
-	return new Promise((resolve, reject) => {
-		const conn = new Client();
-		let settled = false;
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		if (options.timeoutMs !== undefined) {
-			const timeoutMs = options.timeoutMs;
-			timer = setTimeout(() => {
-				if (settled) {
-					return;
-				}
-				settled = true;
-				conn.destroy();
-				reject(new CommandTimeoutError(timeoutMs));
-			}, timeoutMs);
+	const toExecError = (err: Error & { level?: string }) => {
+		if (err.level === "client-authentication") {
+			const technicalDetail = `Error: ${err.message} ${err.level}`;
+			const friendlyMessage = [
+				"",
+				"❌ Couldn't connect to your server — the SSH key was not accepted.",
+				"",
+				"This usually means the key doesn't match what's on the server, or the key format is invalid.",
+				"",
+				`Technical details: ${technicalDetail}`,
+				"",
+				"💡 Hints:",
+				"  • Check that the SSH key you added in Dokploy is the same one installed on the server (e.g. in ~/.ssh/authorized_keys).",
+				"  • Try generating a new SSH key in Dokploy and add only the public key to the server, then try again.",
+				"  • Make sure to follow the instructions on the Setup Server Button on the SSH Keys tab and then click on deployments tab and check the logs for more details.",
+			].join("\n");
+			onData?.(friendlyMessage);
+			return new ExecError(
+				`Authentication failed: Invalid SSH private key. ${friendlyMessage}`,
+				{ command, serverId, originalError: err },
+			);
 		}
+		const errorMsg = `SSH connection error: ${err.message}`;
+		onData?.(errorMsg);
+		return new ExecError(errorMsg, { command, serverId, originalError: err });
+	};
 
-		sleep(1000);
-		conn
-			.once("ready", () => {
-				conn.exec(command, (err, stream) => {
-					if (err) {
-						if (settled) {
-							return;
-						}
-						settled = true;
-						clearTimeout(timer);
-						conn.end();
-						onData?.(err.message);
-						reject(
-							new ExecError(`Remote command execution failed: ${err.message}`, {
-								command,
-								serverId,
-								originalError: err,
-							}),
-						);
+	// Long builds, stdin transfers (age restore, wrapped build scripts), and
+	// commands with explicit panel timeouts stay on a dedicated ssh2.Client so
+	// they cannot fate-share or drop shared control-plane channels.
+	if (options.input !== undefined || options.timeoutMs !== undefined) {
+		let stdout = "";
+		let stderr = "";
+		return new Promise((resolve, reject) => {
+			const conn = new Client();
+			let settled = false;
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			if (options.timeoutMs !== undefined) {
+				const timeoutMs = options.timeoutMs;
+				timer = setTimeout(() => {
+					if (settled) {
 						return;
 					}
-					stream
-						.on("close", (code: number | null | undefined, _signal: string) => {
+					settled = true;
+					conn.destroy();
+					reject(new CommandTimeoutError(timeoutMs));
+				}, timeoutMs);
+			}
+
+			sleep(1000);
+			conn
+				.once("ready", () => {
+					conn.exec(command, (err, stream) => {
+						if (err) {
 							if (settled) {
 								return;
 							}
 							settled = true;
 							clearTimeout(timer);
 							conn.end();
-							if (code === 0) {
-								resolve({ stdout, stderr });
-							} else {
-								const exitCode = code ?? undefined;
-								reject(
-									new ExecError(
-										exitCode === undefined
-											? "Remote command ended without an exit code: the connection closed or the command was killed"
-											: `Remote command failed with exit code ${exitCode}`,
-										{
-											command,
-											stdout,
-											stderr,
-											exitCode,
-											serverId,
-										},
-									),
-								);
-							}
-						})
-						.on("data", (data: string) => {
-							stdout += data.toString();
-							onData?.(data.toString());
-						})
-						.stderr.on("data", (data) => {
-							stderr += data.toString();
-							onData?.(data.toString());
-						});
-					if (options.input !== undefined) {
-						stream.on("error", (error: Error) => {
-							if (isEpipeError(error) || settled) {
-								return;
-							}
-							settled = true;
-							clearTimeout(timer);
-							conn.end();
-							reject(error);
-						});
-						stream.end(options.input);
+							onData?.(err.message);
+							reject(
+								new ExecError(
+									`Remote command execution failed: ${err.message}`,
+									{
+										command,
+										serverId,
+										originalError: err,
+									},
+								),
+							);
+							return;
+						}
+						stream
+							.on(
+								"close",
+								(code: number | null | undefined, _signal: string) => {
+									if (settled) {
+										return;
+									}
+									settled = true;
+									clearTimeout(timer);
+									conn.end();
+									if (code === 0) {
+										resolve({ stdout, stderr });
+									} else {
+										const exitCode = code ?? undefined;
+										reject(
+											new ExecError(
+												exitCode === undefined
+													? "Remote command ended without an exit code: the connection closed or the command was killed"
+													: `Remote command failed with exit code ${exitCode}`,
+												{
+													command,
+													stdout,
+													stderr,
+													exitCode,
+													serverId,
+												},
+											),
+										);
+									}
+								},
+							)
+							.on("data", (data: Buffer | string) => {
+								stdout += data.toString();
+								onData?.(data.toString());
+							})
+							.stderr.on("data", (data: Buffer | string) => {
+								stderr += data.toString();
+								onData?.(data.toString());
+							});
+						if (options.input !== undefined) {
+							stream.on("error", (error: Error) => {
+								if (isEpipeError(error) || settled) {
+									return;
+								}
+								settled = true;
+								clearTimeout(timer);
+								conn.end();
+								reject(error);
+							});
+							stream.end(options.input);
+						}
+					});
+				})
+				.on("error", (err) => {
+					if (settled) {
+						return;
 					}
+					settled = true;
+					clearTimeout(timer);
+					conn.end();
+					reject(toExecError(err));
+				})
+				.connect({
+					host,
+					port: server.port,
+					username: server.username,
+					privateKey,
+					timeout: 99999,
+					...SSH_KEEPALIVE,
 				});
-			})
-			.on("error", (err) => {
+		});
+	}
+
+	const { client, channel } = await openSshChannel<ClientChannel>(
+		server,
+		(client, done) => client.exec(command, done),
+	).catch((err) => {
+		throw toExecError(err);
+	});
+
+	return new Promise((resolve, reject) => {
+		let stdout = "";
+		let stderr = "";
+		let settled = false;
+		const onConnectionError = (err: Error) => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			reject(toExecError(err));
+		};
+		client.once("error", onConnectionError);
+
+		channel
+			.on("close", (code: number | null | undefined) => {
+				client.off("error", onConnectionError);
 				if (settled) {
 					return;
 				}
 				settled = true;
-				clearTimeout(timer);
-				conn.end();
-				if (err.level === "client-authentication") {
-					const technicalDetail = `Error: ${err.message} ${err.level}`;
-					const friendlyMessage = [
-						"",
-						"❌ Couldn't connect to your server — the SSH key was not accepted.",
-						"",
-						"This usually means the key doesn't match what's on the server, or the key format is invalid.",
-						"",
-						`Technical details: ${technicalDetail}`,
-						"",
-						"💡 Hints:",
-						"  • Check that the SSH key you added in Dokploy is the same one installed on the server (e.g. in ~/.ssh/authorized_keys).",
-						"  • Try generating a new SSH key in Dokploy and add only the public key to the server, then try again.",
-						"  • Make sure to follow the instructions on the Setup Server Button on the SSH Keys tab and then click on deployments tab and check the logs for more details.",
-					].join("\n");
-					const errorMsg = `Authentication failed: Invalid SSH private key. ❌ Error: ${err.message} ${err.level}`;
-					onData?.(friendlyMessage);
+				if (code === 0) {
+					resolve({ stdout, stderr });
+				} else {
+					const exitCode = code ?? undefined;
 					reject(
 						new ExecError(
-							`Authentication failed: Invalid SSH private key. ${friendlyMessage}`,
+							exitCode === undefined
+								? "Remote command ended without an exit code: the connection closed or the command was killed"
+								: `Remote command failed with exit code ${exitCode}`,
 							{
 								command,
+								stdout,
+								stderr,
+								exitCode,
 								serverId,
-								originalError: err,
 							},
 						),
 					);
-				} else {
-					const errorMsg = `SSH connection error: ${err.message}`;
-					onData?.(errorMsg);
-					reject(
-						new ExecError(errorMsg, {
-							command,
-							serverId,
-							originalError: err,
-						}),
-					);
 				}
 			})
-			.connect({
-				host,
-				port: server.port,
-				username: server.username,
-				privateKey,
-				timeout: 99999,
-				...SSH_KEEPALIVE,
+			.on("data", (data: Buffer) => {
+				stdout += data.toString();
+				onData?.(data.toString());
+			})
+			.stderr.on("data", (data: Buffer) => {
+				stderr += data.toString();
+				onData?.(data.toString());
 			});
 	});
 };
@@ -651,6 +710,8 @@ export const writeFileRemote = async (
 		"SSH private key",
 	);
 	const mode = options?.mode ?? 0o600;
+
+	const host = await resolveServerDestinationHost(server);
 
 	return new Promise((resolvePromise, rejectPromise) => {
 		const conn = new Client();
@@ -782,7 +843,7 @@ export const writeFileRemote = async (
 				);
 			})
 			.connect({
-				host: server.ipAddress,
+				host,
 				port: server.port,
 				username: server.username,
 				privateKey,

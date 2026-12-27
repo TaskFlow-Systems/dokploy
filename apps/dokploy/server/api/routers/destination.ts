@@ -3,12 +3,14 @@ import {
 	execAsync,
 	execAsyncRemote,
 	findDestinationById,
+	findDestinationOptionsByOrganization,
 	getAccessibleServerIds,
 	IS_CLOUD,
 	removeDestinationById,
 	updateDestinationById,
 } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
+import { getS3CredentialsOptions } from "@dokploy/server/utils/backups/utils";
 import { runDestinationConnectionTest } from "@dokploy/server/utils/destination/connection-test";
 import {
 	type DestinationConnectionTestReport,
@@ -83,12 +85,60 @@ const normalizeDestinationEndpointInput = async <
 	T extends { endpoint: string },
 >(
 	input: T,
-) => ({
+) => {
+	const trimmedEndpoint = input.endpoint?.trim() ?? "";
+	if (!trimmedEndpoint && !IS_CLOUD) {
+		return { ...input, endpoint: "" };
+	}
+	return {
+		...input,
+		endpoint: await assertDestinationEndpointAllowed(trimmedEndpoint, {
+			allowPrivateNetwork: !IS_CLOUD,
+			fieldName: "S3 endpoint",
+		}),
+	};
+};
+
+const assertEnvAuthAllowed = (
+	accessKey: string,
+	secretAccessKey: string,
+	role: string,
+) => {
+	if (accessKey.trim() || secretAccessKey.trim()) {
+		return;
+	}
+	if (IS_CLOUD) {
+		throw new TRPCError({
+			code: "BAD_REQUEST",
+			message:
+				"Access Key ID and Secret Access Key are required on Dokploy Cloud",
+		});
+	}
+	if (role !== "owner") {
+		throw new TRPCError({
+			code: "FORBIDDEN",
+			message:
+				"Only the organization owner can use IAM role / environment authentication",
+		});
+	}
+};
+
+const normalizeCredentials = <
+	T extends { accessKey?: string; secretAccessKey?: string },
+>(
+	input: T,
+): T => ({
 	...input,
-	endpoint: await assertDestinationEndpointAllowed(input.endpoint, {
-		allowPrivateNetwork: !IS_CLOUD,
-		fieldName: "S3 endpoint",
-	}),
+	...(input.accessKey !== undefined
+		? { accessKey: input.accessKey.trim() ? input.accessKey : "" }
+		: {}),
+	...(input.secretAccessKey !== undefined
+		? {
+				secretAccessKey: input.secretAccessKey.trim()
+					? input.secretAccessKey
+					: "",
+			}
+		: {}),
 });
 
 export const destinationRouter = createTRPCRouter({
@@ -97,11 +147,16 @@ export const destinationRouter = createTRPCRouter({
 		.input(apiCreateDestination)
 		.mutation(async ({ input, ctx }) => {
 			const plainInput = withoutBackupEncryption(input);
+			assertEnvAuthAllowed(
+				plainInput.accessKey,
+				plainInput.secretAccessKey,
+				ctx.user.role,
+			);
 			try {
 				const destinationInput =
 					await normalizeDestinationEndpointInput(plainInput);
 				const result = await createDestination(
-					destinationInput,
+					normalizeCredentials(destinationInput),
 					ctx.session.activeOrganizationId,
 				);
 				await audit(ctx, {
@@ -133,9 +188,16 @@ export const destinationRouter = createTRPCRouter({
 					message: "Server not found",
 				});
 			}
+			const { destinationId, ...connectionInput } = input;
+			if (!isRedactedSecretValue(connectionInput.secretAccessKey)) {
+				assertEnvAuthAllowed(
+					connectionInput.accessKey,
+					connectionInput.secretAccessKey,
+					ctx.user.role,
+				);
+			}
 			await assertDestinationServerAccess(ctx, serverId);
 
-			const { destinationId, ...connectionInput } = input;
 			if (isRedactedSecretValue(connectionInput.secretAccessKey)) {
 				if (!destinationId) {
 					throw new TRPCError({
@@ -152,18 +214,32 @@ export const destinationRouter = createTRPCRouter({
 					});
 				}
 				connectionInput.secretAccessKey = destination.secretAccessKey;
+				assertEnvAuthAllowed(
+					connectionInput.accessKey,
+					connectionInput.secretAccessKey,
+					ctx.user.role,
+				);
 			}
 
 			let report: DestinationConnectionTestReport;
 			try {
 				const destinationInput =
 					await normalizeDestinationEndpointInput(connectionInput);
+				const hasStaticKeys = Boolean(
+					destinationInput.accessKey?.trim() &&
+						destinationInput.secretAccessKey?.trim(),
+				);
+				const s3Options = hasStaticKeys
+					? { serverId }
+					: await getS3CredentialsOptions(serverId);
 				report = await runDestinationConnectionTest(
-					destinationInput,
+					{
+						...destinationInput,
+						organizationId: ctx.session.activeOrganizationId,
+					},
 					(command) =>
-						IS_CLOUD
-							? execAsyncRemote(destinationInput.serverId || "", command)
-							: execAsync(command),
+						serverId ? execAsyncRemote(serverId, command) : execAsync(command),
+					s3Options,
 				);
 			} catch (error) {
 				throw new TRPCError({
@@ -203,6 +279,12 @@ export const destinationRouter = createTRPCRouter({
 		});
 		return redactSecretFieldsList(destinationList, DESTINATION_SECRET_FIELDS);
 	}),
+	backupOptions: withPermission("backup", "read").query(({ ctx }) =>
+		findDestinationOptionsByOrganization(ctx.session.activeOrganizationId),
+	),
+	volumeBackupOptions: withPermission("volumeBackup", "read").query(({ ctx }) =>
+		findDestinationOptionsByOrganization(ctx.session.activeOrganizationId),
+	),
 	remove: withPermission("destination", "delete")
 		.use(requireSensitiveVerification)
 		.input(apiRemoveDestination)
@@ -244,13 +326,27 @@ export const destinationRouter = createTRPCRouter({
 						message: "You are not allowed to update this destination",
 					});
 				}
-				const secretAccessKey = isRedactedSecretValue(input.secretAccessKey)
+				const nextAccessKey =
+					input.accessKey !== undefined
+						? input.accessKey.trim()
+							? input.accessKey
+							: ""
+						: destination.accessKey;
+				const nextSecretAccessKey = isRedactedSecretValue(input.secretAccessKey)
 					? destination.secretAccessKey
-					: input.secretAccessKey;
+					: input.secretAccessKey !== undefined
+						? input.secretAccessKey.trim()
+							? input.secretAccessKey
+							: ""
+						: destination.secretAccessKey;
+				assertEnvAuthAllowed(nextAccessKey, nextSecretAccessKey, ctx.user.role);
 				const destinationInput = await normalizeDestinationEndpointInput(input);
+				const normalized = normalizeCredentials(destinationInput);
 				const result = await updateDestinationById(input.destinationId, {
-					...destinationInput,
-					secretAccessKey,
+					...normalized,
+					...(isRedactedSecretValue(input.secretAccessKey)
+						? { secretAccessKey: destination.secretAccessKey }
+						: {}),
 					organizationId: ctx.session.activeOrganizationId,
 				});
 				await audit(ctx, {

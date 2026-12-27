@@ -11,7 +11,6 @@ import {
 	secretUpdateValue,
 } from "@dokploy/server/utils/security/redaction";
 import { TRPCError } from "@trpc/server";
-import { generateText, Output } from "ai";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { IS_CLOUD } from "../constants";
@@ -252,7 +251,8 @@ export const suggestVariants = async ({
 		}
 
 		const apiUrl = await assertAIProviderApiUrlAllowed(aiSettings.apiUrl);
-		const provider = selectAIProvider({ ...aiSettings, apiUrl });
+		const provider = await selectAIProvider({ ...aiSettings, apiUrl });
+		const { generateText, Output } = await import("ai");
 		const model = provider(aiSettings.model);
 
 		let ip = "";

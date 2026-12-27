@@ -157,7 +157,7 @@ describe("getBackupFileName", () => {
 });
 
 describe("getBackupFilesInclude", () => {
-	const date = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T_]*";
+	const date = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T_]*Z";
 
 	test("this backup's files and its files from before the appName", () => {
 		expect(
@@ -167,7 +167,7 @@ describe("getBackupFilesInclude", () => {
 				customName: null,
 			} as never),
 		).toBe(
-			`{backup-a-*,${date}}.{sql.gz,bson.gz,sql.gz.bin,bson.gz.bin,sql.gz.age,bson.gz.age}`,
+			`{backup-a-*,*-a,${date}}.{sql.gz,bson.gz,sql.gz.bin,bson.gz.bin,sql.gz.age,bson.gz.age}`,
 		);
 	});
 
@@ -179,7 +179,7 @@ describe("getBackupFilesInclude", () => {
 				customName: "daily",
 			} as never),
 		).toBe(
-			`{backup-a-*,${date},daily-${date}}.{sql.gz,bson.gz,sql.gz.bin,bson.gz.bin,sql.gz.age,bson.gz.age}`,
+			`{backup-a-*,*-a,${date},daily-${date}}.{sql.gz,bson.gz,sql.gz.bin,bson.gz.bin,sql.gz.age,bson.gz.age}`,
 		);
 	});
 

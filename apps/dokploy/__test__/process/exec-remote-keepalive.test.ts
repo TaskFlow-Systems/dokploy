@@ -12,6 +12,7 @@ vi.mock("@dokploy/server/utils/servers/destination", () => ({
 
 import type { ExecError } from "@dokploy/server/utils/process/ExecError";
 import { execAsyncRemote } from "@dokploy/server/utils/process/execAsync";
+import { retireSshConnections } from "@dokploy/server/utils/process/sshPool";
 import { getRemoteDocker } from "@dokploy/server/utils/servers/remote-docker";
 import { Client, type ServerChannel, Server as SshServer } from "ssh2";
 import { generateSshTestKey } from "../helpers/ssh-test-key";
@@ -119,6 +120,7 @@ describe("execAsyncRemote over a lost connection", () => {
 	});
 
 	afterEach(async () => {
+		retireSshConnections("build-server");
 		vi.useRealTimers();
 		await ssh.close();
 	});

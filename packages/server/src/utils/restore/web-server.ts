@@ -25,6 +25,7 @@ import {
 	assertRcloneS3DestinationAllowed,
 	buildRcloneS3Command,
 	getRcloneS3Destination,
+	getS3CredentialsOptions,
 } from "../backups/utils";
 import { execAsync } from "../process/execAsync";
 import { formatRestoreError } from "./failure";
@@ -178,6 +179,7 @@ export const restoreWebServerBackup = async (
 			);
 		}
 		const safeDestination = await assertRcloneS3DestinationAllowed(destination);
+		const s3Options = await getS3CredentialsOptions(null, safeDestination);
 		const backupPath = getRcloneS3Destination(safeDestination, objectPath);
 		const { BASE_PATH } = paths();
 
@@ -207,10 +209,12 @@ export const restoreWebServerBackup = async (
 			// Download backup from S3
 			emit("Downloading backup from S3...");
 			await execAsync(
-				buildRcloneS3Command("copyto", safeDestination, [
-					backupPath,
-					downloadedBackupPath,
-				]),
+				buildRcloneS3Command(
+					"copyto",
+					safeDestination,
+					[backupPath, downloadedBackupPath],
+					s3Options,
+				),
 			);
 
 			if (encrypted) {
