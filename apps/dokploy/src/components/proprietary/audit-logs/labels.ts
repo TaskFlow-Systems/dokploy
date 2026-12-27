@@ -19,6 +19,7 @@ export const ACTION_CONFIG: Record<
 	start: { label: "Started", dot: "bg-green-600 dark:bg-green-500" },
 	stop: { label: "Stopped", dot: "bg-yellow-600 dark:bg-yellow-500" },
 	reload: { label: "Reloaded", dot: "bg-orange-600 dark:bg-orange-400" },
+	reveal: { label: "Revealed", dot: "bg-blue-600 dark:bg-blue-400" },
 	run: { label: "Ran", dot: "bg-orange-600 dark:bg-orange-400" },
 	restore: { label: "Restored", dot: "bg-orange-600 dark:bg-orange-400" },
 	move: { label: "Moved", dot: "bg-blue-600 dark:bg-blue-400" },

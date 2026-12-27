@@ -1,12 +1,12 @@
-import { Label } from "@/components/ui/label";
+import { Label } from "~/components/ui/label";
 import {
 	Select,
 	SelectContent,
 	SelectItem,
 	SelectTrigger,
 	SelectValue,
-} from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
+} from "~/components/ui/select";
+import { Switch } from "~/components/ui/switch";
 import { DokployImagesInfo } from "./dokploy-images-info";
 
 const IMAGE_KEEP_OPTIONS = [0, 1, 2, 3, 4, 5];

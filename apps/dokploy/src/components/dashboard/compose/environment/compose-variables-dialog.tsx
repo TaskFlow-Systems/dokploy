@@ -1,9 +1,9 @@
 import { FileCode, Loader2 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { AlertBlock } from "@/components/shared/alert-block";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
+import { AlertBlock } from "~/components/shared/alert-block";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
 import {
 	Dialog,
 	DialogContent,
@@ -11,17 +11,17 @@ import {
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Switch } from "@/components/ui/switch";
+} from "~/components/ui/dialog";
+import { Input } from "~/components/ui/input";
+import { Label } from "~/components/ui/label";
+import { ScrollArea } from "~/components/ui/scroll-area";
+import { Switch } from "~/components/ui/switch";
 import {
 	type ComposeEnvEntry,
 	formatEnvValue,
 	readComposeEnvState,
-} from "@/lib/compose-env";
-import { api } from "@/utils/api";
+} from "~/lib/compose-env";
+import { api } from "~/utils/api";
 
 export interface ComposeEnvImport {
 	entries: ComposeEnvEntry[];

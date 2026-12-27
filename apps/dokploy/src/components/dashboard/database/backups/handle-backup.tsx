@@ -1,4 +1,5 @@
 import { cronExpressionSchema } from "@dokploy/server/db/validations/cron";
+import { hasAgeRecipientsText } from "@dokploy/server/db/validations/destination";
 import { standardSchemaResolver as zodResolver } from "@hookform/resolvers/standard-schema";
 import {
 	CheckIcon,
@@ -483,7 +484,13 @@ export const HandleBackup = ({
 										<FormItem className="">
 											<FormLabel className="flex items-center gap-2">
 												Destination
-												{selectedDestination?.encryptionEnabled && (
+												{hasAgeRecipientsText(
+													(
+														selectedDestination as
+															| { ageRecipients?: string | null }
+															| undefined
+													)?.ageRecipients,
+												) && (
 													<Badge variant="outline">
 														<Lock className="size-3" />
 														Encrypted
@@ -585,10 +592,16 @@ export const HandleBackup = ({
 								/>
 							</div>
 							{databaseType === "web-server" &&
-								selectedDestination?.encryptionEnabled && (
+								hasAgeRecipientsText(
+									(
+										selectedDestination as
+											| { ageRecipients?: string | null }
+											| undefined
+									)?.ageRecipients,
+								) && (
 									<p className="text-xs text-muted-foreground">
-										To restore on a new installation, create a destination with
-										the key you saved outside Dokploy.
+										To restore on a new installation, keep the matching{" "}
+										<code>age</code> private key outside Dokploy.
 									</p>
 								)}
 

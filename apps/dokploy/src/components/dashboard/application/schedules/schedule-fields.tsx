@@ -1,5 +1,4 @@
 import { RefreshCw } from "lucide-react";
-import type { Control } from "react-hook-form";
 import { Button } from "~/components/ui/button";
 import {
 	FormControl,
@@ -34,7 +33,7 @@ export const ScheduleFormField = ({
 	formControl,
 }: {
 	name: string;
-	formControl: Control<any>;
+	formControl: any;
 }) => (
 	<FormField
 		control={formControl}
@@ -83,7 +82,7 @@ export const ComposeServiceField = ({
 	error,
 	onRefresh,
 }: {
-	formControl: Control<any>;
+	formControl: any;
 	services?: string[];
 	isLoading: boolean;
 	error?: { message: string } | null;

@@ -1,6 +1,6 @@
 import { toast } from "sonner";
-import { Input } from "@/components/ui/input";
-import { api } from "@/utils/api";
+import { Input } from "~/components/ui/input";
+import { api } from "~/utils/api";
 
 // What the API returns in place of a saved secret.
 export const SAVED_NOTIFICATION_SECRET = "__DOKPLOY_REDACTED_SECRET__";

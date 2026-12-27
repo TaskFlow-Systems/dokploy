@@ -70,7 +70,11 @@ export const installDemoToastGuard = () => {
 				takeBlockedError();
 				return;
 			}
-			toast.error(typeof error === "function" ? await error(reason) : error);
+			toast.error(
+				(typeof error === "function" ? await error(reason) : error) as
+					| string
+					| undefined,
+			);
 		});
 		return showPromise(pending, rest);
 	}) as typeof toast.promise;

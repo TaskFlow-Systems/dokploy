@@ -10,7 +10,7 @@ import {
 	X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { type Control, useForm } from "react-hook-form";
+import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { AlertBlock } from "~/components/shared/alert-block";
@@ -304,7 +304,7 @@ export const ServerTypeField = ({
 	control,
 	disabled,
 }: {
-	control: Control<any>;
+	control: any;
 	disabled?: boolean;
 }) => (
 	<FormField

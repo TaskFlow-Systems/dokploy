@@ -1,7 +1,7 @@
+import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { SquareTerminal } from "lucide-react";
 import React, { useEffect, useRef } from "react";
-import { FitAddon } from "xterm-addon-fit";
 import { EmptyState } from "~/components/shared/list-states";
 import "@xterm/xterm/css/xterm.css";
 import { AttachAddon } from "@xterm/addon-attach";
@@ -10,7 +10,7 @@ import {
 	TerminalShellSwitch,
 	TerminalWindow,
 } from "~/components/shared/terminal-window";
-import { fixMacOsAltKeys } from "~/lib/terminal-keyboard";
+import { attachTerminalKeyHandlers } from "~/lib/terminal-keyboard";
 import { terminalOptions } from "~/lib/terminal-theme";
 
 interface Props {
@@ -58,7 +58,7 @@ export const DockerTerminal: React.FC<Props> = ({
 			const addonFit = new FitAddon();
 			const clipboardAddon = new ClipboardAddon();
 			term.loadAddon(clipboardAddon);
-			fixMacOsAltKeys(term);
+			attachTerminalKeyHandlers(term);
 			// @ts-expect-error
 			term.open(termRef.current);
 			term.loadAddon(addonFit);

@@ -1,13 +1,31 @@
 import {
 	type ColumnDef,
+	createPaginatedRowModel,
+	createSortedRowModel,
 	flexRender,
-	getCoreRowModel,
-	getPaginationRowModel,
-	getSortedRowModel,
 	type PaginationState,
+	rowPaginationFeature,
+	rowSortingFeature,
 	type SortingState,
-	useReactTable,
+	sortFn_alphanumeric,
+	sortFn_datetime,
+	sortFn_text,
+	tableFeatures,
+	useTable,
 } from "@tanstack/react-table";
+
+const features = tableFeatures({
+	rowSortingFeature,
+	rowPaginationFeature,
+	sortedRowModel: createSortedRowModel(),
+	paginatedRowModel: createPaginatedRowModel(),
+	sortFns: {
+		alphanumeric: sortFn_alphanumeric,
+		datetime: sortFn_datetime,
+		text: sortFn_text,
+	},
+});
+
 import {
 	ArrowUpDown,
 	Cloud,
@@ -155,7 +173,7 @@ export const ShowDnsRecords = ({ dnsProviderId, zoneId }: Props) => {
 			.finally(() => setDeletingId(null));
 	};
 
-	const columns = useMemo<ColumnDef<DnsRecordValue>[]>(
+	const columns = useMemo<ColumnDef<typeof features, DnsRecordValue>[]>(
 		() => [
 			{
 				accessorKey: "type",
@@ -229,7 +247,7 @@ export const ShowDnsRecords = ({ dnsProviderId, zoneId }: Props) => {
 									</Tooltip>
 								);
 							},
-						} satisfies ColumnDef<DnsRecordValue>,
+						} satisfies ColumnDef<typeof features, DnsRecordValue>,
 					]
 				: []),
 			{
@@ -299,7 +317,8 @@ export const ShowDnsRecords = ({ dnsProviderId, zoneId }: Props) => {
 	const resetToFirstPage = () =>
 		setPagination((previous) => ({ ...previous, pageIndex: 0 }));
 
-	const table = useReactTable({
+	const table = useTable({
+		features,
 		data: filteredRecords,
 		columns,
 		getRowId: (row) => row.id,
@@ -309,9 +328,6 @@ export const ShowDnsRecords = ({ dnsProviderId, zoneId }: Props) => {
 		},
 		onSortingChange: setSorting,
 		onPaginationChange: setPagination,
-		getCoreRowModel: getCoreRowModel(),
-		getSortedRowModel: getSortedRowModel(),
-		getPaginationRowModel: getPaginationRowModel(),
 	});
 
 	return (
@@ -443,7 +459,7 @@ export const ShowDnsRecords = ({ dnsProviderId, zoneId }: Props) => {
 																canWrite && isEditable && "cursor-pointer",
 															)}
 														>
-															{row.getVisibleCells().map((cell) => (
+															{row.getAllCells().map((cell) => (
 																<TableCell
 																	key={cell.id}
 																	onClick={

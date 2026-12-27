@@ -1,9 +1,9 @@
 import type { DeployFreezeState } from "@dokploy/server/utils/deployments/deploy-freeze-shared";
+import { Link } from "@tanstack/react-router";
 import { Snowflake } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -13,9 +13,9 @@ import {
 	AlertDialogFooter,
 	AlertDialogHeader,
 	AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
-import { api } from "@/utils/api";
+} from "~/components/ui/alert-dialog";
+import { Button } from "~/components/ui/button";
+import { api } from "~/utils/api";
 
 interface Props {
 	serviceType: "compose" | "application" | "environment";
@@ -189,10 +189,7 @@ export const DeployFreezeBanner = ({
 		(parentEnvFreeze?.scopeType === "environment"
 			? parentEnvFreeze.scopeId
 			: undefined);
-	const envHref =
-		projectId && resolvedEnvId
-			? `/dashboard/project/${projectId}/environment/${resolvedEnvId}`
-			: null;
+	const canShowEnvLink = Boolean(projectId && resolvedEnvId);
 	const envDisplayName = environmentName || "this environment";
 
 	const resumeServiceFreeze = async () => {
@@ -307,16 +304,25 @@ export const DeployFreezeBanner = ({
 										Resume & Deploy
 									</Button>
 								)}
-							{parentEnvFreeze && envHref && (
-								<Button
-									asChild
-									size="sm"
-									variant="outline"
-									className="border-amber-500/60 bg-background/80 hover:bg-background"
-								>
-									<Link href={envHref}>View Environment</Link>
-								</Button>
-							)}
+							{parentEnvFreeze &&
+								canShowEnvLink &&
+								projectId &&
+								resolvedEnvId && (
+									<Button
+										asChild
+										size="sm"
+										variant="outline"
+										className="border-amber-500/60 bg-background/80 hover:bg-background"
+									>
+										<Link
+											to="/project/$projectId"
+											params={{ projectId }}
+											search={{ environmentId: resolvedEnvId }}
+										>
+											View Environment
+										</Link>
+									</Button>
+								)}
 							{parentEnvFreeze &&
 								canManageEnvironmentFreeze &&
 								resolvedEnvId && (

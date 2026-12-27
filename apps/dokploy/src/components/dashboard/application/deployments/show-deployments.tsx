@@ -22,6 +22,7 @@ import { ClearDeployments } from "./clear-deployments";
 import { KillBuild } from "./kill-build";
 import { RefreshToken } from "./refresh-token";
 import { DeploymentDrawer, DeploymentStatusPill } from "./show-deployment";
+import { WebhookSecret } from "./webhook-secret";
 
 interface Props {
 	id: string;
@@ -97,12 +98,25 @@ export const ShowDeployments = ({
 	} = api.compose.cancelDeployment.useMutation();
 
 	const [url, setUrl] = useState("");
+	const [revealedToken, setRevealedToken] = useState<string | null>(null);
+	const { mutateAsync: revealAppToken } =
+		api.application.revealWebhookToken.useMutation();
+	const { mutateAsync: revealComposeToken } =
+		api.compose.revealWebhookToken.useMutation();
 
-	const webhookUrl = useMemo(
-		() =>
-			`${url}/api/deploy${type === "compose" ? "/compose" : ""}/${refreshToken}`,
-		[url, refreshToken, type],
-	);
+	const webhookBase = `${url}/api/deploy${type === "compose" ? "/compose" : ""}/`;
+	const webhookUrl = revealedToken ? `${webhookBase}${revealedToken}` : null;
+
+	const getWebhookUrl = async () => {
+		if (revealedToken) return `${webhookBase}${revealedToken}`;
+		const answer =
+			type === "compose"
+				? await revealComposeToken({ composeId: id })
+				: await revealAppToken({ applicationId: id });
+		const token = answer.refreshToken;
+		setRevealedToken(token);
+		return `${webhookBase}${token}`;
+	};
 
 	// Check for stuck deployment (more than 9 minutes) - only for the most recent deployment
 	const stuckDeployment = useMemo(() => {
@@ -311,16 +325,25 @@ export const ShowDeployments = ({
 				<DropdownMenuContent align="end" className="w-60">
 					{refreshToken && (
 						<DropdownMenuItem
-							onSelect={() => {
-								copy(webhookUrl);
-								toast.success("Webhook URL copied");
+							onSelect={async () => {
+								try {
+									const target = await getWebhookUrl();
+									copy(target);
+									toast.success("Webhook URL copied");
+								} catch {
+									toast.error("You are not allowed to see the webhook URL.");
+								}
 							}}
 						>
 							Copy webhook URL
 						</DropdownMenuItem>
 					)}
 					{refreshToken && canEditService && (
-						<RefreshToken id={id} type={type}>
+						<RefreshToken
+							id={id}
+							type={type}
+							onRefreshed={() => setRevealedToken(null)}
+						>
 							<DropdownMenuItem onSelect={(e) => e.preventDefault()}>
 								Regenerate webhook
 							</DropdownMenuItem>
@@ -441,6 +464,10 @@ export const ShowDeployments = ({
 						<div className="flex justify-end">{optionsMenu}</div>
 					)}
 				</>
+			)}
+
+			{isService && (
+				<WebhookSecret id={id} type={type} webhookUrl={webhookUrl} />
 			)}
 
 			{activeLog && (

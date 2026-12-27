@@ -214,8 +214,10 @@ export const ShowBackups = ({
 															.then(() => {
 																toast.success("Backup completed");
 															})
-															.catch(() => {
-																toast.error("Error creating the backup");
+															.catch((error: Error) => {
+																toast.error(
+																	error.message || "Error creating the backup",
+																);
 															});
 														setActiveManualBackup(undefined);
 													}}
@@ -243,8 +245,10 @@ export const ShowBackups = ({
 																refetch();
 																toast.success("Backup deleted");
 															})
-															.catch(() => {
-																toast.error("Error deleting backup");
+															.catch((error: Error) => {
+																toast.error(
+																	error.message || "Error deleting backup",
+																);
 															});
 													}}
 												>

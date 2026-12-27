@@ -6,8 +6,8 @@ import {
 	TableHead,
 	TableHeader,
 	TableRow,
-} from "@/components/ui/table";
-import type { RouterOutputs } from "@/utils/api";
+} from "~/components/ui/table";
+import type { RouterOutputs } from "~/utils/api";
 
 type Server = RouterOutputs["domainOverview"]["list"]["servers"][number];
 type Renewal = NonNullable<Server["certificateRenewal"]>;

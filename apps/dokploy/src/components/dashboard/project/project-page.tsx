@@ -1,5 +1,7 @@
 import { getRouteApi } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
+import { DeployFreezeBanner } from "~/components/dashboard/shared/deploy-freeze-banner";
+import { DeployFreezeControl } from "~/components/dashboard/shared/deploy-freeze-control";
 import { HeaderSlot } from "~/components/layouts/header";
 import { cn } from "~/lib/utils";
 import { api } from "~/utils/api";
@@ -46,10 +48,14 @@ export const ProjectPage = () => {
 		(environments?.find((e) => e.isDefault) ?? environments?.[0])
 			?.environmentId ??
 		"";
-	const { data: environment } = api.environment.one.useQuery(
-		{ environmentId },
-		{ enabled: !!environmentId, refetchInterval: 5000 },
-	);
+	const { data: environment, refetch: refetchEnvironment } =
+		api.environment.one.useQuery(
+			{ environmentId },
+			{ enabled: !!environmentId, refetchInterval: 5000 },
+		);
+	const canManageEnvFreeze = !!(
+		environment as { canManageDeployFreeze?: boolean } | undefined
+	)?.canManageDeployFreeze;
 	const services = useMemo(
 		() => getEnvironmentServices(environment),
 		[environment],
@@ -100,8 +106,31 @@ export const ProjectPage = () => {
 						onSelect={(id) => navigate({ search: { environmentId: id } })}
 					/>
 				)}
+				{environmentId && canManageEnvFreeze && (
+					<DeployFreezeControl
+						serviceType="environment"
+						serviceId={environmentId}
+						deployFreeze={environment?.deployFreeze}
+						environmentName={environment?.name}
+						onChanged={() => refetchEnvironment()}
+						className="ml-2 max-md:hidden"
+					/>
+				)}
 				<div className="ml-4 flex self-stretch max-lg:hidden">{tabs}</div>
 			</HeaderSlot>
+			{environment?.deployFreeze?.active && environmentId && (
+				<div className="border-b border-border px-4 py-2">
+					<DeployFreezeBanner
+						serviceType="environment"
+						serviceId={environmentId}
+						environmentName={environment?.name}
+						deployFreeze={environment.deployFreeze}
+						canDeploy={canManageEnvFreeze}
+						canManageEnvironmentFreeze={canManageEnvFreeze}
+						onChanged={() => refetchEnvironment()}
+					/>
+				</div>
+			)}
 			<div className="flex h-10 flex-none border-b border-border px-2 lg:hidden">
 				{tabs}
 			</div>

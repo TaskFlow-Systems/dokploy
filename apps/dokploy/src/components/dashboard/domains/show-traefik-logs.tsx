@@ -1,9 +1,9 @@
 import { RefreshCw } from "lucide-react";
-import { AlertBlock } from "@/components/shared/alert-block";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
-import { api } from "@/utils/api";
+import { AlertBlock } from "~/components/shared/alert-block";
+import { Button } from "~/components/ui/button";
+import { Card } from "~/components/ui/card";
+import { cn } from "~/lib/utils";
+import { api } from "~/utils/api";
 
 interface Props {
 	serverId: string | null;

@@ -1,24 +1,21 @@
 import {
 	ADDITIONAL_FLAG_ERROR,
 	ADDITIONAL_FLAG_REGEX,
+	AGE_MAX_RECIPIENTS,
 	DISALLOWED_ADDITIONAL_FLAG_ERROR,
+	getAgeRecipientsValidationError,
+	hasAgeRecipientsText,
 	isDisallowedAdditionalFlag,
 } from "@dokploy/server/db/validations/destination";
 import { standardSchemaResolver as zodResolver } from "@hookform/resolvers/standard-schema";
-import {
-	ChevronRight,
-	FlaskConical,
-	KeyRound,
-	Pencil,
-	Plus,
-	Trash2,
-} from "lucide-react";
+import { ChevronRight, FlaskConical, Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useFieldArray, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
-import { SwitchRow } from "~/components/dashboard/application/schedules/schedule-fields";
+import { AlertBlock } from "~/components/shared/alert-block";
 import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
 import {
 	Collapsible,
 	CollapsibleContent,
@@ -42,6 +39,7 @@ import {
 	FormMessage,
 } from "~/components/ui/form";
 import { Input } from "~/components/ui/input";
+import { Label } from "~/components/ui/label";
 import {
 	Select,
 	SelectContent,
@@ -49,6 +47,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "~/components/ui/select";
+import { Textarea } from "~/components/ui/textarea";
 import { api } from "~/utils/api";
 import { S3_PROVIDERS } from "./constants";
 
@@ -77,8 +76,18 @@ const createAddDestinationSchema = (keysRequired: boolean) =>
 					}),
 				)
 				.optional(),
-			encryptionEnabled: z.boolean(),
-			encryptionKey: z.string(),
+			ageRecipients: z
+				.string()
+				.optional()
+				.superRefine((value, ctx) => {
+					const validationError = getAgeRecipientsValidationError(value);
+					if (validationError) {
+						ctx.addIssue({
+							code: z.ZodIssueCode.custom,
+							message: validationError,
+						});
+					}
+				}),
 		})
 		.superRefine((data, ctx) => {
 			const hasAccessKey = data.accessKeyId.trim().length > 0;
@@ -136,6 +145,8 @@ interface Props {
 
 export const HandleDestinations = ({ destinationId }: Props) => {
 	const [open, setOpen] = useState(false);
+	const [confirmDisableEncryption, setConfirmDisableEncryption] =
+		useState(false);
 	const utils = api.useUtils();
 	const { data: servers } = api.server.withSSHKey.useQuery();
 	const { data: isCloud } = api.settings.isCloud.useQuery();
@@ -182,14 +193,17 @@ export const HandleDestinations = ({ destinationId }: Props) => {
 			secretAccessKey: "",
 			endpoint: "",
 			additionalFlags: [],
-			encryptionEnabled: false,
-			encryptionKey: "",
+			ageRecipients: "",
 		},
 		resolver: zodResolver(destinationSchema),
 	});
 
-	const hasStoredKey = typeof destination?.encryptionKey === "string";
-	const encryptionEnabled = form.watch("encryptionEnabled");
+	const hadAgeRecipients = hasAgeRecipientsText(destination?.ageRecipients);
+	const currentAgeRecipients = form.watch("ageRecipients");
+	const isDisablingEncryption =
+		Boolean(destinationId) &&
+		hadAgeRecipients &&
+		!hasAgeRecipientsText(currentAgeRecipients);
 	const selectedProvider = form.watch("provider");
 	const accessKeyId = form.watch("accessKeyId");
 	const secretAccessKey = form.watch("secretAccessKey");
@@ -214,23 +228,18 @@ export const HandleDestinations = ({ destinationId }: Props) => {
 				endpoint: destination.endpoint,
 				additionalFlags:
 					destination.additionalFlags?.map((f) => ({ value: f })) ?? [],
-				encryptionEnabled: destination.encryptionEnabled,
-				encryptionKey: destination.encryptionKey ?? "",
+				ageRecipients: destination.ageRecipients ?? "",
 			});
+			setConfirmDisableEncryption(false);
 		} else {
 			form.reset();
+			setConfirmDisableEncryption(false);
 		}
 	}, [form, form.reset, form.formState.isSubmitSuccessful, destination]);
 
 	const onSubmit = async (data: AddDestination) => {
-		if (
-			!hasStoredKey &&
-			data.encryptionEnabled &&
-			data.encryptionKey.length < 16
-		) {
-			form.setError("encryptionKey", {
-				message: "The encryption key must be at least 16 characters",
-			});
+		if (isDisablingEncryption && !confirmDisableEncryption) {
+			toast.error("Confirm disabling backup encryption before saving");
 			return;
 		}
 		const hasKeys =
@@ -246,11 +255,7 @@ export const HandleDestinations = ({ destinationId }: Props) => {
 			secretAccessKey: hasKeys ? data.secretAccessKey : "",
 			destinationId: destinationId || "",
 			additionalFlags: data.additionalFlags?.map((f) => f.value) ?? [],
-			encryptionEnabled: data.encryptionEnabled,
-			encryptionKey:
-				hasStoredKey || !data.encryptionEnabled
-					? undefined
-					: data.encryptionKey,
+			ageRecipients: data.ageRecipients?.trim() || null,
 		})
 			.then(async () => {
 				toast.success(`Destination ${destinationId ? "Updated" : "Created"}`);
@@ -487,65 +492,56 @@ export const HandleDestinations = ({ destinationId }: Props) => {
 							)}
 						</div>
 
-						<div className="rounded-lg border border-border divide-y divide-border">
+						<div className="space-y-3 rounded-lg border border-border p-4">
 							<FormField
 								control={form.control}
-								name="encryptionEnabled"
+								name="ageRecipients"
 								render={({ field }) => (
-									<SwitchRow
-										title="Encrypt backups"
-										description="Encrypted before upload. Existing backups stay as they are."
-										checked={field.value}
-										onCheckedChange={field.onChange}
-									/>
+									<FormItem>
+										<FormLabel>Backup encryption (age recipients)</FormLabel>
+										<FormDescription>
+											Optional post-quantum public keys (<code>age1pq1…</code>
+											), one per line (up to {AGE_MAX_RECIPIENTS}). When set,
+											backups are encrypted with <code>age</code> before upload
+											and fail rather than uploading plaintext if{" "}
+											<code>/usr/local/bin/age</code> is unavailable.
+										</FormDescription>
+										<FormControl>
+											<Textarea
+												placeholder="age1pq1..."
+												className="min-h-24 font-mono text-xs"
+												{...field}
+												value={field.value ?? ""}
+											/>
+										</FormControl>
+										<FormMessage />
+									</FormItem>
 								)}
 							/>
-							{(encryptionEnabled || hasStoredKey) && (
-								<FormField
-									control={form.control}
-									name="encryptionKey"
-									render={({ field }) => (
-										<FormItem className="px-4 py-3">
-											<FormLabel>Encryption key</FormLabel>
-											<div className="flex items-center gap-2">
-												<FormControl>
-													<Input
-														type="password"
-														enableCopyButton
-														readOnly={hasStoredKey}
-														placeholder="At least 16 characters"
-														{...field}
-													/>
-												</FormControl>
-												{!hasStoredKey && (
-													<Button
-														type="button"
-														variant="secondary"
-														onClick={() =>
-															form.setValue(
-																"encryptionKey",
-																Array.from(
-																	crypto.getRandomValues(new Uint8Array(32)),
-																	(byte) => byte.toString(16).padStart(2, "0"),
-																).join(""),
-																{ shouldValidate: true },
-															)
-														}
-													>
-														<KeyRound className="size-3.5" />
-														Generate
-													</Button>
-												)}
-											</div>
-											<p className="text-xs text-yellow-600 dark:text-yellow-500">
-												{hasStoredKey
-													? "Can't be changed. Keep a copy outside Dokploy or encrypted backups can't be restored."
-													: "Can't be changed once saved. Keep a copy outside Dokploy or encrypted backups can't be restored."}
-											</p>
-											<FormMessage />
-										</FormItem>
-									)}
-								/>
+							{isDisablingEncryption && (
+								<div className="space-y-2">
+									<AlertBlock type="warning">
+										Removing all age recipients will upload future backups
+										unencrypted. Existing <code>.age</code> archives remain
+										encrypted.
+									</AlertBlock>
+									<div className="flex items-center gap-2">
+										<Checkbox
+											id="confirm-disable-age-encryption"
+											checked={confirmDisableEncryption}
+											onCheckedChange={(checked) =>
+												setConfirmDisableEncryption(checked === true)
+											}
+										/>
+										<Label
+											htmlFor="confirm-disable-age-encryption"
+											className="text-sm font-normal cursor-pointer"
+										>
+											I understand future backups to this destination will not
+											be encrypted
+										</Label>
+									</div>
+								</div>
 							)}
 						</div>
 

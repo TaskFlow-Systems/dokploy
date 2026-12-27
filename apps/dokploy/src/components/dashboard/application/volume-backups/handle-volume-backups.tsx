@@ -1,4 +1,5 @@
 import { cronExpressionSchema } from "@dokploy/server/db/validations/cron";
+import { hasAgeRecipientsText } from "@dokploy/server/db/validations/destination";
 import { standardSchemaResolver as zodResolver } from "@hookform/resolvers/standard-schema";
 import { Lock, Pencil, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -381,7 +382,13 @@ export const HandleVolumeBackups = ({
 									<FormItem>
 										<FormLabel className="flex items-center gap-2">
 											Destination
-											{selectedDestination?.encryptionEnabled && (
+											{hasAgeRecipientsText(
+												(
+													selectedDestination as
+														| { ageRecipients?: string | null }
+														| undefined
+												)?.ageRecipients,
+											) && (
 												<Lock
 													className="size-3 text-muted-foreground"
 													aria-label="Encrypted"

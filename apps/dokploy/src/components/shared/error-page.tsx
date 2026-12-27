@@ -76,6 +76,14 @@ export function ErrorPage({ statusCode, error, onRetry }: Props) {
 									Try again
 								</Button>
 							)}
+							{displayStatusCode >= 500 && (
+								<Button
+									variant="outline"
+									onClick={() => window.location.reload()}
+								>
+									Reload page
+								</Button>
+							)}
 							<Link
 								to="/projects"
 								className={buttonVariants({

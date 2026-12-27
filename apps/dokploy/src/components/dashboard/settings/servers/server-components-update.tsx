@@ -1,8 +1,8 @@
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
+import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
 import {
 	Dialog,
 	DialogContent,
@@ -10,10 +10,10 @@ import {
 	DialogHeader,
 	DialogTitle,
 	DialogTrigger,
-} from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import { cn } from "@/lib/utils";
-import { api } from "@/utils/api";
+} from "~/components/ui/dialog";
+import { Label } from "~/components/ui/label";
+import { cn } from "~/lib/utils";
+import { api } from "~/utils/api";
 
 const UPDATABLE_COMPONENTS = [
 	"docker",

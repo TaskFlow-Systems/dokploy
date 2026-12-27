@@ -3,6 +3,10 @@ import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
+import {
+	type ComposeEnvImport,
+	ComposeVariablesDialog,
+} from "~/components/dashboard/compose/environment/compose-variables-dialog";
 import { useEnvCompletionSource } from "~/components/shared/env-autocomplete";
 import {
 	Form,
@@ -13,6 +17,7 @@ import {
 } from "~/components/ui/form";
 import { Secrets } from "~/components/ui/secrets";
 import { Switch } from "~/components/ui/switch";
+import { mergeComposeEnv } from "~/lib/compose-env";
 import { api } from "~/utils/api";
 import type { ServiceType } from "../advanced/show-resources";
 import { EnvSaveBar } from "./show";
@@ -32,6 +37,11 @@ interface Props {
 export const ShowEnvironment = ({ id, type }: Props) => {
 	const { data: permissions } = api.user.getPermissions.useQuery();
 	const canWrite = permissions?.envVars.write ?? false;
+	const canImportComposeVariables =
+		type === "compose" &&
+		canWrite &&
+		(permissions?.envVars.read ?? false) &&
+		(permissions?.service.create ?? false);
 	const queryMap = {
 		compose: () =>
 			api.compose.one.useQuery({ composeId: id }, { enabled: !!id }),
@@ -67,6 +77,11 @@ export const ShowEnvironment = ({ id, type }: Props) => {
 	const { mutateAsync, isPending } = mutationMap[type]
 		? mutationMap[type]()
 		: api.mongo.saveEnvironment.useMutation();
+	const { mutateAsync: revealComposeEnv } =
+		api.compose.revealEnvironment.useMutation();
+	const [revealedEnvironment, setRevealedEnvironment] = useState<string | null>(
+		null,
+	);
 
 	const form = useForm<EnvironmentSchema>({
 		defaultValues: {
@@ -87,13 +102,15 @@ export const ShowEnvironment = ({ id, type }: Props) => {
 	const showCreateEnvFileToggle =
 		type === "compose" &&
 		(composeData?.sourceType !== "raw" || composeData?.createEnvFile === false);
+	const baselineEnvironment = revealedEnvironment ?? data?.env ?? "";
 	const hasChanges =
-		currentEnvironment !== (data?.env || "") ||
+		currentEnvironment !== baselineEnvironment ||
 		(showCreateEnvFileToggle &&
 			currentCreateEnvFile !== (composeData?.createEnvFile ?? true));
 
 	useEffect(() => {
 		if (data) {
+			setRevealedEnvironment(null);
 			form.reset({
 				environment: data.env || "",
 				createEnvFile: composeData?.createEnvFile ?? true,
@@ -117,6 +134,7 @@ export const ShowEnvironment = ({ id, type }: Props) => {
 		})
 			.then(async () => {
 				toast.success("Environments Added");
+				setRevealedEnvironment(null);
 				await refetch();
 			})
 			.catch(() => {
@@ -126,9 +144,38 @@ export const ShowEnvironment = ({ id, type }: Props) => {
 
 	const handleCancel = () => {
 		form.reset({
-			environment: data?.env || "",
+			environment: baselineEnvironment,
 			createEnvFile: composeData?.createEnvFile ?? true,
 		});
+	};
+
+	const revealForEditing = async (): Promise<boolean> => {
+		if (type !== "compose" || revealedEnvironment !== null) return true;
+		if (hasChanges) {
+			toast.error("Save or cancel changes before importing variables");
+			return false;
+		}
+		try {
+			const values = await revealComposeEnv({ composeId: id });
+			setRevealedEnvironment(values.env);
+			form.setValue("environment", values.env, { shouldDirty: false });
+			return true;
+		} catch (error) {
+			toast.error(
+				error instanceof Error ? error.message : "Could not load environment",
+			);
+			return false;
+		}
+	};
+
+	const handleComposeImport = ({
+		entries,
+		active,
+		header,
+	}: ComposeEnvImport) => {
+		const current = form.getValues("environment") ?? "";
+		const next = mergeComposeEnv(current, entries, { active, header });
+		form.setValue("environment", next, { shouldDirty: true });
 	};
 
 	// Add keyboard shortcut for Ctrl+S/Cmd+S
@@ -153,6 +200,17 @@ export const ShowEnvironment = ({ id, type }: Props) => {
 				onSubmit={form.handleSubmit(onSubmit)}
 				className="flex w-full flex-col gap-6"
 			>
+				{canImportComposeVariables && (
+					<div className="flex justify-end">
+						<ComposeVariablesDialog
+							composeId={id}
+							currentEnv={currentEnvironment ?? ""}
+							createEnvFile={currentCreateEnvFile}
+							beforeOpen={revealForEditing}
+							onImport={handleComposeImport}
+						/>
+					</div>
+				)}
 				<Secrets
 					name="environment"
 					title="Variables"

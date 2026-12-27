@@ -1,10 +1,11 @@
 import { standardSchemaResolver as zodResolver } from "@hookform/resolvers/standard-schema";
-import { Plus, Trash2 } from "lucide-react";
+import { Loader2, Plus, Trash2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
 import { useFieldArray, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
+import { AlertBlock } from "~/components/shared/alert-block";
 import { Button } from "~/components/ui/button";
 import {
 	Dialog,
@@ -64,10 +65,22 @@ export const ManageTraefikPorts = ({ children, serverId }: Props) => {
 		name: "ports",
 	});
 
-	const { data: currentPorts, refetch: refetchPorts } =
-		api.settings.getTraefikPorts.useQuery({
+	const {
+		data: currentPorts,
+		isLoading: isLoadingPorts,
+		isError: isPortsError,
+		error: portsError,
+		refetch: refetchPorts,
+	} = api.settings.getTraefikPorts.useQuery(
+		{
 			serverId,
-		});
+		},
+		{
+			enabled: open,
+			retry: false,
+		},
+	);
+	const isPortsUnavailable = isLoadingPorts || isPortsError;
 
 	const { mutateAsync: updatePorts, isPending } =
 		api.settings.updateTraefikPorts.useMutation();
@@ -100,6 +113,7 @@ export const ManageTraefikPorts = ({ children, serverId }: Props) => {
 	};
 
 	const onSubmit = async (data: TraefikPortsForm) => {
+		if (isPortsUnavailable) return;
 		try {
 			await executeWithHealthCheck(() =>
 				updatePorts({
@@ -128,9 +142,17 @@ export const ManageTraefikPorts = ({ children, serverId }: Props) => {
 							onSubmit={form.handleSubmit(onSubmit)}
 							className="flex flex-col gap-4"
 						>
-							{fields.length === 0 ? (
+							{isLoadingPorts ? (
+								<div className="flex w-full items-center justify-center py-10">
+									<Loader2 className="size-6 animate-spin text-muted-foreground" />
+								</div>
+							) : isPortsError ? (
+								<AlertBlock type="error">
+									{portsError?.message || "Failed to load Traefik ports."}
+								</AlertBlock>
+							) : fields.length === 0 ? (
 								<p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
-									No additional ports. Traefik only publishes 80 and 443.
+									No additional ports. Traefik only publishes 443.
 								</p>
 							) : (
 								<div className="flex flex-col gap-3">
@@ -232,6 +254,7 @@ export const ManageTraefikPorts = ({ children, serverId }: Props) => {
 								type="button"
 								variant="outline"
 								size="sm"
+								disabled={isPortsUnavailable}
 								onClick={handleAddPort}
 								className="self-start"
 							>
@@ -252,6 +275,9 @@ export const ManageTraefikPorts = ({ children, serverId }: Props) => {
 								</Button>
 								<Button
 									type="submit"
+									disabled={
+										isPortsUnavailable || isPending || isHealthCheckExecuting
+									}
 									isLoading={isPending || isHealthCheckExecuting}
 								>
 									Save

@@ -70,13 +70,13 @@ export const CopyLogsButton = ({ logs }: { logs: LogLine[] }) => {
 			className="size-8 text-muted-foreground"
 			aria-label="Copy logs"
 			disabled={logs.length === 0}
-			onClick={() => {
+			onClick={async () => {
 				const content = logs
 					.map(({ timestamp, message }) =>
 						`${timestamp?.toISOString() || ""} ${message}`.trim(),
 					)
 					.join("\n");
-				if (copy(content)) {
+				if (await copy(content)) {
 					setCopied(true);
 					setTimeout(() => setCopied(false), 2000);
 				}

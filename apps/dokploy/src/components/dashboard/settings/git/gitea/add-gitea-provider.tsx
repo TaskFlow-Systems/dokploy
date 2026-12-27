@@ -80,7 +80,7 @@ export const AddGiteaProviderForm = ({ onClose }: { onClose: () => void }) => {
 				organizationName: data.organizationName,
 			})) as unknown as GiteaProviderResponse;
 
-			if (!result || !result.giteaId) {
+			if (!result?.giteaId) {
 				toast.error("Failed to get Gitea ID from response");
 				return;
 			}

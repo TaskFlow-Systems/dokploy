@@ -1,4 +1,3 @@
-import { loadStripe } from "@stripe/stripe-js";
 import { Link, useLocation } from "@tanstack/react-router";
 import clsx from "clsx";
 import {
@@ -34,10 +33,6 @@ import { Progress } from "~/components/ui/progress";
 import { Switch } from "~/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { api } from "~/utils/api";
-
-const stripePromise = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
-	? loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY)
-	: null;
 
 /** Precio legacy / Hobby: $4.50/mo primer servidor, $3.50 siguientes; anual $45.90 primero, $35.70 siguientes. */
 export const calculatePrice = (count: number, isAnnual = false) => {
@@ -126,7 +121,6 @@ export const ShowBilling = () => {
 		tier: "legacy" | "hobby" | "startup",
 		productId: string,
 	) => {
-		const stripe = await stripePromise;
 		const serverQuantity =
 			tier === "startup"
 				? startupServerQuantity
@@ -140,10 +134,12 @@ export const ShowBilling = () => {
 				serverQuantity,
 				isAnnual,
 			})
-				.then(async (session) => {
-					await stripe?.redirectToCheckout({
-						sessionId: session.sessionId,
-					});
+				.then((session) => {
+					if (!session.url) {
+						toast.error("Missing checkout URL");
+						return;
+					}
+					window.location.href = session.url;
 				})
 				.catch((error) => toast.error(error.message));
 		}

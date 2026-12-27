@@ -9,7 +9,7 @@ import {
 	Webhook,
 } from "lucide-react";
 import { type ComponentType, useEffect, useState } from "react";
-import { type Control, useFieldArray, useForm } from "react-hook-form";
+import { useFieldArray, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { SwitchRow } from "~/components/dashboard/application/schedules/schedule-fields";
@@ -51,6 +51,7 @@ import {
 import { Input } from "~/components/ui/input";
 import { cn } from "~/lib/utils";
 import { api } from "~/utils/api";
+import { NotificationSecretInput } from "./notification-secret-input";
 import { ProjectScope } from "./project-scope";
 
 const notificationBaseSchema = z.object({
@@ -61,6 +62,7 @@ const notificationBaseSchema = z.object({
 	appBuildError: z.boolean().default(false),
 	databaseBackup: z.boolean().default(false),
 	dokployBackup: z.boolean().default(false),
+	dokployBackupErrorsOnly: z.boolean().default(false),
 	volumeBackup: z.boolean().default(false),
 	dokployRestart: z.boolean().default(false),
 	dockerCleanup: z.boolean().default(false),
@@ -220,14 +222,18 @@ const TextField = ({
 	description,
 	type,
 	className,
+	secretField,
+	notificationId,
 }: {
-	control: Control<any>;
+	control: any;
 	name: string;
 	label: string;
 	placeholder?: string;
 	description?: string;
 	type?: string;
 	className?: string;
+	secretField?: string;
+	notificationId?: string;
 }) => (
 	<FormField
 		control={control}
@@ -236,13 +242,25 @@ const TextField = ({
 			<FormItem className={className}>
 				<FormLabel>{label}</FormLabel>
 				<FormControl>
-					<Input
-						type={type}
-						placeholder={placeholder}
-						autoComplete="off"
-						{...field}
-						value={field.value ?? ""}
-					/>
+					{secretField ? (
+						<NotificationSecretInput
+							name={field.name}
+							value={field.value}
+							onChange={field.onChange}
+							onBlur={field.onBlur}
+							placeholder={placeholder}
+							notificationId={notificationId}
+							secretField={secretField}
+						/>
+					) : (
+						<Input
+							type={type}
+							placeholder={placeholder}
+							autoComplete="off"
+							{...field}
+							value={field.value ?? ""}
+						/>
+					)}
 				</FormControl>
 				{description && <FormDescription>{description}</FormDescription>}
 				<FormMessage />
@@ -394,6 +412,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					dokployRestart: notification.dokployRestart,
 					databaseBackup: notification.databaseBackup,
 					dokployBackup: notification.dokployBackup,
+					dokployBackupErrorsOnly: notification.dokployBackupErrorsOnly,
 					volumeBackup: notification.volumeBackup,
 					dockerCleanup: notification.dockerCleanup,
 					webhookUrl: notification.slack?.webhookUrl,
@@ -410,6 +429,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					dokployRestart: notification.dokployRestart,
 					databaseBackup: notification.databaseBackup,
 					dokployBackup: notification.dokployBackup,
+					dokployBackupErrorsOnly: notification.dokployBackupErrorsOnly,
 					volumeBackup: notification.volumeBackup,
 					botToken: notification.telegram?.botToken,
 					messageThreadId: notification.telegram?.messageThreadId || "",
@@ -427,6 +447,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					dokployRestart: notification.dokployRestart,
 					databaseBackup: notification.databaseBackup,
 					dokployBackup: notification.dokployBackup,
+					dokployBackupErrorsOnly: notification.dokployBackupErrorsOnly,
 					volumeBackup: notification.volumeBackup,
 					type: notification.notificationType,
 					webhookUrl: notification.discord?.webhookUrl,
@@ -443,6 +464,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					dokployRestart: notification.dokployRestart,
 					databaseBackup: notification.databaseBackup,
 					dokployBackup: notification.dokployBackup,
+					dokployBackupErrorsOnly: notification.dokployBackupErrorsOnly,
 					volumeBackup: notification.volumeBackup,
 					type: notification.notificationType,
 					smtpServer: notification.email?.smtpServer,
@@ -463,6 +485,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					dokployRestart: notification.dokployRestart,
 					databaseBackup: notification.databaseBackup,
 					dokployBackup: notification.dokployBackup,
+					dokployBackupErrorsOnly: notification.dokployBackupErrorsOnly,
 					volumeBackup: notification.volumeBackup,
 					type: notification.notificationType,
 					apiKey: notification.resend?.apiKey,
@@ -480,6 +503,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					dokployRestart: notification.dokployRestart,
 					databaseBackup: notification.databaseBackup,
 					dokployBackup: notification.dokployBackup,
+					dokployBackupErrorsOnly: notification.dokployBackupErrorsOnly,
 					volumeBackup: notification.volumeBackup,
 					type: notification.notificationType,
 					appToken: notification.gotify?.appToken,
@@ -498,6 +522,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					dokployRestart: notification.dokployRestart,
 					databaseBackup: notification.databaseBackup,
 					dokployBackup: notification.dokployBackup,
+					dokployBackupErrorsOnly: notification.dokployBackupErrorsOnly,
 					volumeBackup: notification.volumeBackup,
 					type: notification.notificationType,
 					accessToken: notification.ntfy?.accessToken || "",
@@ -516,6 +541,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					dokployRestart: notification.dokployRestart,
 					databaseBackup: notification.databaseBackup,
 					dokployBackup: notification.dokployBackup,
+					dokployBackupErrorsOnly: notification.dokployBackupErrorsOnly,
 					volumeBackup: notification.volumeBackup,
 					type: notification.notificationType,
 					webhookUrl: notification.mattermost?.webhookUrl,
@@ -533,6 +559,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					dokployRestart: notification.dokployRestart,
 					databaseBackup: notification.databaseBackup,
 					dokployBackup: notification.dokployBackup,
+					dokployBackupErrorsOnly: notification.dokployBackupErrorsOnly,
 					type: notification.notificationType,
 					webhookUrl: notification.lark?.webhookUrl,
 					name: notification.name,
@@ -548,6 +575,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					dokployRestart: notification.dokployRestart,
 					databaseBackup: notification.databaseBackup,
 					dokployBackup: notification.dokployBackup,
+					dokployBackupErrorsOnly: notification.dokployBackupErrorsOnly,
 					volumeBackup: notification.volumeBackup,
 					type: notification.notificationType,
 					webhookUrl: notification.teams?.webhookUrl,
@@ -563,6 +591,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					dokployRestart: notification.dokployRestart,
 					databaseBackup: notification.databaseBackup,
 					dokployBackup: notification.dokployBackup,
+					dokployBackupErrorsOnly: notification.dokployBackupErrorsOnly,
 					type: notification.notificationType,
 					endpoint: notification.custom?.endpoint || "",
 					headers: notification.custom?.headers
@@ -586,6 +615,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					dokployRestart: notification.dokployRestart,
 					databaseBackup: notification.databaseBackup,
 					dokployBackup: notification.dokployBackup,
+					dokployBackupErrorsOnly: notification.dokployBackupErrorsOnly,
 					volumeBackup: notification.volumeBackup,
 					type: notification.notificationType,
 					userKey: notification.pushover?.userKey,
@@ -626,6 +656,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 			dokployRestart,
 			databaseBackup,
 			dokployBackup,
+			dokployBackupErrorsOnly,
 			volumeBackup,
 			dockerCleanup,
 			serverThreshold,
@@ -639,6 +670,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 				dokployRestart: dokployRestart,
 				databaseBackup: databaseBackup,
 				dokployBackup: dokployBackup,
+				dokployBackupErrorsOnly: dokployBackupErrorsOnly,
 				volumeBackup: volumeBackup,
 				webhookUrl: data.webhookUrl,
 				channel: data.channel,
@@ -656,6 +688,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 				dokployRestart: dokployRestart,
 				databaseBackup: databaseBackup,
 				dokployBackup: dokployBackup,
+				dokployBackupErrorsOnly: dokployBackupErrorsOnly,
 				volumeBackup: volumeBackup,
 				botToken: data.botToken,
 				messageThreadId: data.messageThreadId || "",
@@ -674,6 +707,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 				dokployRestart: dokployRestart,
 				databaseBackup: databaseBackup,
 				dokployBackup: dokployBackup,
+				dokployBackupErrorsOnly: dokployBackupErrorsOnly,
 				volumeBackup: volumeBackup,
 				webhookUrl: data.webhookUrl,
 				decoration: data.decoration,
@@ -691,6 +725,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 				dokployRestart: dokployRestart,
 				databaseBackup: databaseBackup,
 				dokployBackup: dokployBackup,
+				dokployBackupErrorsOnly: dokployBackupErrorsOnly,
 				volumeBackup: volumeBackup,
 				smtpServer: data.smtpServer,
 				smtpPort: data.smtpPort,
@@ -712,6 +747,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 				dokployRestart: dokployRestart,
 				databaseBackup: databaseBackup,
 				dokployBackup: dokployBackup,
+				dokployBackupErrorsOnly: dokployBackupErrorsOnly,
 				volumeBackup: volumeBackup,
 				apiKey: data.apiKey,
 				fromAddress: data.fromAddress,
@@ -730,6 +766,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 				dokployRestart: dokployRestart,
 				databaseBackup: databaseBackup,
 				dokployBackup: dokployBackup,
+				dokployBackupErrorsOnly: dokployBackupErrorsOnly,
 				volumeBackup: volumeBackup,
 				serverUrl: data.serverUrl,
 				appToken: data.appToken,
@@ -749,6 +786,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 				dokployRestart: dokployRestart,
 				databaseBackup: databaseBackup,
 				dokployBackup: dokployBackup,
+				dokployBackupErrorsOnly: dokployBackupErrorsOnly,
 				volumeBackup: volumeBackup,
 				serverUrl: data.serverUrl,
 				accessToken: data.accessToken || "",
@@ -768,6 +806,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 				dokployRestart: dokployRestart,
 				databaseBackup: databaseBackup,
 				dokployBackup: dokployBackup,
+				dokployBackupErrorsOnly: dokployBackupErrorsOnly,
 				volumeBackup: volumeBackup,
 				webhookUrl: data.webhookUrl,
 				channel: data.channel || undefined,
@@ -786,6 +825,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 				dokployRestart: dokployRestart,
 				databaseBackup: databaseBackup,
 				dokployBackup: dokployBackup,
+				dokployBackupErrorsOnly: dokployBackupErrorsOnly,
 				volumeBackup: volumeBackup,
 				webhookUrl: data.webhookUrl,
 				name: data.name,
@@ -802,6 +842,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 				dokployRestart: dokployRestart,
 				databaseBackup: databaseBackup,
 				dokployBackup: dokployBackup,
+				dokployBackupErrorsOnly: dokployBackupErrorsOnly,
 				volumeBackup: volumeBackup,
 				webhookUrl: data.webhookUrl,
 				name: data.name,
@@ -829,6 +870,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 				dokployRestart: dokployRestart,
 				databaseBackup: databaseBackup,
 				dokployBackup: dokployBackup,
+				dokployBackupErrorsOnly: dokployBackupErrorsOnly,
 				volumeBackup: volumeBackup,
 				endpoint: data.endpoint,
 				headers: headersRecord,
@@ -850,6 +892,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 				dokployRestart: dokployRestart,
 				databaseBackup: databaseBackup,
 				dokployBackup: dokployBackup,
+				dokployBackupErrorsOnly: dokployBackupErrorsOnly,
 				volumeBackup: volumeBackup,
 				userKey: data.userKey,
 				apiToken: data.apiToken,
@@ -900,22 +943,26 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 		try {
 			if (data.type === "slack") {
 				await testSlackConnection({
+					notificationId: notificationId || undefined,
 					webhookUrl: data.webhookUrl,
 					channel: data.channel ?? "",
 				});
 			} else if (data.type === "telegram") {
 				await testTelegramConnection({
+					notificationId: notificationId || undefined,
 					botToken: data.botToken,
 					chatId: data.chatId,
 					messageThreadId: data.messageThreadId || "",
 				});
 			} else if (data.type === "discord") {
 				await testDiscordConnection({
+					notificationId: notificationId || undefined,
 					webhookUrl: data.webhookUrl,
 					decoration: data.decoration,
 				});
 			} else if (data.type === "email") {
 				await testEmailConnection({
+					notificationId: notificationId || undefined,
 					smtpServer: data.smtpServer,
 					smtpPort: data.smtpPort,
 					username: data.username,
@@ -925,12 +972,14 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 				});
 			} else if (data.type === "resend") {
 				await testResendConnection({
+					notificationId: notificationId || undefined,
 					apiKey: data.apiKey,
 					fromAddress: data.fromAddress,
 					toAddresses: data.toAddresses,
 				});
 			} else if (data.type === "gotify") {
 				await testGotifyConnection({
+					notificationId: notificationId || undefined,
 					serverUrl: data.serverUrl,
 					appToken: data.appToken,
 					priority: data.priority ?? 5,
@@ -938,6 +987,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 				});
 			} else if (data.type === "ntfy") {
 				await testNtfyConnection({
+					notificationId: notificationId || undefined,
 					serverUrl: data.serverUrl,
 					topic: data.topic,
 					accessToken: data.accessToken || "",
@@ -945,16 +995,19 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 				});
 			} else if (data.type === "mattermost") {
 				await testMattermostConnection({
+					notificationId: notificationId || undefined,
 					webhookUrl: data.webhookUrl,
 					channel: data.channel || undefined,
 					username: data.username || undefined,
 				});
 			} else if (data.type === "lark") {
 				await testLarkConnection({
+					notificationId: notificationId || undefined,
 					webhookUrl: data.webhookUrl,
 				});
 			} else if (data.type === "teams") {
 				await testTeamsConnection({
+					notificationId: notificationId || undefined,
 					webhookUrl: data.webhookUrl,
 				});
 			} else if (data.type === "custom") {
@@ -969,6 +1022,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 							)
 						: undefined;
 				await testCustomConnection({
+					notificationId: notificationId || undefined,
 					endpoint: data.endpoint,
 					headers: headersRecord,
 				});
@@ -982,6 +1036,7 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					);
 				}
 				await testPushoverConnection({
+					notificationId: notificationId || undefined,
 					userKey: data.userKey,
 					apiToken: data.apiToken,
 					priority: data.priority ?? 0,
@@ -1098,6 +1153,8 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 						name="webhookUrl"
 						label="Webhook URL"
 						placeholder="https://hooks.slack.com/services/..."
+						secretField="webhookUrl"
+						notificationId={notificationId}
 						className="sm:col-span-2"
 					/>
 				</>
@@ -1111,6 +1168,8 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 						name="botToken"
 						label="Bot token"
 						placeholder="6660491268:AAFMGmaj..."
+						secretField="botToken"
+						notificationId={notificationId}
 					/>
 					<TextField
 						control={control}
@@ -1138,6 +1197,8 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					name="webhookUrl"
 					label="Webhook URL"
 					placeholder="https://discord.com/api/webhooks/..."
+					secretField="webhookUrl"
+					notificationId={notificationId}
 					className="sm:col-span-2"
 				/>
 			),
@@ -1189,6 +1250,8 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 						label="Password"
 						type="password"
 						placeholder="************"
+						secretField="password"
+						notificationId={notificationId}
 					/>
 					<TextField
 						control={control}
@@ -1210,6 +1273,8 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 						label="API key"
 						type="password"
 						placeholder="re_********"
+						secretField="apiKey"
+						notificationId={notificationId}
 					/>
 					<TextField
 						control={control}
@@ -1235,6 +1300,8 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 						name="appToken"
 						label="App token"
 						placeholder="AzxcvbnmKjhgfdsa..."
+						secretField="appToken"
+						notificationId={notificationId}
 					/>
 				</>
 			),
@@ -1292,6 +1359,8 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 						name="accessToken"
 						label="Access token"
 						placeholder="Leave blank for public topics"
+						secretField="accessToken"
+						notificationId={notificationId}
 					/>
 					<FormField
 						control={control}
@@ -1327,6 +1396,8 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					name="webhookUrl"
 					label="Webhook URL"
 					placeholder="https://mattermost.example.com/hooks/..."
+					secretField="webhookUrl"
+					notificationId={notificationId}
 					className="sm:col-span-2"
 				/>
 			),
@@ -1355,6 +1426,8 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					name="webhookUrl"
 					label="Webhook URL"
 					placeholder="https://open.larksuite.com/open-apis/bot/v2/hook/..."
+					secretField="webhookUrl"
+					notificationId={notificationId}
 					className="sm:col-span-2"
 				/>
 			),
@@ -1367,6 +1440,8 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					label="Webhook URL"
 					placeholder="https://xxx.webhook.office.com/webhookb2/..."
 					description="Incoming Webhook URL from the channel settings."
+					secretField="webhookUrl"
+					notificationId={notificationId}
 					className="sm:col-span-2"
 				/>
 			),
@@ -1379,12 +1454,16 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 						name="userKey"
 						label="User key"
 						placeholder="ub3de9kl2q..."
+						secretField="userKey"
+						notificationId={notificationId}
 					/>
 					<TextField
 						control={control}
 						name="apiToken"
 						label="API token"
 						placeholder="a3d9k2q7m4..."
+						secretField="apiToken"
+						notificationId={notificationId}
 					/>
 				</>
 			),
@@ -1480,6 +1559,8 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 					label="Webhook URL"
 					placeholder="https://api.example.com/webhook"
 					description="Receives a POST with the event payload."
+					secretField="endpoint"
+					notificationId={notificationId}
 					className="sm:col-span-2"
 				/>
 			),
@@ -1633,18 +1714,34 @@ export const HandleNotifications = ({ notificationId }: Props) => {
 										event.scope === "all" ||
 										(event.scope === "cloud") === !!isCloud,
 								).map((event) => (
-									<FormField
-										key={event.name}
-										control={control}
-										name={event.name}
-										render={({ field }) => (
-											<SwitchRow
-												title={event.label}
-												checked={!!field.value}
-												onCheckedChange={field.onChange}
-											/>
-										)}
-									/>
+									<div key={event.name} className="contents">
+										<FormField
+											control={control}
+											name={event.name}
+											render={({ field }) => (
+												<SwitchRow
+													title={event.label}
+													checked={!!field.value}
+													onCheckedChange={field.onChange}
+												/>
+											)}
+										/>
+										{event.name === "dokployBackup" &&
+											form.watch("dokployBackup") && (
+												<FormField
+													control={control}
+													name="dokployBackupErrorsOnly"
+													render={({ field }) => (
+														<SwitchRow
+															title="Dokploy backup: failures only"
+															description="Stay silent when a Dokploy backup succeeds."
+															checked={!!field.value}
+															onCheckedChange={field.onChange}
+														/>
+													)}
+												/>
+											)}
+									</div>
 								))}
 							</div>
 						</div>

@@ -3,11 +3,25 @@ import copy from "copy-to-clipboard";
 import { Copy, Eye, EyeOff } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { ShowLibsqlPrimaryUrl } from "~/components/dashboard/libsql/general/show-libsql-primary-url";
 import { ListLoader } from "~/components/shared/list-states";
 import { UpdateDatabasePassword } from "~/components/shared/update-database-password";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
+import { useDatabaseCredentials } from "~/hooks/use-database-credentials";
+import {
+	buildLibsqlGrpcUrl,
+	buildLibsqlUrl,
+	buildMariadbUrl,
+	buildMysqlUrl,
+	buildPostgresUrl,
+	buildRedisUrl,
+} from "~/lib/database-connection-url";
+import {
+	buildExternalMongoUrl,
+	buildInternalMongoUrl,
+} from "~/lib/mongo-connection-url";
 import { api } from "~/utils/api";
 
 const MASK = "••••••••";
@@ -18,32 +32,36 @@ type Field = {
 	secret?: boolean;
 	copy?: boolean;
 	action?: ReactNode;
+	resolve?: () => Promise<string>;
 };
 
 type PortField = { key: string; label: string; value: number | null };
 
 function ConnectionView({
-	password,
+	reveal,
 	serverId,
 	serverIp,
 	internal,
 	ports,
 	externalUrls,
 	onSavePorts,
+	extra,
 }: {
-	password: string;
+	reveal: () => Promise<unknown>;
 	serverId?: string | null;
 	serverIp?: string | null;
 	internal: Field[];
 	ports: PortField[];
 	externalUrls: (ip: string) => Field[];
 	onSavePorts: (ports: Record<string, number | null>) => Promise<unknown>;
+	extra?: ReactNode;
 }) {
 	const { data: panelIp } = api.settings.getIp.useQuery();
 	const { data: permissions } = api.user.getPermissions.useQuery();
 	const canEdit = !!permissions?.service.create;
 	const ip = serverIp || panelIp;
 	const [revealed, setRevealed] = useState(false);
+	const [isRevealing, setIsRevealing] = useState(false);
 	const [draft, setDraft] = useState<Record<string, string>>({});
 	const [isSaving, setIsSaving] = useState(false);
 
@@ -55,13 +73,7 @@ function ConnectionView({
 	}, [portsKey]);
 
 	const show = (field: Field) =>
-		revealed
-			? field.value
-			: field.secret
-				? MASK
-				: password
-					? field.value.replaceAll(password, MASK)
-					: field.value;
+		field.secret && !revealed ? MASK : field.value;
 
 	const isExposed = ports.some((p) => p.value);
 	const isDirty = ports.some(
@@ -89,13 +101,32 @@ function ConnectionView({
 			.finally(() => setIsSaving(false));
 	};
 
+	const toggleReveal = async () => {
+		if (revealed) {
+			setRevealed(false);
+			return;
+		}
+		setIsRevealing(true);
+		try {
+			await reveal();
+			setRevealed(true);
+		} catch (error) {
+			toast.error(
+				error instanceof Error ? error.message : "Failed to reveal credentials",
+			);
+		} finally {
+			setIsRevealing(false);
+		}
+	};
+
 	const revealButton = (
 		<Button
 			variant="ghost"
 			size="icon-sm"
 			className="text-muted-foreground"
 			aria-label={revealed ? "Hide secrets" : "Show secrets"}
-			onClick={() => setRevealed((v) => !v)}
+			disabled={isRevealing}
+			onClick={toggleReveal}
 		>
 			{revealed ? (
 				<EyeOff className="size-3.5" />
@@ -107,6 +138,7 @@ function ConnectionView({
 
 	return (
 		<>
+			{extra}
 			<Card>
 				<CardHeader className="flex flex-row items-center justify-between gap-4">
 					<CardTitle>Internal connection</CardTitle>
@@ -211,9 +243,20 @@ function FieldList({
 								size="icon-xs"
 								className="text-muted-foreground"
 								aria-label={`Copy ${field.label.toLowerCase()}`}
-								onClick={() => {
-									copy(field.value);
-									toast.success(`${field.label} copied`);
+								onClick={async () => {
+									try {
+										const value = field.resolve
+											? await field.resolve()
+											: field.value;
+										copy(value);
+										toast.success(`${field.label} copied`);
+									} catch (error) {
+										toast.error(
+											error instanceof Error
+												? error.message
+												: `Failed to copy ${field.label.toLowerCase()}`,
+										);
+									}
 								}}
 							>
 								<Copy className="size-3.5" />
@@ -229,12 +272,14 @@ function FieldList({
 const passwordField = (
 	label: string,
 	value: string,
+	resolve: () => Promise<string>,
 	onChange: (password: string) => Promise<unknown>,
 	onDone: () => void,
 ): Field => ({
 	label,
 	value,
 	secret: true,
+	resolve,
 	action: (
 		<UpdateDatabasePassword
 			label={label}
@@ -250,42 +295,79 @@ const passwordField = (
 export function PostgresConnection({ id }: { id: string }) {
 	const utils = api.useUtils();
 	const { data } = api.postgres.one.useQuery({ postgresId: id });
+	const { credentials, reveal, forget } = useDatabaseCredentials(
+		"postgres",
+		id,
+		data,
+	);
 	const changePassword = api.postgres.changePassword.useMutation();
 	const savePort = api.postgres.saveExternalPort.useMutation();
-	if (!data) return <ListLoader rows={4} />;
-	const refresh = () => utils.postgres.one.invalidate({ postgresId: id });
-	const url = (host: string, port: number | string) =>
-		`postgresql://${data.databaseUser}:${data.databasePassword}@${host}:${port}/${data.databaseName}`;
+	if (!credentials) return <ListLoader rows={4} />;
+	const refresh = () => {
+		forget();
+		return utils.postgres.one.invalidate({ postgresId: id });
+	};
+	const url = (c: typeof credentials, host: string, port: number) =>
+		buildPostgresUrl(
+			{
+				databaseUser: c.databaseUser,
+				databasePassword: c.databasePassword ?? "",
+				databaseName: c.databaseName,
+			},
+			{ host, port },
+		);
 	return (
 		<ConnectionView
-			password={data.databasePassword}
-			serverId={data.serverId}
-			serverIp={data.server?.ipAddress}
+			reveal={reveal}
+			serverId={credentials.serverId}
+			serverIp={credentials.server?.ipAddress}
 			internal={[
-				{ label: "Host", value: data.appName },
+				{ label: "Host", value: credentials.appName },
 				{ label: "Port", value: "5432" },
-				{ label: "User", value: data.databaseUser },
-				{ label: "Database", value: data.databaseName },
+				{ label: "User", value: credentials.databaseUser },
+				{ label: "Database", value: credentials.databaseName },
 				passwordField(
 					"Password",
-					data.databasePassword,
+					credentials.databasePassword ?? "",
+					async () => (await reveal()).databasePassword ?? "",
 					(password) =>
 						changePassword.mutateAsync({ postgresId: id, password }),
 					refresh,
 				),
-				{ label: "URL", value: url(data.appName, 5432) },
+				{
+					label: "URL",
+					value: url(credentials, credentials.appName, 5432),
+					secret: true,
+					resolve: async () => url(await reveal(), credentials.appName, 5432),
+				},
 			]}
-			ports={[{ key: "externalPort", label: "Port", value: data.externalPort }]}
-			externalUrls={(ip) => [
-				{ label: "URL", value: url(ip, data.externalPort ?? "") },
+			ports={[
+				{
+					key: "externalPort",
+					label: "Port",
+					value: credentials.externalPort,
+				},
 			]}
+			externalUrls={(ip) =>
+				credentials.externalPort
+					? [
+							{
+								label: "URL",
+								value: url(credentials, ip, credentials.externalPort),
+								secret: true,
+								resolve: async () =>
+									url(await reveal(), ip, credentials.externalPort ?? 0),
+							},
+						]
+					: []
+			}
 			onSavePorts={(ports) =>
 				savePort
 					.mutateAsync({
 						postgresId: id,
 						externalPort: ports.externalPort ?? null,
 					})
-					.then(refresh)
+					.then(() => utils.postgres.one.invalidate({ postgresId: id }))
 			}
 		/>
 	);
@@ -294,49 +376,87 @@ export function PostgresConnection({ id }: { id: string }) {
 export function MysqlConnection({ id }: { id: string }) {
 	const utils = api.useUtils();
 	const { data } = api.mysql.one.useQuery({ mysqlId: id });
+	const { credentials, reveal, forget } = useDatabaseCredentials(
+		"mysql",
+		id,
+		data,
+	);
 	const changePassword = api.mysql.changePassword.useMutation();
 	const savePort = api.mysql.saveExternalPort.useMutation();
-	if (!data) return <ListLoader rows={4} />;
-	const refresh = () => utils.mysql.one.invalidate({ mysqlId: id });
-	const url = (host: string, port: number | string) =>
-		`mysql://${data.databaseUser}:${data.databasePassword}@${host}:${port}/${data.databaseName}`;
+	if (!credentials) return <ListLoader rows={4} />;
+	const refresh = () => {
+		forget();
+		return utils.mysql.one.invalidate({ mysqlId: id });
+	};
+	const url = (c: typeof credentials, host: string, port: number) =>
+		buildMysqlUrl(
+			{
+				databaseUser: c.databaseUser,
+				databasePassword: c.databasePassword ?? "",
+				databaseName: c.databaseName,
+			},
+			{ host, port },
+		);
 	return (
 		<ConnectionView
-			password={data.databasePassword}
-			serverId={data.serverId}
-			serverIp={data.server?.ipAddress}
+			reveal={reveal}
+			serverId={credentials.serverId}
+			serverIp={credentials.server?.ipAddress}
 			internal={[
-				{ label: "Host", value: data.appName },
+				{ label: "Host", value: credentials.appName },
 				{ label: "Port", value: "3306" },
-				{ label: "User", value: data.databaseUser },
-				{ label: "Database", value: data.databaseName },
+				{ label: "User", value: credentials.databaseUser },
+				{ label: "Database", value: credentials.databaseName },
 				passwordField(
 					"Password",
-					data.databasePassword,
+					credentials.databasePassword ?? "",
+					async () => (await reveal()).databasePassword ?? "",
 					(password) =>
 						changePassword.mutateAsync({ mysqlId: id, password, type: "user" }),
 					refresh,
 				),
 				passwordField(
 					"Root password",
-					data.databaseRootPassword,
+					credentials.databaseRootPassword ?? "",
+					async () => (await reveal()).databaseRootPassword ?? "",
 					(password) =>
 						changePassword.mutateAsync({ mysqlId: id, password, type: "root" }),
 					refresh,
 				),
-				{ label: "URL", value: url(data.appName, 3306) },
+				{
+					label: "URL",
+					value: url(credentials, credentials.appName, 3306),
+					secret: true,
+					resolve: async () => url(await reveal(), credentials.appName, 3306),
+				},
 			]}
-			ports={[{ key: "externalPort", label: "Port", value: data.externalPort }]}
-			externalUrls={(ip) => [
-				{ label: "URL", value: url(ip, data.externalPort ?? "") },
+			ports={[
+				{
+					key: "externalPort",
+					label: "Port",
+					value: credentials.externalPort,
+				},
 			]}
+			externalUrls={(ip) =>
+				credentials.externalPort
+					? [
+							{
+								label: "URL",
+								value: url(credentials, ip, credentials.externalPort),
+								secret: true,
+								resolve: async () =>
+									url(await reveal(), ip, credentials.externalPort ?? 0),
+							},
+						]
+					: []
+			}
 			onSavePorts={(ports) =>
 				savePort
 					.mutateAsync({
 						mysqlId: id,
 						externalPort: ports.externalPort ?? null,
 					})
-					.then(refresh)
+					.then(() => utils.mysql.one.invalidate({ mysqlId: id }))
 			}
 		/>
 	);
@@ -345,25 +465,41 @@ export function MysqlConnection({ id }: { id: string }) {
 export function MariadbConnection({ id }: { id: string }) {
 	const utils = api.useUtils();
 	const { data } = api.mariadb.one.useQuery({ mariadbId: id });
+	const { credentials, reveal, forget } = useDatabaseCredentials(
+		"mariadb",
+		id,
+		data,
+	);
 	const changePassword = api.mariadb.changePassword.useMutation();
 	const savePort = api.mariadb.saveExternalPort.useMutation();
-	if (!data) return <ListLoader rows={4} />;
-	const refresh = () => utils.mariadb.one.invalidate({ mariadbId: id });
-	const url = (host: string, port: number | string) =>
-		`mariadb://${data.databaseUser}:${data.databasePassword}@${host}:${port}/${data.databaseName}`;
+	if (!credentials) return <ListLoader rows={4} />;
+	const refresh = () => {
+		forget();
+		return utils.mariadb.one.invalidate({ mariadbId: id });
+	};
+	const url = (c: typeof credentials, host: string, port: number) =>
+		buildMariadbUrl(
+			{
+				databaseUser: c.databaseUser,
+				databasePassword: c.databasePassword ?? "",
+				databaseName: c.databaseName,
+			},
+			{ host, port },
+		);
 	return (
 		<ConnectionView
-			password={data.databasePassword}
-			serverId={data.serverId}
-			serverIp={data.server?.ipAddress}
+			reveal={reveal}
+			serverId={credentials.serverId}
+			serverIp={credentials.server?.ipAddress}
 			internal={[
-				{ label: "Host", value: data.appName },
+				{ label: "Host", value: credentials.appName },
 				{ label: "Port", value: "3306" },
-				{ label: "User", value: data.databaseUser },
-				{ label: "Database", value: data.databaseName },
+				{ label: "User", value: credentials.databaseUser },
+				{ label: "Database", value: credentials.databaseName },
 				passwordField(
 					"Password",
-					data.databasePassword,
+					credentials.databasePassword ?? "",
+					async () => (await reveal()).databasePassword ?? "",
 					(password) =>
 						changePassword.mutateAsync({
 							mariadbId: id,
@@ -374,7 +510,8 @@ export function MariadbConnection({ id }: { id: string }) {
 				),
 				passwordField(
 					"Root password",
-					data.databaseRootPassword,
+					credentials.databaseRootPassword ?? "",
+					async () => (await reveal()).databaseRootPassword ?? "",
 					(password) =>
 						changePassword.mutateAsync({
 							mariadbId: id,
@@ -383,19 +520,40 @@ export function MariadbConnection({ id }: { id: string }) {
 						}),
 					refresh,
 				),
-				{ label: "URL", value: url(data.appName, 3306) },
+				{
+					label: "URL",
+					value: url(credentials, credentials.appName, 3306),
+					secret: true,
+					resolve: async () => url(await reveal(), credentials.appName, 3306),
+				},
 			]}
-			ports={[{ key: "externalPort", label: "Port", value: data.externalPort }]}
-			externalUrls={(ip) => [
-				{ label: "URL", value: url(ip, data.externalPort ?? "") },
+			ports={[
+				{
+					key: "externalPort",
+					label: "Port",
+					value: credentials.externalPort,
+				},
 			]}
+			externalUrls={(ip) =>
+				credentials.externalPort
+					? [
+							{
+								label: "URL",
+								value: url(credentials, ip, credentials.externalPort),
+								secret: true,
+								resolve: async () =>
+									url(await reveal(), ip, credentials.externalPort ?? 0),
+							},
+						]
+					: []
+			}
 			onSavePorts={(ports) =>
 				savePort
 					.mutateAsync({
 						mariadbId: id,
 						externalPort: ports.externalPort ?? null,
 					})
-					.then(refresh)
+					.then(() => utils.mariadb.one.invalidate({ mariadbId: id }))
 			}
 		/>
 	);
@@ -404,41 +562,86 @@ export function MariadbConnection({ id }: { id: string }) {
 export function MongoConnection({ id }: { id: string }) {
 	const utils = api.useUtils();
 	const { data } = api.mongo.one.useQuery({ mongoId: id });
+	const { credentials, reveal, forget } = useDatabaseCredentials(
+		"mongo",
+		id,
+		data,
+	);
 	const changePassword = api.mongo.changePassword.useMutation();
 	const savePort = api.mongo.saveExternalPort.useMutation();
-	if (!data) return <ListLoader rows={4} />;
-	const refresh = () => utils.mongo.one.invalidate({ mongoId: id });
-	const params = `authSource=admin${data.replicaSets ? "" : "&directConnection=true"}`;
-	const url = (host: string, port: number | string) =>
-		`mongodb://${data.databaseUser}:${data.databasePassword}@${host}:${port}/?${params}`;
+	if (!credentials) return <ListLoader rows={4} />;
+	const refresh = () => {
+		forget();
+		return utils.mongo.one.invalidate({ mongoId: id });
+	};
+	const internalUrl = (c: typeof credentials) =>
+		buildInternalMongoUrl({
+			databaseUser: c.databaseUser,
+			databasePassword: c.databasePassword ?? "",
+			appName: c.appName,
+			replicaSets: c.replicaSets,
+		});
+	const externalUrl = (c: typeof credentials, host: string, port: number) =>
+		buildExternalMongoUrl({
+			databaseUser: c.databaseUser,
+			databasePassword: c.databasePassword ?? "",
+			host,
+			port,
+		});
 	return (
 		<ConnectionView
-			password={data.databasePassword}
-			serverId={data.serverId}
-			serverIp={data.server?.ipAddress}
+			reveal={reveal}
+			serverId={credentials.serverId}
+			serverIp={credentials.server?.ipAddress}
 			internal={[
-				{ label: "Host", value: data.appName },
+				{ label: "Host", value: credentials.appName },
 				{ label: "Port", value: "27017" },
-				{ label: "User", value: data.databaseUser },
+				{ label: "User", value: credentials.databaseUser },
 				passwordField(
 					"Password",
-					data.databasePassword,
+					credentials.databasePassword ?? "",
+					async () => (await reveal()).databasePassword ?? "",
 					(password) => changePassword.mutateAsync({ mongoId: id, password }),
 					refresh,
 				),
-				{ label: "URL", value: url(data.appName, 27017) },
+				{
+					label: "URL",
+					value: internalUrl(credentials),
+					secret: true,
+					resolve: async () => internalUrl(await reveal()),
+				},
 			]}
-			ports={[{ key: "externalPort", label: "Port", value: data.externalPort }]}
-			externalUrls={(ip) => [
-				{ label: "URL", value: url(ip, data.externalPort ?? "") },
+			ports={[
+				{
+					key: "externalPort",
+					label: "Port",
+					value: credentials.externalPort,
+				},
 			]}
+			externalUrls={(ip) =>
+				credentials.externalPort
+					? [
+							{
+								label: "URL",
+								value: externalUrl(credentials, ip, credentials.externalPort),
+								secret: true,
+								resolve: async () =>
+									externalUrl(
+										await reveal(),
+										ip,
+										credentials.externalPort ?? 0,
+									),
+							},
+						]
+					: []
+			}
 			onSavePorts={(ports) =>
 				savePort
 					.mutateAsync({
 						mongoId: id,
 						externalPort: ports.externalPort ?? null,
 					})
-					.then(refresh)
+					.then(() => utils.mongo.one.invalidate({ mongoId: id }))
 			}
 		/>
 	);
@@ -447,40 +650,73 @@ export function MongoConnection({ id }: { id: string }) {
 export function RedisConnection({ id }: { id: string }) {
 	const utils = api.useUtils();
 	const { data } = api.redis.one.useQuery({ redisId: id });
+	const { credentials, reveal, forget } = useDatabaseCredentials(
+		"redis",
+		id,
+		data,
+	);
 	const changePassword = api.redis.changePassword.useMutation();
 	const savePort = api.redis.saveExternalPort.useMutation();
-	if (!data) return <ListLoader rows={4} />;
-	const refresh = () => utils.redis.one.invalidate({ redisId: id });
-	const url = (host: string, port: number | string) =>
-		`redis://default:${data.databasePassword}@${host}:${port}`;
+	if (!credentials) return <ListLoader rows={4} />;
+	const refresh = () => {
+		forget();
+		return utils.redis.one.invalidate({ redisId: id });
+	};
+	const url = (c: typeof credentials, host: string, port: number) =>
+		buildRedisUrl(
+			{ databasePassword: c.databasePassword ?? "" },
+			{ host, port },
+		);
 	return (
 		<ConnectionView
-			password={data.databasePassword}
-			serverId={data.serverId}
-			serverIp={data.server?.ipAddress}
+			reveal={reveal}
+			serverId={credentials.serverId}
+			serverIp={credentials.server?.ipAddress}
 			internal={[
-				{ label: "Host", value: data.appName },
+				{ label: "Host", value: credentials.appName },
 				{ label: "Port", value: "6379" },
 				{ label: "User", value: "default" },
 				passwordField(
 					"Password",
-					data.databasePassword,
+					credentials.databasePassword ?? "",
+					async () => (await reveal()).databasePassword ?? "",
 					(password) => changePassword.mutateAsync({ redisId: id, password }),
 					refresh,
 				),
-				{ label: "URL", value: url(data.appName, 6379) },
+				{
+					label: "URL",
+					value: url(credentials, credentials.appName, 6379),
+					secret: true,
+					resolve: async () => url(await reveal(), credentials.appName, 6379),
+				},
 			]}
-			ports={[{ key: "externalPort", label: "Port", value: data.externalPort }]}
-			externalUrls={(ip) => [
-				{ label: "URL", value: url(ip, data.externalPort ?? "") },
+			ports={[
+				{
+					key: "externalPort",
+					label: "Port",
+					value: credentials.externalPort,
+				},
 			]}
+			externalUrls={(ip) =>
+				credentials.externalPort
+					? [
+							{
+								label: "URL",
+								value: url(credentials, ip, credentials.externalPort),
+								secret: true,
+								resolve: async () =>
+									url(await reveal(), ip, credentials.externalPort ?? 0),
+							},
+						]
+					: []
+			}
 			onSavePorts={(ports) =>
 				savePort
 					.mutateAsync({
 						redisId: id,
 						externalPort: ports.externalPort ?? null,
 					})
-					.then(refresh)
+					.then(() => utils.redis.one.invalidate({ redisId: id }))
 			}
 		/>
 	);
@@ -489,60 +725,98 @@ export function RedisConnection({ id }: { id: string }) {
 export function LibsqlConnection({ id }: { id: string }) {
 	const utils = api.useUtils();
 	const { data } = api.libsql.one.useQuery({ libsqlId: id });
+	const { credentials, reveal } = useDatabaseCredentials("libsql", id, data);
 	const savePorts = api.libsql.saveExternalPorts.useMutation();
-	if (!data) return <ListLoader rows={4} />;
+	if (!credentials) return <ListLoader rows={4} />;
 	const refresh = () => utils.libsql.one.invalidate({ libsqlId: id });
-	const url = (host: string, port: number | string) =>
-		`http://${data.databaseUser}:${data.databasePassword}@${host}:${port}`;
-	const isPrimary = data.sqldNode !== "replica";
+	const url = (c: typeof credentials, host: string, port: number) =>
+		buildLibsqlUrl(
+			{
+				databaseUser: c.databaseUser,
+				databasePassword: c.databasePassword ?? "",
+			},
+			{ host, port },
+		);
+	const isPrimary = credentials.sqldNode !== "replica";
 	return (
 		<ConnectionView
-			password={data.databasePassword}
-			serverId={data.serverId}
-			serverIp={data.server?.ipAddress}
+			reveal={reveal}
+			serverId={credentials.serverId}
+			serverIp={credentials.server?.ipAddress}
+			extra={
+				credentials.sqldNode === "replica" ? (
+					<ShowLibsqlPrimaryUrl libsqlId={id} />
+				) : undefined
+			}
 			internal={[
-				{ label: "Host", value: data.appName },
+				{ label: "Host", value: credentials.appName },
 				{ label: "Ports", value: "8080 · gRPC 5001 · admin 5000", copy: false },
-				{ label: "User", value: data.databaseUser },
-				{ label: "Password", value: data.databasePassword, secret: true },
+				{ label: "User", value: credentials.databaseUser },
+				{
+					label: "Password",
+					value: credentials.databasePassword ?? "",
+					secret: true,
+					resolve: async () => (await reveal()).databasePassword ?? "",
+				},
 				{
 					label: "Node",
-					value: `${data.sqldNode}${data.enableNamespaces ? " · namespaces" : ""}`,
+					value: `${credentials.sqldNode}${credentials.enableNamespaces ? " · namespaces" : ""}`,
 					copy: false,
 				},
-				{ label: "URL", value: url(data.appName, 8080) },
-				{ label: "Replication", value: url(data.appName, 5001) },
+				{
+					label: "URL",
+					value: url(credentials, credentials.appName, 8080),
+					secret: true,
+					resolve: async () => url(await reveal(), credentials.appName, 8080),
+				},
+				{
+					label: "Replication",
+					value: buildLibsqlGrpcUrl({ host: credentials.appName, port: 5001 }),
+				},
 			]}
 			ports={[
-				{ key: "externalPort", label: "HTTP", value: data.externalPort },
+				{
+					key: "externalPort",
+					label: "HTTP",
+					value: credentials.externalPort,
+				},
 				...(isPrimary
 					? [
 							{
 								key: "externalGRPCPort",
 								label: "gRPC",
-								value: data.externalGRPCPort,
+								value: credentials.externalGRPCPort,
 							},
 						]
 					: []),
 				{
 					key: "externalAdminPort",
 					label: "Admin",
-					value: data.externalAdminPort,
+					value: credentials.externalAdminPort,
 				},
 			]}
-			externalUrls={(ip) =>
-				[
-					data.externalPort && {
+			externalUrls={(ip) => {
+				const fields: Field[] = [];
+				if (credentials.externalPort) {
+					fields.push({
 						label: "URL",
-						value: url(ip, data.externalPort),
-					},
-					isPrimary &&
-						data.externalGRPCPort && {
-							label: "Replication",
-							value: url(ip, data.externalGRPCPort),
-						},
-				].filter((f): f is Field => !!f)
-			}
+						value: url(credentials, ip, credentials.externalPort),
+						secret: true,
+						resolve: async () =>
+							url(await reveal(), ip, credentials.externalPort ?? 0),
+					});
+				}
+				if (isPrimary && credentials.externalGRPCPort) {
+					fields.push({
+						label: "Replication",
+						value: buildLibsqlGrpcUrl({
+							host: ip,
+							port: credentials.externalGRPCPort,
+						}),
+					});
+				}
+				return fields;
+			}}
 			onSavePorts={(ports) =>
 				savePorts
 					.mutateAsync({

@@ -1,5 +1,5 @@
-import { cn } from "@/lib/utils";
-import type { RouterOutputs } from "@/utils/api";
+import { cn } from "~/lib/utils";
+import type { RouterOutputs } from "~/utils/api";
 
 type Overview = RouterOutputs["domainOverview"]["list"];
 export type Row = Overview["rows"][number];

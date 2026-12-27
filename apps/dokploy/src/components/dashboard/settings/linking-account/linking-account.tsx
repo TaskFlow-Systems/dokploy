@@ -83,10 +83,10 @@ export function LinkingAccount() {
 	const handleUnlink = async (providerId: string, accountId?: string) => {
 		setUnlinkingProviderId(providerId);
 		try {
+			// Better Auth 1.7 selects the account by its local row id, not by provider.
 			const { error } = await withSensitiveVerification(() =>
 				authClient.unlinkAccount({
-					providerId,
-					...(accountId && { accountId }),
+					accountId: accountId ?? providerId,
 				}),
 			);
 			if (error) {

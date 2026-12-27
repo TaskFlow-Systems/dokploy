@@ -1,9 +1,10 @@
+import { Link } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
-import Link from "next/link";
-import { AlertBlock } from "@/components/shared/alert-block";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { LOCAL_SERVER } from "~/components/dashboard/infrastructure/sections";
+import { AlertBlock } from "~/components/shared/alert-block";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Card } from "~/components/ui/card";
 import {
 	Table,
 	TableBody,
@@ -11,9 +12,9 @@ import {
 	TableHead,
 	TableHeader,
 	TableRow,
-} from "@/components/ui/table";
-import { cn } from "@/lib/utils";
-import { api } from "@/utils/api";
+} from "~/components/ui/table";
+import { cn } from "~/lib/utils";
+import { api } from "~/utils/api";
 import { CertificateRenewal } from "./certificate-renewal";
 import { ExportCertificate } from "./export-certificate";
 import { InterruptedDeletion } from "./interrupted-deletion";
@@ -26,17 +27,6 @@ import {
 } from "./shared";
 import { ShowTraefikLogs } from "./show-traefik-logs";
 import { UnusedCertificatesTable } from "./unused-certificates-table";
-
-const serviceHref = (
-	projectId: string,
-	environmentId: string,
-	ownerType: string,
-	ownerId: string,
-) =>
-	`/dashboard/project/${projectId}/environment/${environmentId}/services/${ownerType}/${ownerId}`;
-
-const dockerHref = (serverId: string | null) =>
-	serverId ? `/dashboard/docker?serverId=${serverId}` : "/dashboard/docker";
 
 const UsedBy = ({ row }: { row: Row }) => {
 	const panelOwnerIds = new Set(row.panelUses.map((use) => use.ownerId));
@@ -64,12 +54,12 @@ const UsedBy = ({ row }: { row: Row }) => {
 					className="flex flex-wrap items-center gap-2"
 				>
 					<Link
-						href={serviceHref(
-							use.projectId,
-							use.environmentId,
-							use.ownerType,
-							use.ownerId,
-						)}
+						to="/project/$projectId"
+						params={{ projectId: use.projectId }}
+						search={{
+							environmentId: use.environmentId,
+							service: use.ownerId,
+						}}
 						className="underline underline-offset-4 hover:text-muted-foreground"
 					>
 						{use.ownerName}
@@ -88,12 +78,12 @@ const UsedBy = ({ row }: { row: Row }) => {
 						className="flex flex-wrap items-center gap-2"
 					>
 						<Link
-							href={serviceHref(
-								use.owner.projectId,
-								use.owner.environmentId,
-								use.owner.ownerType,
-								use.owner.ownerId,
-							)}
+							to="/project/$projectId"
+							params={{ projectId: use.owner.projectId }}
+							search={{
+								environmentId: use.owner.environmentId,
+								service: use.owner.ownerId,
+							}}
 							className="underline underline-offset-4 hover:text-muted-foreground"
 						>
 							{use.owner.ownerName}
@@ -113,7 +103,8 @@ const UsedBy = ({ row }: { row: Row }) => {
 							<Badge variant="blank">project {use.composeProject}</Badge>
 						)}
 						<Link
-							href={dockerHref(row.serverId)}
+							to="/infrastructure/$serverId/docker"
+							params={{ serverId: row.serverId ?? LOCAL_SERVER }}
 							className="text-xs underline underline-offset-4 hover:text-muted-foreground"
 						>
 							Docker containers

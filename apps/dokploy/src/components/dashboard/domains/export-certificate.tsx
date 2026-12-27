@@ -1,8 +1,8 @@
 import { Copy, Download, FileKey } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { AlertBlock } from "@/components/shared/alert-block";
-import { Button } from "@/components/ui/button";
+import { AlertBlock } from "~/components/shared/alert-block";
+import { Button } from "~/components/ui/button";
 import {
 	Dialog,
 	DialogContent,
@@ -10,9 +10,9 @@ import {
 	DialogHeader,
 	DialogTitle,
 	DialogTrigger,
-} from "@/components/ui/dialog";
-import { Textarea } from "@/components/ui/textarea";
-import { api } from "@/utils/api";
+} from "~/components/ui/dialog";
+import { Textarea } from "~/components/ui/textarea";
+import { api } from "~/utils/api";
 
 type Props = {
 	domain: string;

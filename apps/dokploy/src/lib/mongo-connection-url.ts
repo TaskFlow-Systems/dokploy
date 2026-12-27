@@ -1,7 +1,7 @@
 import {
 	encodeCredentials,
 	formatUrlHost,
-} from "@/lib/database-connection-url";
+} from "~/lib/database-connection-url";
 
 interface MongoCredentials {
 	databaseUser: string;

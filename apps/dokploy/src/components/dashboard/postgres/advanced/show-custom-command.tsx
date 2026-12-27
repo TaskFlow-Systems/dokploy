@@ -126,7 +126,9 @@ export const ShowCustomCommand = ({ id, type }: Props) => {
 			mariadbId: id || "",
 			dockerImage: formData?.dockerImage,
 			command: formData?.command,
-			args: formData?.args?.map((arg) => arg.value).filter(Boolean),
+			...(type !== "libsql" && {
+				args: formData?.args?.map((arg) => arg.value).filter(Boolean),
+			}),
 		})
 			.then(async () => {
 				toast.success("Custom Command Updated");
@@ -186,9 +188,13 @@ export const ShowCustomCommand = ({ id, type }: Props) => {
 											<FormControl>
 												<Input
 													placeholder={
-														type === "libsql"
-															? "sqld --db-path iku.db --http-listen-addr 0.0.0.0:8080 --grpc-listen-addr 0.0.0.0:5001 --admin-listen-addr 0.0.0.0:5000"
-															: "Custom command"
+														type !== "libsql"
+															? "Custom command"
+															: data &&
+																	"sqldNode" in data &&
+																	data.sqldNode === "replica"
+																? "sqld --db-path iku.db --http-listen-addr 0.0.0.0:8080 --admin-listen-addr 0.0.0.0:5000"
+																: "sqld --db-path iku.db --http-listen-addr 0.0.0.0:8080 --grpc-listen-addr 0.0.0.0:5001 --admin-listen-addr 0.0.0.0:5000"
 													}
 													{...field}
 												/>
@@ -199,56 +205,58 @@ export const ShowCustomCommand = ({ id, type }: Props) => {
 									)}
 								/>
 
-								<div className="space-y-2">
-									<div className="flex items-center justify-between">
-										<FormLabel>Arguments</FormLabel>
-										<Button
-											type="button"
-											variant="ghost"
-											size="xs"
-											className="text-muted-foreground"
-											onClick={() => append({ value: "" })}
-										>
-											<Plus className="size-3.5" />
-											Add
-										</Button>
-									</div>
+								{type !== "libsql" && (
+									<div className="space-y-2">
+										<div className="flex items-center justify-between">
+											<FormLabel>Arguments</FormLabel>
+											<Button
+												type="button"
+												variant="ghost"
+												size="xs"
+												className="text-muted-foreground"
+												onClick={() => append({ value: "" })}
+											>
+												<Plus className="size-3.5" />
+												Add
+											</Button>
+										</div>
 
-									{fields.map((field, index) => (
-										<FormField
-											key={field.id}
-											control={form.control}
-											name={`args.${index}.value`}
-											render={({ field }) => (
-												<FormItem>
-													<div className="flex gap-2">
-														<FormControl>
-															<Input
-																placeholder={
-																	index === 0
-																		? "-c"
-																		: "redis-server --port 6379"
-																}
-																{...field}
-															/>
-														</FormControl>
-														<Button
-															type="button"
-															variant="ghost"
-															size="icon-sm"
-															className="shrink-0 text-muted-foreground hover:text-destructive"
-															aria-label="Remove argument"
-															onClick={() => remove(index)}
-														>
-															<Trash2 className="size-3.5" />
-														</Button>
-													</div>
-													<FormMessage />
-												</FormItem>
-											)}
-										/>
-									))}
-								</div>
+										{fields.map((field, index) => (
+											<FormField
+												key={field.id}
+												control={form.control}
+												name={`args.${index}.value`}
+												render={({ field }) => (
+													<FormItem>
+														<div className="flex gap-2">
+															<FormControl>
+																<Input
+																	placeholder={
+																		index === 0
+																			? "-c"
+																			: "redis-server --port 6379"
+																	}
+																	{...field}
+																/>
+															</FormControl>
+															<Button
+																type="button"
+																variant="ghost"
+																size="icon-sm"
+																className="shrink-0 text-muted-foreground hover:text-destructive"
+																aria-label="Remove argument"
+																onClick={() => remove(index)}
+															>
+																<Trash2 className="size-3.5" />
+															</Button>
+														</div>
+														<FormMessage />
+													</FormItem>
+												)}
+											/>
+										))}
+									</div>
+								)}
 
 								<div className="flex w-full justify-end">
 									<Button

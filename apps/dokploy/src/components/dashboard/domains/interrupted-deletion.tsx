@@ -1,7 +1,7 @@
 import { toast } from "sonner";
-import { AlertBlock } from "@/components/shared/alert-block";
-import { Button } from "@/components/ui/button";
-import { api } from "@/utils/api";
+import { AlertBlock } from "~/components/shared/alert-block";
+import { Button } from "~/components/ui/button";
+import { api } from "~/utils/api";
 
 type Props = {
 	serverId: string | null;

@@ -94,11 +94,17 @@
 
 @layer utilities {
 	.xterm-viewport {
+		/* biome-ignore lint/complexity/noImportantStyles: overrides xterm.css */
 		border-radius: 0.75rem !important;
 	}
 
 	.xterm .xterm-viewport {
+		/* biome-ignore lint/complexity/noImportantStyles: overrides xterm.css */
 		overflow-y: auto !important;
+		/* xterm 6 paints the theme background on its new scroll container and
+		   leaves this element on xterm.css's #000, which hid our transparent theme. */
+		/* biome-ignore lint/complexity/noImportantStyles: overrides xterm.css */
+		background-color: transparent !important;
 	}
 
 	.xterm .xterm-screen {
@@ -132,7 +138,9 @@
 	}
 
 	.swagger-page .swagger-ui .info {
+		/* biome-ignore lint/complexity/noImportantStyles: overrides swagger-ui's stylesheet */
 		margin: 0 !important;
+		/* biome-ignore lint/complexity/noImportantStyles: overrides swagger-ui's stylesheet */
 		padding-top: 1.5rem !important;
 	}
 
@@ -147,13 +155,16 @@
 	}
 
 	.dark .swagger-page .swagger-ui .dialog-ux .backdrop-ux {
+		/* biome-ignore lint/complexity/noImportantStyles: overrides swagger-ui's stylesheet */
 		background: rgba(255, 255, 255, 0.8) !important;
 	}
 }
 
 /* xterm marks pasted text with these classes and gives it no color of its own. */
 .xterm-bg-257.xterm-fg-257 {
+	/* biome-ignore lint/complexity/noImportantStyles: overrides the colours xterm sets on the cell */
 	background-color: var(--terminal-paste) !important;
+	/* biome-ignore lint/complexity/noImportantStyles: overrides the colours xterm sets on the cell */
 	color: currentColor !important;
 }
 
@@ -165,15 +176,19 @@
 /* HubSpot Widget - Force light color-scheme to prevent white background */
 #hubspot-messages-iframe-container,
 #hubspot-messages-iframe-container * {
+	/* biome-ignore lint/complexity/noImportantStyles: overrides the HubSpot widget's own styles */
 	background-color: transparent !important;
+	/* biome-ignore lint/complexity/noImportantStyles: overrides the HubSpot widget's own styles */
 	color-scheme: light !important;
 }
 
 #hubspot-messages-iframe-container .hs-shadow-container {
+	/* biome-ignore lint/complexity/noImportantStyles: overrides the HubSpot widget's own styles */
 	display: none !important;
 }
 
 #hubspot-conversations-iframe {
+	/* biome-ignore lint/complexity/noImportantStyles: overrides the HubSpot widget's own styles */
 	color-scheme: light !important;
 }
 
@@ -219,6 +234,7 @@
 	@media (prefers-reduced-motion: reduce) {
 		.t-panel-slide-x,
 		.t-panel-track {
+			/* biome-ignore lint/complexity/noImportantStyles: beats the more specific [data-open] rules */
 			transition: none !important;
 		}
 	}
@@ -256,6 +272,14 @@ html {
 	--chart-3: hsl(30 80% 55%);
 	--chart-4: hsl(280 65% 60%);
 	--chart-5: hsl(160 60% 45%);
+	--disk-images: #3987e5;
+	--disk-build-cache: #d95926;
+	--disk-volumes: #199e70;
+	--disk-container-logs: #c98500;
+	--disk-containers: #d55181;
+	--disk-dokploy-data: #008300;
+	--disk-swap: #9085e9;
+	--disk-other: #898781;
 	--terminal-paste: rgba(255, 255, 255, 0.2);
 
 	color-scheme: dark;
@@ -292,6 +316,14 @@ html.light {
 	--chart-3: hsl(197 37% 24%);
 	--chart-4: hsl(43 74% 66%);
 	--chart-5: hsl(27 87% 67%);
+	--disk-images: #2a78d6;
+	--disk-build-cache: #eb6834;
+	--disk-volumes: #1baf7a;
+	--disk-container-logs: #eda100;
+	--disk-containers: #e87ba4;
+	--disk-dokploy-data: #008300;
+	--disk-swap: #4a3aa7;
+	--disk-other: #898781;
 	--terminal-paste: rgba(0, 0, 0, 0.2);
 
 	color-scheme: light;

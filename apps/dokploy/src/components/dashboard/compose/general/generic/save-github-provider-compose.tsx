@@ -47,6 +47,7 @@ import {
 import { cn } from "~/lib/utils";
 import { api } from "~/utils/api";
 import { DEFAULT_GITHUB_URL } from "~/utils/github-utils";
+import { ComposePathInput } from "./compose-path-input";
 
 const GithubProviderSchema = z.object({
 	composePath: z.string().min(1),
@@ -127,6 +128,23 @@ export const SaveGithubProviderCompose = ({ composeId }: Props) => {
 			enabled: !!repository?.owner && !!repository?.repo && !!githubId,
 		},
 	);
+
+	const watchedBranch = form.watch("branch");
+	const canListComposeFiles =
+		!!repository?.owner && !!repository?.repo && !!githubId && !!watchedBranch;
+	const { data: composeFiles, isFetching: isLoadingComposeFiles } =
+		api.github.getGithubComposeFiles.useQuery(
+			{
+				owner: repository?.owner,
+				repo: repository?.repo,
+				branch: watchedBranch,
+				githubId,
+			},
+			{
+				enabled: canListComposeFiles,
+				retry: false,
+			},
+		);
 
 	useEffect(() => {
 		if (data) {
@@ -408,7 +426,19 @@ export const SaveGithubProviderCompose = ({ composeId }: Props) => {
 								<FormItem>
 									<FormLabel>Compose Path</FormLabel>
 									<FormControl>
-										<Input placeholder="docker-compose.yml" {...field} />
+										<ComposePathInput
+											value={field.value}
+											onChange={field.onChange}
+											onBlur={field.onBlur}
+											name={field.name}
+											files={composeFiles}
+											isLoading={isLoadingComposeFiles}
+											hint={
+												canListComposeFiles
+													? undefined
+													: "Select a repository and branch to list compose files"
+											}
+										/>
 									</FormControl>
 
 									<FormMessage />

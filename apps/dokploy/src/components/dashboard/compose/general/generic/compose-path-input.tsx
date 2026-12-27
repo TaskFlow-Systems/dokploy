@@ -1,14 +1,14 @@
 import { CheckIcon, ChevronsUpDown, FileCode } from "lucide-react";
 import type * as React from "react";
 import { useRef, useState } from "react";
-import { Input } from "@/components/ui/input";
+import { Input } from "~/components/ui/input";
 import {
 	Popover,
 	PopoverAnchor,
 	PopoverContent,
-} from "@/components/ui/popover";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { cn } from "@/lib/utils";
+} from "~/components/ui/popover";
+import { ScrollArea } from "~/components/ui/scroll-area";
+import { cn } from "~/lib/utils";
 
 const normalizePath = (path: string) =>
 	path.trim().replace(/^\.\//, "").toLowerCase();

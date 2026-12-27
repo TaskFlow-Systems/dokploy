@@ -20,6 +20,7 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SendResetPasswordRouteImport } from './routes/send-reset-password'
 import { Route as SignInRequirementRouteImport } from './routes/sign-in-requirement'
 import { Route as SwaggerRouteImport } from './routes/swagger'
+import { Route as AppDomainsRouteImport } from './routes/_app/domains'
 import { Route as AppProjectsRouteImport } from './routes/_app/projects'
 import { Route as AppServicesRouteImport } from './routes/_app/services'
 import { Route as AcceptInvitationAcceptInvitationRouteImport } from './routes/accept-invitation/$acceptInvitation'
@@ -96,6 +97,11 @@ const SwaggerRoute = SwaggerRouteImport.update({
   id: '/swagger',
   path: '/swagger',
   getParentRoute: () => rootRouteImport,
+} as any)
+const AppDomainsRoute = AppDomainsRouteImport.update({
+  id: '/domains',
+  path: '/domains',
+  getParentRoute: () => AppRouteRoute,
 } as any)
 const AppProjectsRoute = AppProjectsRouteImport.update({
   id: '/projects',
@@ -232,6 +238,7 @@ export interface FileRoutesByFullPath {
   '/send-reset-password': typeof SendResetPasswordRoute
   '/sign-in-requirement': typeof SignInRequirementRoute
   '/swagger': typeof SwaggerRoute
+  '/domains': typeof AppDomainsRoute
   '/projects': typeof AppProjectsRoute
   '/services': typeof AppServicesRoute
   '/accept-invitation/$acceptInvitation': typeof AcceptInvitationAcceptInvitationRoute
@@ -266,6 +273,7 @@ export interface FileRoutesByTo {
   '/send-reset-password': typeof SendResetPasswordRoute
   '/sign-in-requirement': typeof SignInRequirementRoute
   '/swagger': typeof SwaggerRoute
+  '/domains': typeof AppDomainsRoute
   '/projects': typeof AppProjectsRoute
   '/services': typeof AppServicesRoute
   '/accept-invitation/$acceptInvitation': typeof AcceptInvitationAcceptInvitationRoute
@@ -301,6 +309,7 @@ export interface FileRoutesById {
   '/send-reset-password': typeof SendResetPasswordRoute
   '/sign-in-requirement': typeof SignInRequirementRoute
   '/swagger': typeof SwaggerRoute
+  '/_app/domains': typeof AppDomainsRoute
   '/_app/projects': typeof AppProjectsRoute
   '/_app/services': typeof AppServicesRoute
   '/accept-invitation/$acceptInvitation': typeof AcceptInvitationAcceptInvitationRoute
@@ -337,6 +346,7 @@ export interface FileRouteTypes {
     | '/send-reset-password'
     | '/sign-in-requirement'
     | '/swagger'
+    | '/domains'
     | '/projects'
     | '/services'
     | '/accept-invitation/$acceptInvitation'
@@ -371,6 +381,7 @@ export interface FileRouteTypes {
     | '/send-reset-password'
     | '/sign-in-requirement'
     | '/swagger'
+    | '/domains'
     | '/projects'
     | '/services'
     | '/accept-invitation/$acceptInvitation'
@@ -405,6 +416,7 @@ export interface FileRouteTypes {
     | '/send-reset-password'
     | '/sign-in-requirement'
     | '/swagger'
+    | '/_app/domains'
     | '/_app/projects'
     | '/_app/services'
     | '/accept-invitation/$acceptInvitation'
@@ -524,6 +536,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/swagger'
       preLoaderRoute: typeof SwaggerRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_app/domains': {
+      id: '/_app/domains'
+      path: '/domains'
+      fullPath: '/domains'
+      preLoaderRoute: typeof AppDomainsRouteImport
+      parentRoute: typeof AppRouteRoute
     }
     '/_app/projects': {
       id: '/_app/projects'
@@ -720,6 +739,7 @@ const AppInfrastructureServerIdRouteRouteWithChildren =
   )
 
 interface AppRouteRouteChildren {
+  AppDomainsRoute: typeof AppDomainsRoute
   AppProjectsRoute: typeof AppProjectsRoute
   AppServicesRoute: typeof AppServicesRoute
   AppInfrastructureServerIdRouteRoute: typeof AppInfrastructureServerIdRouteRouteWithChildren
@@ -733,6 +753,7 @@ interface AppRouteRouteChildren {
 }
 
 const AppRouteRouteChildren: AppRouteRouteChildren = {
+  AppDomainsRoute: AppDomainsRoute,
   AppProjectsRoute: AppProjectsRoute,
   AppServicesRoute: AppServicesRoute,
   AppInfrastructureServerIdRouteRoute:

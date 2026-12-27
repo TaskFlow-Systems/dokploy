@@ -7,22 +7,22 @@ import {
 import { ChevronDown, PlayCircle, Snowflake } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
 import {
 	Popover,
 	PopoverContent,
 	PopoverTrigger,
-} from "@/components/ui/popover";
+} from "~/components/ui/popover";
 import {
 	Tooltip,
 	TooltipContent,
 	TooltipProvider,
 	TooltipTrigger,
-} from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
-import { api } from "@/utils/api";
+} from "~/components/ui/tooltip";
+import { cn } from "~/lib/utils";
+import { api } from "~/utils/api";
 
 const DURATION_PRESETS: Array<{ label: string; value: number | null }> = [
 	{ label: "1 hour", value: 60 },

@@ -1,15 +1,15 @@
 import type { DokployImageInfo } from "@dokploy/server/index";
 import { format, formatDistanceToNow } from "date-fns";
 import { HardDrive, Loader2, Trash2 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
 import {
 	Popover,
 	PopoverContent,
 	PopoverTrigger,
-} from "@/components/ui/popover";
-import { cn } from "@/lib/utils";
-import { api } from "@/utils/api";
+} from "~/components/ui/popover";
+import { cn } from "~/lib/utils";
+import { api } from "~/utils/api";
 import {
 	type DokployImageAction,
 	formatImageSize,

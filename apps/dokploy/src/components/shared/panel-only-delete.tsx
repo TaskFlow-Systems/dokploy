@@ -1,6 +1,6 @@
 import { useCallback, useReducer, useState } from "react";
-import { AlertBlock } from "@/components/shared/alert-block";
-import { Checkbox } from "@/components/ui/checkbox";
+import { AlertBlock } from "~/components/shared/alert-block";
+import { Checkbox } from "~/components/ui/checkbox";
 import {
 	createPanelOnlyDeleteState,
 	getDeleteErrorMessage,
@@ -8,7 +8,7 @@ import {
 	isPanelOnlyDeleteOffered,
 	isServerPreconditionError,
 	reducePanelOnlyDeleteAction,
-} from "@/utils/panel-only-delete";
+} from "~/utils/panel-only-delete";
 
 export const usePanelOnlyDelete = (offerImmediately = false) => {
 	// Never seed state.offered from offerImmediately: a stuck "running" offer

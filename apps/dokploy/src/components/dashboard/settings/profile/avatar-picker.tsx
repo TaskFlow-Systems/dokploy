@@ -1,8 +1,13 @@
-import { Palette, Plus } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { AtSign, Palette, Plus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Avatar, AvatarFallback } from "~/components/ui/avatar";
-import { getAvatarType, isSolidColorAvatar } from "~/lib/avatar-utils";
+import {
+	getAvatarType,
+	getGravatarUrl,
+	isGravatarAvatar,
+	isSolidColorAvatar,
+} from "~/lib/avatar-utils";
 import { cn, generateSHA256Hash, getFallbackAvatarInitials } from "~/lib/utils";
 import { resizeImage } from "~/utils/image-processing";
 
@@ -40,13 +45,9 @@ export const AvatarPicker = ({
 		if (email) generateSHA256Hash(email).then(setGravatarHash);
 	}, [email]);
 
-	const images = useMemo(
-		() =>
-			gravatarHash === null
-				? randomImages
-				: [...randomImages, `https://www.gravatar.com/avatar/${gravatarHash}`],
-		[gravatarHash],
-	);
+	const gravatarUrl = gravatarHash ? getGravatarUrl(gravatarHash) : null;
+	const selectedGravatar = isGravatarAvatar(value) ? value : null;
+	const targetGravatar = gravatarUrl ?? selectedGravatar;
 
 	return (
 		<div className={cn("flex flex-wrap gap-2", className)}>
@@ -71,7 +72,6 @@ export const AvatarPicker = ({
 				)}
 			>
 				{value.startsWith("data:") ? (
-					// biome-ignore lint/performance/noImgElement: data URL preview
 					<img src={value} alt="" className="size-full object-cover" />
 				) : (
 					<Plus className="size-5 text-muted-foreground" />
@@ -124,17 +124,39 @@ export const AvatarPicker = ({
 					onChange={(e) => onChange(e.target.value)}
 				/>
 			</div>
-			{images.map((image) => (
+			{randomImages.map((image) => (
 				<button
 					key={image}
 					type="button"
 					onClick={() => onChange(image)}
 					className={cn(option, value === image && selected)}
 				>
-					{/* biome-ignore lint/performance/noImgElement: static avatar asset */}
 					<img src={image} alt="avatar" className="size-full object-cover" />
 				</button>
 			))}
+			{targetGravatar && (
+				<button
+					type="button"
+					aria-label="Use your Gravatar"
+					title="Use your Gravatar"
+					onClick={() => onChange(targetGravatar)}
+					className={cn(
+						option,
+						"flex items-center justify-center",
+						selectedGravatar && selected,
+					)}
+				>
+					{selectedGravatar ? (
+						<img
+							src={selectedGravatar}
+							alt="Gravatar"
+							className="size-full object-cover"
+						/>
+					) : (
+						<AtSign className="size-5 text-muted-foreground" />
+					)}
+				</button>
+			)}
 		</div>
 	);
 };

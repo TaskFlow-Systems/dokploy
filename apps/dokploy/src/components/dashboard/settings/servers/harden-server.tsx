@@ -1,9 +1,9 @@
 import { Loader2, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { AlertBlock } from "@/components/shared/alert-block";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
+import { AlertBlock } from "~/components/shared/alert-block";
+import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
 import {
 	Dialog,
 	DialogContent,
@@ -11,9 +11,9 @@ import {
 	DialogHeader,
 	DialogTitle,
 	DialogTrigger,
-} from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import { api, type RouterOutputs } from "@/utils/api";
+} from "~/components/ui/dialog";
+import { Label } from "~/components/ui/label";
+import { api, type RouterOutputs } from "~/utils/api";
 
 const HARDENING_ITEMS = ["ufw", "ssh", "fail2ban"] as const;
 

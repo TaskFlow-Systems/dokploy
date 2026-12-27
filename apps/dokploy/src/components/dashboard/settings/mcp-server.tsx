@@ -45,7 +45,14 @@ export const McpServer = () => {
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="flex flex-col gap-4 border-t px-3 py-6 sm:px-6">
-					{!data.url && (
+					{!data.envEnabled && (
+						<AlertBlock type="warning">
+							Built-in MCP is disabled by server policy. Set{" "}
+							<code>DOKPLOY_MCP_ENABLED=true</code> in the panel environment to
+							enable it.
+						</AlertBlock>
+					)}
+					{data.envEnabled && !data.url && (
 						<AlertBlock type="warning">
 							Set a domain with HTTPS for Dokploy above before enabling this.
 						</AlertBlock>
@@ -55,7 +62,9 @@ export const McpServer = () => {
 							id="mcp-enabled"
 							checked={data.enabled}
 							onCheckedChange={onToggle}
-							disabled={isPending || (!data.url && !data.enabled)}
+							disabled={
+								isPending || !data.envEnabled || (!data.url && !data.enabled)
+							}
 						/>
 						<Label htmlFor="mcp-enabled">Enable MCP</Label>
 					</div>

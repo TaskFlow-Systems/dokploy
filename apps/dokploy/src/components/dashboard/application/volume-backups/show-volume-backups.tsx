@@ -61,8 +61,10 @@ export const ShowVolumeBackups = ({
 			await runManually({ volumeBackupId });
 			toast.success("Volume backup run successfully");
 			await refetchVolumeBackups();
-		} catch {
-			toast.error("Error running volume backup");
+		} catch (error) {
+			toast.error(
+				error instanceof Error ? error.message : "Error running volume backup",
+			);
 		} finally {
 			setRunningBackups((prev) => {
 				const newSet = new Set(prev);
@@ -186,8 +188,11 @@ export const ShowVolumeBackups = ({
 																});
 																toast.success("Volume backup deleted");
 															})
-															.catch(() => {
-																toast.error("Error deleting volume backup");
+															.catch((error: Error) => {
+																toast.error(
+																	error.message ||
+																		"Error deleting volume backup",
+																);
 															});
 													}}
 												>

@@ -34,6 +34,7 @@ interface Props {
 	serverId?: string | null;
 	composeType?: "docker-compose" | "stack";
 	description?: string | null;
+	banner?: ReactNode;
 	sections: Section[];
 	menu?: ReactNode;
 }
@@ -51,6 +52,7 @@ export const ServicePanel = ({
 	serverId,
 	composeType,
 	description,
+	banner,
 	sections,
 	menu,
 }: Props) => {
@@ -247,6 +249,7 @@ export const ServicePanel = ({
 				{description && (
 					<p className="text-[13px] text-muted-foreground">{description}</p>
 				)}
+				{banner}
 				<div
 					ref={tabsRef}
 					role="tablist"

@@ -176,12 +176,11 @@ export function RegisterSamlDialog({
 					audience: baseURL,
 					idpMetadata: data.idpMetadataXml?.trim()
 						? { metadata: data.idpMetadataXml.trim() }
-						: undefined,
+						: { entityID: data.issuer },
 					spMetadata: {
 						metadata: generateSpMetadata(data.providerId),
 					},
 					mapping: {
-						id: "nameID",
 						email: "email",
 						name: "displayName",
 						firstName: "givenName",

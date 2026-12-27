@@ -3,6 +3,10 @@ import copy from "copy-to-clipboard";
 import { CheckIcon, CopyIcon, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import {
+	PanelOnlyDeleteSection,
+	usePanelOnlyDelete,
+} from "~/components/shared/panel-only-delete";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
@@ -29,6 +33,8 @@ export const DeleteServiceDialog = ({ service, open, onOpenChange }: Props) => {
 	const [confirmName, setConfirmName] = useState("");
 	const [deleteVolumes, setDeleteVolumes] = useState(false);
 	const [copied, setCopied] = useState(false);
+	const isRunning = service.status === "running";
+	const panelOnly = usePanelOnlyDelete(isRunning);
 
 	useEffect(() => {
 		if (!copied) return;
@@ -52,9 +58,18 @@ export const DeleteServiceDialog = ({ service, open, onOpenChange }: Props) => {
 		const idKey =
 			service.type === "application" ? "applicationId" : `${service.type}Id`;
 		await mutation
-			.mutateAsync({ [idKey]: service.id, deleteVolumes } as never)
+			.mutateAsync({
+				[idKey]: service.id,
+				deleteVolumes,
+				...(panelOnly.enabled ? { panelOnly: true } : {}),
+			} as never)
 			.then(async () => {
-				toast.success(`${service.name} deleted`);
+				toast.success(
+					panelOnly.enabled
+						? `${service.name} removed from panel`
+						: `${service.name} deleted`,
+				);
+				panelOnly.reset();
 				onOpenChange(false);
 				await navigate({
 					to: ".",
@@ -69,7 +84,13 @@ export const DeleteServiceDialog = ({ service, open, onOpenChange }: Props) => {
 				await utils.environment.one.invalidate();
 				await utils.project.all.invalidate();
 			})
-			.catch((error: Error) => toast.error(error.message));
+			.catch((error: Error) => {
+				const { message } = panelOnly.recordError(
+					error,
+					`Error deleting ${service.name}`,
+				);
+				toast.error(message);
+			});
 	};
 
 	return (
@@ -80,6 +101,7 @@ export const DeleteServiceDialog = ({ service, open, onOpenChange }: Props) => {
 				if (!next) {
 					setConfirmName("");
 					setDeleteVolumes(false);
+					panelOnly.reset();
 				}
 			}}
 		>
@@ -149,6 +171,14 @@ export const DeleteServiceDialog = ({ service, open, onOpenChange }: Props) => {
 							Also delete its volumes
 						</label>
 					)}
+					<PanelOnlyDeleteSection
+						id={`panel-only-delete-${service.id}`}
+						offered={panelOnly.offered}
+						checked={panelOnly.enabled}
+						onCheckedChange={panelOnly.setEnabled}
+						errorMessage={panelOnly.errorMessage}
+						disabled={mutation.isPending}
+					/>
 				</form>
 				<DialogFooter>
 					<Button variant="secondary" onClick={() => onOpenChange(false)}>
@@ -159,10 +189,12 @@ export const DeleteServiceDialog = ({ service, open, onOpenChange }: Props) => {
 						form="delete-service"
 						variant="destructive"
 						isLoading={mutation.isPending}
-						disabled={confirmName !== service.name}
+						disabled={
+							confirmName !== service.name || (isRunning && !panelOnly.enabled)
+						}
 					>
 						<Trash2 />
-						Delete service
+						{panelOnly.enabled ? "Remove from panel" : "Delete service"}
 					</Button>
 				</DialogFooter>
 			</DialogContent>

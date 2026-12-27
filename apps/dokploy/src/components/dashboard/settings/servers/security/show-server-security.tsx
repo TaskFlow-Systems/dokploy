@@ -8,6 +8,9 @@ import {
 } from "~/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { api } from "~/utils/api";
+import { BuildTimeout } from "../actions/build-timeout";
+import { HardenServer } from "../harden-server";
+import { ServerComponentsUpdate } from "../server-components-update";
 import { ActivityTab } from "./activity-tab";
 import { ExposedPortsTab } from "./exposed-ports-tab";
 import { Fail2banTab } from "./fail2ban-tab";
@@ -26,42 +29,62 @@ const SUB_TRIGGER =
 export const ServerSecurityTabs = ({ serverId }: { serverId: string }) => {
 	const { data: permissions } = api.user.getPermissions.useQuery();
 	const canEdit = !!permissions?.server.create;
+	const canExecute = !!permissions?.server.execute;
+	const { data: audit, refetch: refetchAudit } = api.server.security.useQuery(
+		{ serverId },
+		{ enabled: canExecute },
+	);
 
 	return (
-		<Tabs defaultValue="fail2ban" className="w-full">
-			<TabsList className={SUB_LIST}>
-				<TabsTrigger className={SUB_TRIGGER} value="fail2ban">
-					Fail2ban
-				</TabsTrigger>
-				<TabsTrigger className={SUB_TRIGGER} value="ports">
-					Exposed ports
-				</TabsTrigger>
-				<TabsTrigger className={SUB_TRIGGER} value="ssh">
-					SSH
-				</TabsTrigger>
-				<TabsTrigger className={SUB_TRIGGER} value="updates">
-					Updates
-				</TabsTrigger>
-				<TabsTrigger className={SUB_TRIGGER} value="activity">
-					Activity
-				</TabsTrigger>
-			</TabsList>
-			<TabsContent value="fail2ban">
-				<Fail2banTab serverId={serverId} canEdit={canEdit} />
-			</TabsContent>
-			<TabsContent value="ports">
-				<ExposedPortsTab serverId={serverId} />
-			</TabsContent>
-			<TabsContent value="ssh">
-				<SshTab serverId={serverId} canEdit={canEdit} />
-			</TabsContent>
-			<TabsContent value="updates">
-				<UpdatesTab serverId={serverId} />
-			</TabsContent>
-			<TabsContent value="activity">
-				<ActivityTab serverId={serverId} canEdit={canEdit} />
-			</TabsContent>
-		</Tabs>
+		<div className="flex flex-col gap-4">
+			{canEdit && (
+				<div className="flex flex-wrap items-center gap-2">
+					<HardenServer
+						serverId={serverId}
+						audit={audit}
+						onFinished={() => {
+							void refetchAudit();
+						}}
+					/>
+					<ServerComponentsUpdate serverId={serverId} />
+				</div>
+			)}
+			<BuildTimeout serverId={serverId} />
+			<Tabs defaultValue="fail2ban" className="w-full">
+				<TabsList className={SUB_LIST}>
+					<TabsTrigger className={SUB_TRIGGER} value="fail2ban">
+						Fail2ban
+					</TabsTrigger>
+					<TabsTrigger className={SUB_TRIGGER} value="ports">
+						Exposed ports
+					</TabsTrigger>
+					<TabsTrigger className={SUB_TRIGGER} value="ssh">
+						SSH
+					</TabsTrigger>
+					<TabsTrigger className={SUB_TRIGGER} value="updates">
+						Updates
+					</TabsTrigger>
+					<TabsTrigger className={SUB_TRIGGER} value="activity">
+						Activity
+					</TabsTrigger>
+				</TabsList>
+				<TabsContent value="fail2ban">
+					<Fail2banTab serverId={serverId} canEdit={canEdit} />
+				</TabsContent>
+				<TabsContent value="ports">
+					<ExposedPortsTab serverId={serverId} />
+				</TabsContent>
+				<TabsContent value="ssh">
+					<SshTab serverId={serverId} canEdit={canEdit} />
+				</TabsContent>
+				<TabsContent value="updates">
+					<UpdatesTab serverId={serverId} />
+				</TabsContent>
+				<TabsContent value="activity">
+					<ActivityTab serverId={serverId} canEdit={canEdit} />
+				</TabsContent>
+			</Tabs>
+		</div>
 	);
 };
 

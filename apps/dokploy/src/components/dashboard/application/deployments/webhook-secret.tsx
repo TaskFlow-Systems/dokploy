@@ -7,8 +7,8 @@ import copy from "copy-to-clipboard";
 import { Copy, ExternalLink, KeyRound, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import { api } from "@/utils/api";
+import { Button } from "~/components/ui/button";
+import { api } from "~/utils/api";
 
 const HIDDEN_SECRET = "__DOKPLOY_REDACTED_SECRET__";
 

@@ -16,8 +16,9 @@ interface Props {
 	id: string;
 	type: "application" | "compose";
 	children: React.ReactNode;
+	onRefreshed?: () => void;
 }
-export const RefreshToken = ({ id, type, children }: Props) => {
+export const RefreshToken = ({ id, type, children, onRefreshed }: Props) => {
 	const { mutateAsync } =
 		type === "application"
 			? api.application.refreshToken.useMutation()
@@ -43,6 +44,7 @@ export const RefreshToken = ({ id, type, children }: Props) => {
 								composeId: id || "",
 							})
 								.then(() => {
+									onRefreshed?.();
 									if (type === "application") {
 										utils.application.one.invalidate({
 											applicationId: id,

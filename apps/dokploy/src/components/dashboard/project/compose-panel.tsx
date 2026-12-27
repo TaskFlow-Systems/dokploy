@@ -17,6 +17,8 @@ import { ShowDockerLogsStack } from "~/components/dashboard/compose/logs/show-st
 import { UpdateCompose } from "~/components/dashboard/compose/update-compose";
 import { ShowBackups } from "~/components/dashboard/database/backups/show-backups";
 import { AssignComposeNetworks } from "~/components/dashboard/networks/assign-compose-networks";
+import { DeployFreezeBanner } from "~/components/dashboard/shared/deploy-freeze-banner";
+import { DeployFreezeControl } from "~/components/dashboard/shared/deploy-freeze-control";
 import { TransferService } from "~/components/dashboard/shared/transfer-service";
 import { ComposeResourceLimits } from "~/components/proprietary/resource-limits/compose-resource-limits";
 import { api } from "~/utils/api";
@@ -27,7 +29,7 @@ import type { CanvasService } from "./services";
 export const ComposePanel = ({ service }: { service: CanvasService }) => {
 	const composeId = service.id;
 	const { deployment } = useSearch({ from: "/_app/project/$projectId" });
-	const { data } = api.compose.one.useQuery(
+	const { data, refetch } = api.compose.one.useQuery(
 		{ composeId },
 		{ refetchInterval: 5000 },
 	);
@@ -35,6 +37,10 @@ export const ComposePanel = ({ service }: { service: CanvasService }) => {
 	const serverId = data?.serverId ?? "";
 	const appName = data?.appName ?? "";
 	const composeType = data?.composeType ?? "docker-compose";
+	const canDeploy = !!permissions?.deployment.create;
+	const canManageEnvFreeze = !!(
+		data as { canManageEnvironmentFreeze?: boolean } | undefined
+	)?.canManageEnvironmentFreeze;
 
 	return (
 		<ServicePanel
@@ -43,17 +49,44 @@ export const ComposePanel = ({ service }: { service: CanvasService }) => {
 			serverId={data?.serverId}
 			composeType={data?.composeType}
 			description={data?.description}
+			banner={
+				<DeployFreezeBanner
+					serviceType="compose"
+					serviceId={composeId}
+					projectId={data?.environment?.projectId}
+					environmentId={data?.environmentId}
+					environmentName={data?.environment?.name}
+					deployFreeze={data?.deployFreeze}
+					serviceFreeze={data?.serviceFreeze}
+					environmentFreeze={data?.environmentFreeze}
+					canDeploy={canDeploy}
+					canManageEnvironmentFreeze={canManageEnvFreeze}
+					onChanged={() => refetch()}
+				/>
+			}
 			menu={
-				permissions?.service.create && (
-					<>
-						<UpdateCompose composeId={composeId} />
-						<TransferService
-							id={composeId}
-							type="compose"
-							serverId={data?.serverId}
+				<>
+					{canDeploy && (
+						<DeployFreezeControl
+							serviceType="compose"
+							serviceId={composeId}
+							deployFreeze={data?.serviceFreeze}
+							inheritedFreeze={data?.environmentFreeze}
+							environmentName={data?.environment?.name}
+							onChanged={() => refetch()}
 						/>
-					</>
-				)
+					)}
+					{permissions?.service.create && (
+						<>
+							<UpdateCompose composeId={composeId} />
+							<TransferService
+								id={composeId}
+								type="compose"
+								serverId={data?.serverId}
+							/>
+						</>
+					)}
+				</>
 			}
 			sections={[
 				{

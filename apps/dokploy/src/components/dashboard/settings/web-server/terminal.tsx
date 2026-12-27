@@ -1,12 +1,12 @@
+import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
 import type React from "react";
 import { useEffect, useRef } from "react";
-import { FitAddon } from "xterm-addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { AttachAddon } from "@xterm/addon-attach";
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { TerminalWindow } from "~/components/shared/terminal-window";
-import { fixMacOsAltKeys } from "~/lib/terminal-keyboard";
+import { attachTerminalKeyHandlers } from "~/lib/terminal-keyboard";
 import { terminalOptions } from "~/lib/terminal-theme";
 import { getLocalServerData } from "./local-server-config";
 
@@ -36,7 +36,7 @@ export const Terminal: React.FC<Props> = ({ id, serverId, title }) => {
 			const addonFit = new FitAddon();
 			const clipboardAddon = new ClipboardAddon();
 			term.loadAddon(clipboardAddon);
-			fixMacOsAltKeys(term);
+			attachTerminalKeyHandlers(term);
 
 			// @ts-expect-error
 			term.open(termRef.current);

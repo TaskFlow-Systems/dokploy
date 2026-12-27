@@ -1,4 +1,3 @@
-import { loadStripe } from "@stripe/stripe-js";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
@@ -23,10 +22,6 @@ import { api } from "~/utils/api";
 import { OtherOrganizations } from "./other-organizations";
 import { ScreenHeading, SectionLabel } from "./screen-heading";
 import { trackOnboarding } from "./track";
-
-const stripePromise = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
-	? loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY)
-	: null;
 
 type Choice = "cloud" | "connect";
 type Tier = "hobby" | "startup";
@@ -199,7 +194,6 @@ export const PlanScreen = () => {
 		});
 		setLoading(tier);
 		try {
-			const stripe = await stripePromise;
 			const session = await createCheckoutSession({
 				tier,
 				productId,
@@ -207,7 +201,10 @@ export const PlanScreen = () => {
 				isAnnual,
 				fromOnboarding: true,
 			});
-			await stripe?.redirectToCheckout({ sessionId: session.sessionId });
+			if (!session.url) {
+				throw new Error("Missing checkout URL");
+			}
+			window.location.href = session.url;
 		} catch {
 			toast.error("Error starting checkout");
 			setLoading(null);

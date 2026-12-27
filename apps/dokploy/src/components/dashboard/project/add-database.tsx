@@ -1,3 +1,4 @@
+import { getLibsqlPrimaryUrlProblem } from "@dokploy/server/utils/databases/libsql-primary-url";
 import { standardSchemaResolver as zodResolver } from "@hookform/resolvers/standard-schema";
 import { ChevronRight, Database, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -75,6 +76,10 @@ const databasesUserDefaultPlaceholder: Record<
 	postgres: "postgres",
 };
 
+const DATABASE_PASSWORD_REGEX = /^[a-zA-Z0-9@#%^&*()_+\-=[\]{}|:,.<>?~]*$/;
+const DATABASE_PASSWORD_MESSAGE =
+	"Password contains invalid characters. Please avoid: $ ! ' \" \\ / ; ` and space characters for database compatibility";
+
 const baseDatabaseSchema = z.object({
 	name: z.string().min(1, "Name required"),
 	appName: z
@@ -85,12 +90,9 @@ const baseDatabaseSchema = z.object({
 		.regex(APP_NAME_REGEX, {
 			message: APP_NAME_MESSAGE,
 		}),
-	databasePassword: z
-		.string()
-		.regex(/^[a-zA-Z0-9@#%^&*()_+\-=[\]{}|;:,.<>?~`]*$/, {
-			message:
-				"Password contains invalid characters. Please avoid: $ ! ' \" \\ / and space characters for database compatibility",
-		}),
+	databasePassword: z.string().regex(DATABASE_PASSWORD_REGEX, {
+		message: DATABASE_PASSWORD_MESSAGE,
+	}),
 	dockerImage: z.string(),
 	serverId: z.string().nullable(),
 });
@@ -105,7 +107,7 @@ const mySchema = z
 					.default("ghcr.io/tursodatabase/libsql-server:v0.24.32"),
 				databaseUser: z.string().default("libsql"),
 				sqldNode: z.enum(["primary", "replica"]).default("primary"),
-				sqldPrimaryUrl: z.string().optional(),
+				sqldPrimaryUrl: z.string().trim().optional(),
 				enableNamespaces: z.boolean().default(false),
 			})
 			.merge(baseDatabaseSchema),
@@ -115,9 +117,8 @@ const mySchema = z
 				dockerImage: z.string().default("mariadb:4"),
 				databaseRootPassword: z
 					.string()
-					.regex(/^[a-zA-Z0-9@#%^&*()_+\-=[\]{}|;:,.<>?~`]*$/, {
-						message:
-							"Password contains invalid characters. Please avoid: $ ! ' \" \\ / and space characters for database compatibility",
+					.regex(DATABASE_PASSWORD_REGEX, {
+						message: DATABASE_PASSWORD_MESSAGE,
 					})
 					.optional(),
 				databaseUser: z.string().default("mariadb"),
@@ -136,9 +137,8 @@ const mySchema = z
 				type: z.literal("mysql"),
 				databaseRootPassword: z
 					.string()
-					.regex(/^[a-zA-Z0-9@#%^&*()_+\-=[\]{}|;:,.<>?~`]*$/, {
-						message:
-							"Password contains invalid characters. Please avoid: $ ! ' \" \\ / and space characters for database compatibility",
+					.regex(DATABASE_PASSWORD_REGEX, {
+						message: DATABASE_PASSWORD_MESSAGE,
 					})
 					.optional(),
 				databaseUser: z.string().default("mysql"),
@@ -160,12 +160,15 @@ const mySchema = z
 	])
 	.superRefine((data, ctx) => {
 		if (data.type === "libsql") {
-			if (data.sqldNode === "replica" && !data.sqldPrimaryUrl) {
-				ctx.addIssue({
-					code: z.ZodIssueCode.custom,
-					path: ["sqldPrimaryUrl"],
-					message: "sqldPrimaryUrl is required when sqldNode is 'replica'.",
-				});
+			if (data.sqldNode === "replica") {
+				const problem = getLibsqlPrimaryUrlProblem(data.sqldPrimaryUrl, null);
+				if (problem) {
+					ctx.addIssue({
+						code: z.ZodIssueCode.custom,
+						path: ["sqldPrimaryUrl"],
+						message: problem,
+					});
+				}
 			}
 			if (data.sqldNode !== "replica" && data.sqldPrimaryUrl) {
 				ctx.addIssue({

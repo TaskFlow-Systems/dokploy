@@ -2,11 +2,11 @@ import { format } from "date-fns";
 import { AlertTriangle, HardDrive, Loader2, Trash2 } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Label } from "@/components/ui/label";
-import { cn } from "@/lib/utils";
-import { api } from "@/utils/api";
+import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
+import { Label } from "~/components/ui/label";
+import { cn } from "~/lib/utils";
+import { api } from "~/utils/api";
 import { formatImageSize, getDokployImageVersion } from "./dokploy-image-plan";
 
 interface Props {

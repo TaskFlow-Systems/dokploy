@@ -21,6 +21,8 @@ import { ShowSchedules } from "~/components/dashboard/application/schedules/show
 import { UpdateApplication } from "~/components/dashboard/application/update-application";
 import { ShowVolumeBackups } from "~/components/dashboard/application/volume-backups/show-volume-backups";
 import { AssignNetworks } from "~/components/dashboard/networks/assign-networks";
+import { DeployFreezeBanner } from "~/components/dashboard/shared/deploy-freeze-banner";
+import { DeployFreezeControl } from "~/components/dashboard/shared/deploy-freeze-control";
 import { TransferService } from "~/components/dashboard/shared/transfer-service";
 import { api } from "~/utils/api";
 import { ServiceMonitoring } from "./service-monitoring";
@@ -30,12 +32,16 @@ import type { CanvasService } from "./services";
 export const ApplicationPanel = ({ service }: { service: CanvasService }) => {
 	const applicationId = service.id;
 	const { deployment } = useSearch({ from: "/_app/project/$projectId" });
-	const { data } = api.application.one.useQuery(
+	const { data, refetch } = api.application.one.useQuery(
 		{ applicationId },
 		{ refetchInterval: 5000 },
 	);
 	const { data: permissions } = api.user.getPermissions.useQuery();
 	const serverId = data?.serverId ?? "";
+	const canDeploy = !!permissions?.deployment.create;
+	const canManageEnvFreeze = !!(
+		data as { canManageEnvironmentFreeze?: boolean } | undefined
+	)?.canManageEnvironmentFreeze;
 
 	return (
 		<ServicePanel
@@ -46,17 +52,44 @@ export const ApplicationPanel = ({ service }: { service: CanvasService }) => {
 			appName={data?.appName}
 			serverId={data?.serverId}
 			description={data?.description}
+			banner={
+				<DeployFreezeBanner
+					serviceType="application"
+					serviceId={applicationId}
+					projectId={data?.environment?.projectId}
+					environmentId={data?.environmentId}
+					environmentName={data?.environment?.name}
+					deployFreeze={data?.deployFreeze}
+					serviceFreeze={data?.serviceFreeze}
+					environmentFreeze={data?.environmentFreeze}
+					canDeploy={canDeploy}
+					canManageEnvironmentFreeze={canManageEnvFreeze}
+					onChanged={() => refetch()}
+				/>
+			}
 			menu={
-				permissions?.service.create && (
-					<>
-						<UpdateApplication applicationId={applicationId} />
-						<TransferService
-							id={applicationId}
-							type="application"
-							serverId={data?.serverId}
+				<>
+					{canDeploy && (
+						<DeployFreezeControl
+							serviceType="application"
+							serviceId={applicationId}
+							deployFreeze={data?.serviceFreeze}
+							inheritedFreeze={data?.environmentFreeze}
+							environmentName={data?.environment?.name}
+							onChanged={() => refetch()}
 						/>
-					</>
-				)
+					)}
+					{permissions?.service.create && (
+						<>
+							<UpdateApplication applicationId={applicationId} />
+							<TransferService
+								id={applicationId}
+								type="application"
+								serverId={data?.serverId}
+							/>
+						</>
+					)}
+				</>
 			}
 			sections={[
 				{

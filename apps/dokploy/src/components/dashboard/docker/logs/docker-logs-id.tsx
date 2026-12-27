@@ -33,6 +33,19 @@ interface Props {
 // raw "No such container: select-a-container" daemon error.
 const PLACEHOLDER_CONTAINER_ID = "select-a-container";
 
+// The search runs on the server, so every applied value reopens the websocket
+// and restarts `docker logs`.
+const SEARCH_DEBOUNCE_MS = 300;
+
+const useDebouncedValue = (value: string, delayMs: number) => {
+	const [debounced, setDebounced] = React.useState(value);
+	useEffect(() => {
+		const timer = setTimeout(() => setDebounced(value), delayMs);
+		return () => clearTimeout(timer);
+	}, [value, delayMs]);
+	return debounced;
+};
+
 export const priorities = [
 	{
 		label: "Info",
@@ -82,6 +95,7 @@ export const DockerLogsId: React.FC<Props> = ({
 	const [filteredLogs, setFilteredLogs] = React.useState<LogLine[]>([]);
 	const [lines, setLines] = React.useState<number>(100);
 	const [search, setSearch] = React.useState<string>("");
+	const debouncedSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
 	const [showTimestamp, setShowTimestamp] = React.useState(true);
 	const [since, setSince] = React.useState<TimeFilter>("all");
 	const [typeFilter, setTypeFilter] = React.useState<string[]>([]);
@@ -148,7 +162,7 @@ export const DockerLogsId: React.FC<Props> = ({
 			containerId,
 			tail: lines.toString(),
 			since,
-			search,
+			search: debouncedSearch,
 			runType,
 		});
 
@@ -225,7 +239,7 @@ export const DockerLogsId: React.FC<Props> = ({
 				ws.close();
 			}
 		};
-	}, [containerId, serverId, serviceId, lines, search, since]);
+	}, [containerId, serverId, serviceId, lines, debouncedSearch, since]);
 
 	const handleDownload = () => {
 		const logContent = filteredLogs
@@ -266,7 +280,7 @@ export const DockerLogsId: React.FC<Props> = ({
 			)
 			.join("\n");
 
-		const success = copy(logContent);
+		const success = await copy(logContent);
 		if (success) {
 			setCopied(true);
 			setTimeout(() => setCopied(false), 2000);

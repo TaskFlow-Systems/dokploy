@@ -1,7 +1,7 @@
 import { AtSign } from "lucide-react";
-import { FormControl, FormItem, FormLabel } from "@/components/ui/form";
-import { RadioGroupItem } from "@/components/ui/radio-group";
-import { isGravatarAvatar } from "@/lib/avatar-utils";
+import { FormControl, FormItem, FormLabel } from "~/components/ui/form";
+import { RadioGroupItem } from "~/components/ui/radio-group";
+import { isGravatarAvatar } from "~/lib/avatar-utils";
 
 interface Props {
 	value?: string;

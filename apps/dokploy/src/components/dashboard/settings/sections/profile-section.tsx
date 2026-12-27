@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { AddApiKey } from "~/components/dashboard/settings/api/add-api-key";
 import { API_KEY_ACCESS_LABELS } from "~/components/dashboard/settings/api/api-key-access-fields";
+import { RevealApiKey } from "~/components/dashboard/settings/api/reveal-api-key";
 import { LinkingAccount } from "~/components/dashboard/settings/linking-account/linking-account";
 import { TransferOwnership } from "~/components/dashboard/settings/ownership/transfer-ownership";
 import { AvatarPicker } from "~/components/dashboard/settings/profile/avatar-picker";
@@ -456,34 +457,43 @@ function ApiKeysPanel() {
 										` · expires in ${formatDistanceToNow(new Date(key.expiresAt))}`}
 								</span>
 							</div>
-							<DialogAction
-								title="Delete API key"
-								description={`Delete "${key.name}"? Anything using it will stop working.`}
-								type="destructive"
-								onClick={async () => {
-									try {
-										await mutateAsync({ apiKeyId: key.id });
-										await utils.user.get.invalidate();
-										toast.success("API key deleted");
-									} catch (error) {
-										toast.error(
-											error instanceof Error
-												? error.message
-												: "Error deleting API key",
-										);
-									}
-								}}
-							>
-								<Button
-									variant="ghost"
-									size="icon-sm"
-									className="text-muted-foreground hover:text-destructive"
-									aria-label="Delete"
-									disabled={isPending}
+							<div className="flex items-center gap-1">
+								<RevealApiKey
+									apiKeyId={key.id}
+									name={key.name}
+									revealable={Boolean(
+										(key as { revealable?: boolean }).revealable,
+									)}
+								/>
+								<DialogAction
+									title="Delete API key"
+									description={`Delete "${key.name}"? Anything using it will stop working.`}
+									type="destructive"
+									onClick={async () => {
+										try {
+											await mutateAsync({ apiKeyId: key.id });
+											await utils.user.get.invalidate();
+											toast.success("API key deleted");
+										} catch (error) {
+											toast.error(
+												error instanceof Error
+													? error.message
+													: "Error deleting API key",
+											);
+										}
+									}}
 								>
-									<Trash2 className="size-3.5" />
-								</Button>
-							</DialogAction>
+									<Button
+										variant="ghost"
+										size="icon-sm"
+										className="text-muted-foreground hover:text-destructive"
+										aria-label="Delete"
+										disabled={isPending}
+									>
+										<Trash2 className="size-3.5" />
+									</Button>
+								</DialogAction>
+							</div>
 						</li>
 					))}
 				</ul>

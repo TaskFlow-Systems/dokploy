@@ -1,3 +1,4 @@
+import { hasAgeRecipientsText } from "@dokploy/server/db/validations/destination";
 import { FolderUp, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { DialogAction } from "~/components/shared/dialog-action";
@@ -57,8 +58,8 @@ export const ShowDestinations = () => {
 							.filter(Boolean)
 							.join(" · ")}
 						status={
-							destination.encryptionEnabled && (
-								<StatusPill tone="success">Encrypted</StatusPill>
+							hasAgeRecipientsText(destination.ageRecipients) && (
+								<StatusPill tone="success">age encrypted</StatusPill>
 							)
 						}
 						actions={
@@ -67,11 +68,7 @@ export const ShowDestinations = () => {
 								{permissions?.destination.delete && (
 									<DialogAction
 										title="Delete destination"
-										description={
-											destination.encryptionKey === null
-												? `Delete ${destination.name}?`
-												: "This deletes the only copy of the encryption key stored in Dokploy. Encrypted backups can't be restored without it, so make sure it's stored elsewhere."
-										}
+										description={`Delete ${destination.name}?`}
 										type="destructive"
 										onClick={async () => {
 											await mutateAsync({

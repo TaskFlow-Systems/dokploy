@@ -6,6 +6,7 @@ import {
 	ChevronsUpDown,
 	LogOut,
 	Menu,
+	Network,
 	Palette,
 	Pencil,
 	Plus,
@@ -63,6 +64,7 @@ export const HeaderSlot = ({ children }: { children: ReactNode }) => {
 
 const NAV = [
 	{ to: "/projects", label: "Projects" },
+	{ to: "/domains", label: "Domains" },
 	{ to: "/infrastructure", label: "Infrastructure" },
 	{ to: "/settings", label: "Settings" },
 ] as const;
@@ -142,7 +144,10 @@ export const Header = () => {
 	const { data: activeOrganization } = api.organization.active.useQuery();
 	const { data: isCloud } = api.settings.isCloud.useQuery();
 	const { data: permissions } = api.user.getPermissions.useQuery();
+	const { data: dokployVersionData } =
+		api.settings.getDokployVersionData.useQuery();
 	const { config: whitelabeling } = useWhitelabeling();
+	const canSeeDomains = !!permissions?.traefikFiles.read;
 	const canSeeInfrastructure = !!(
 		permissions?.docker.read ||
 		permissions?.traefikFiles.read ||
@@ -155,9 +160,11 @@ export const Header = () => {
 		permissions?.deployment.read ||
 		permissions?.backup.read ||
 		permissions?.volumeBackup.read;
-	const nav = NAV.filter(
-		(item) => item.to !== "/infrastructure" || canSeeInfrastructure,
-	);
+	const nav = NAV.filter((item) => {
+		if (item.to === "/domains") return canSeeDomains;
+		if (item.to === "/infrastructure") return canSeeInfrastructure;
+		return true;
+	});
 	const [menuOpen, setMenuOpen] = useState(false);
 	const deleteOrganization = api.organization.delete.useMutation();
 	const [orgMenuOpen, setOrgMenuOpen] = useState(false);
@@ -468,6 +475,14 @@ export const Header = () => {
 								</Link>
 							</DropdownMenuItem>
 						)}
+						{canSeeDomains && (
+							<DropdownMenuItem asChild className="h-8">
+								<Link to="/domains">
+									<Network className="text-muted-foreground" />
+									Domains
+								</Link>
+							</DropdownMenuItem>
+						)}
 						{canSeeInfrastructure && (
 							<DropdownMenuItem asChild className="h-8">
 								<Link to="/infrastructure">
@@ -504,6 +519,27 @@ export const Header = () => {
 							<LogOut className="text-muted-foreground" />
 							Log out
 						</DropdownMenuItem>
+						{dokployVersionData && (
+							<>
+								<DropdownMenuSeparator />
+								<div className="px-2 py-1.5 text-[11px] leading-4 text-muted-foreground">
+									<div className="flex items-center justify-between gap-3">
+										<span>Official</span>
+										<span className="truncate font-mono">
+											{dokployVersionData.officialVersion}
+										</span>
+									</div>
+									{dokployVersionData.isFork && (
+										<div className="flex items-center justify-between gap-3">
+											<span>Fork</span>
+											<span className="truncate font-mono">
+												{dokployVersionData.forkVersion}
+											</span>
+										</div>
+									)}
+								</div>
+							</>
+						)}
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</div>

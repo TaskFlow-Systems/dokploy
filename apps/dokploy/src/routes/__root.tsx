@@ -7,8 +7,7 @@ import {
 	useRouterState,
 } from "@tanstack/react-router";
 import { ThemeProvider } from "next-themes";
-import type { ReactNode } from "react";
-import { SearchCommand } from "~/components/dashboard/search-command";
+import { lazy, type ReactNode, Suspense, useEffect } from "react";
 import { Analytics } from "~/components/shared/analytics";
 import { ErrorPage } from "~/components/shared/error-page";
 import { SensitiveActionDialog } from "~/components/shared/sensitive-action-dialog";
@@ -18,6 +17,13 @@ import { fetchDocumentProps } from "~/lib/api-fetch";
 import type { DocumentProps } from "~/lib/endpoints";
 import type { RouterContext } from "~/router";
 import appCss from "../styles.css?url";
+
+// Every page renders it, the login page too, and it shows nothing until opened.
+const SearchCommand = lazy(() =>
+	import("~/components/dashboard/search-command").then((m) => ({
+		default: m.SearchCommand,
+	})),
+);
 
 const DEFAULT_DESCRIPTION =
 	"The Open Source alternative to Netlify, Vercel, Heroku.";
@@ -31,6 +37,15 @@ const NavigationProgress = () => {
 };
 
 const Providers = ({ children }: { children: ReactNode }) => {
+	useEffect(() => {
+		const handlePreloadError = () => {
+			window.location.reload();
+		};
+		window.addEventListener("vite:preloadError", handlePreloadError);
+		return () =>
+			window.removeEventListener("vite:preloadError", handlePreloadError);
+	}, []);
+
 	return (
 		<TooltipProvider>
 			<ThemeProvider
@@ -42,7 +57,9 @@ const Providers = ({ children }: { children: ReactNode }) => {
 				<NavigationProgress />
 				<Analytics />
 				<Toaster />
-				<SearchCommand />
+				<Suspense fallback={null}>
+					<SearchCommand />
+				</Suspense>
 				<SensitiveActionDialog />
 				{children}
 			</ThemeProvider>

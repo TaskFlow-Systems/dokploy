@@ -11,8 +11,8 @@ import {
 	XCircle,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { Progress } from "@/components/ui/progress";
-import { cn } from "@/lib/utils";
+import { Progress } from "~/components/ui/progress";
+import { cn } from "~/lib/utils";
 import {
 	formatElapsed,
 	formatRemaining,

@@ -1,3 +1,4 @@
+import { DOKPLOY_PANEL_PORT } from "@dokploy/server/constants/panel-port";
 import {
 	createWSClient,
 	httpBatchLink,
@@ -24,10 +25,15 @@ import {
 	isSignInRequirementError,
 	SIGN_IN_REQUIREMENT_PATH,
 } from "~/lib/sign-in-requirement";
+import { noSessionLink, retryUnlessRefused } from "~/utils/session-expiry";
 
 const getBaseUrl = () => {
 	if (typeof window !== "undefined") return "";
-	return `http://localhost:${process.env.PORT ?? 3000}`;
+	const port =
+		process.env.NODE_ENV === "production"
+			? DOKPLOY_PANEL_PORT
+			: process.env.PORT || DOKPLOY_PANEL_PORT;
+	return `http://localhost:${port}`;
 };
 
 const getWsUrl = () => {
@@ -127,6 +133,7 @@ const demoReadOnlyLink: TRPCLink<AppRouter> =
 export const links =
 	typeof window !== "undefined"
 		? [
+				noSessionLink,
 				demoReadOnlyLink,
 				signInRequirementLink,
 				sensitiveActionLink,
@@ -159,5 +166,6 @@ export const links =
 
 export const api = createTRPCReact<AppRouter>();
 
+export { retryUnlessRefused };
 export type RouterInputs = inferRouterInputs<AppRouter>;
 export type RouterOutputs = inferRouterOutputs<AppRouter>;

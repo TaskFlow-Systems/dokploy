@@ -1,13 +1,31 @@
 import {
 	type ColumnDef,
+	createPaginatedRowModel,
+	createSortedRowModel,
 	flexRender,
-	getCoreRowModel,
-	getPaginationRowModel,
-	getSortedRowModel,
 	type PaginationState,
+	rowPaginationFeature,
+	rowSortingFeature,
 	type SortingState,
-	useReactTable,
+	sortFn_alphanumeric,
+	sortFn_datetime,
+	sortFn_text,
+	tableFeatures,
+	useTable,
 } from "@tanstack/react-table";
+
+const features = tableFeatures({
+	rowSortingFeature,
+	rowPaginationFeature,
+	sortedRowModel: createSortedRowModel(),
+	paginatedRowModel: createPaginatedRowModel(),
+	sortFns: {
+		alphanumeric: sortFn_alphanumeric,
+		datetime: sortFn_datetime,
+		text: sortFn_text,
+	},
+});
+
 import {
 	ArrowUpDown,
 	ChevronLeft,
@@ -158,7 +176,7 @@ export const ShowDockerEvents = ({ serverId }: Props) => {
 		});
 	}, [events, search, hideHealthChecks]);
 
-	const columns = useMemo<ColumnDef<EventRow>[]>(
+	const columns = useMemo<ColumnDef<typeof features, EventRow>[]>(
 		() => [
 			{
 				id: "time",
@@ -219,7 +237,8 @@ export const ShowDockerEvents = ({ serverId }: Props) => {
 		[],
 	);
 
-	const table = useReactTable({
+	const table = useTable({
+		features,
 		data: filteredEvents,
 		columns,
 		getRowId: (row) => row.key,
@@ -229,9 +248,6 @@ export const ShowDockerEvents = ({ serverId }: Props) => {
 		},
 		onSortingChange: setSorting,
 		onPaginationChange: setPagination,
-		getCoreRowModel: getCoreRowModel(),
-		getSortedRowModel: getSortedRowModel(),
-		getPaginationRowModel: getPaginationRowModel(),
 	});
 
 	return (
@@ -322,7 +338,7 @@ export const ShowDockerEvents = ({ serverId }: Props) => {
 						) : table.getRowModel().rows?.length ? (
 							table.getRowModel().rows.map((row) => (
 								<TableRow key={row.id}>
-									{row.getVisibleCells().map((cell) => (
+									{row.getAllCells().map((cell) => (
 										<TableCell key={cell.id}>
 											{flexRender(
 												cell.column.columnDef.cell,
@@ -350,7 +366,7 @@ export const ShowDockerEvents = ({ serverId }: Props) => {
 			{table.getPageCount() > 1 && (
 				<div className="flex items-center justify-end gap-4">
 					<span className="text-xs text-muted-foreground">
-						Page {table.getState().pagination.pageIndex + 1} of{" "}
+						Page {table.store.state.pagination.pageIndex + 1} of{" "}
 						{table.getPageCount()}
 					</span>
 					<div className="flex gap-2">

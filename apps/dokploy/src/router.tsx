@@ -6,14 +6,14 @@ import { createTRPCQueryUtils } from "@trpc/react-query";
 import superjson from "superjson";
 import type { AppRouter } from "@/server/api/root";
 import { apiFetch } from "~/lib/api-fetch";
-import { api, links } from "~/utils/api";
+import { api, links, retryUnlessRefused } from "~/utils/api";
 import { routeTree } from "./routeTree.gen";
 
 export function getRouter() {
 	const queryClient = new QueryClient({
 		defaultOptions: {
 			// Without it, what a loader just fetched is refetched as soon as the component mounts.
-			queries: { staleTime: 5000 },
+			queries: { staleTime: 5000, retry: retryUnlessRefused },
 		},
 	});
 	const ssrApi = import.meta.env.SSR ? globalThis.__DOKPLOY_SSR_API : undefined;
