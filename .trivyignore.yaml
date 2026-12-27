@@ -14,31 +14,14 @@ vulnerabilities:
       - usr/libexec/docker/cli-plugins/docker-compose
     statement: docker-compose 5.8.1, the latest release (rechecked 2026-12-26, main too), still uses golang.org/x/net 0.60.0; the fix is in 0.62.0. pack moved to 0.41.0 (x/net 0.65.0) and is no longer listed here.
     expired_at: 2027-01-10
-  # BusyBox in the Alpine-based Redis and Traefik images. The entries match
-  # only the old package version, so a rebuilt image drops them.
+  # BusyBox in the Alpine-based Traefik image. The entries match only the old
+  # package version, so a rebuilt image drops them.
   - id: CVE-2026-124747
     purls:
-      - pkg:apk/alpine/busybox@1.37.0-r30
-      - pkg:apk/alpine/busybox-binsh@1.37.0-r30
-      - pkg:apk/alpine/ssl_client@1.37.0-r30
       - pkg:apk/alpine/busybox@1.38.0-r9
       - pkg:apk/alpine/busybox-binsh@1.38.0-r9
       - pkg:apk/alpine/ssl_client@1.38.0-r9
-    statement: "redis 8.10.5-alpine (Alpine 3.23, built 2026-12-08) ships BusyBox 1.37.0-r30 (fix r34) and traefik v3.8.3 (Alpine 3.25.1, built 2026-12-17, the latest 3.8 patch) ships 1.38.0-r9 (fix r12); both await a newer Alpine rebuild (rechecked 2026-12-27)."
-    expired_at: 2027-01-10
-  - id: CVE-2026-140044
-    purls:
-      - pkg:apk/alpine/busybox@1.37.0-r30
-      - pkg:apk/alpine/busybox-binsh@1.37.0-r30
-      - pkg:apk/alpine/ssl_client@1.37.0-r30
-    statement: "redis 8.10.5-alpine (rechecked 2026-12-26) ships BusyBox 1.37.0-r30 (fix r31) and awaits a newer Alpine rebuild."
-    expired_at: 2027-01-10
-  - id: CVE-2026-38754
-    purls:
-      - pkg:apk/alpine/busybox@1.37.0-r30
-      - pkg:apk/alpine/busybox-binsh@1.37.0-r30
-      - pkg:apk/alpine/ssl_client@1.37.0-r30
-    statement: "redis 8.10.5-alpine (rechecked 2026-12-26) ships BusyBox 1.37.0-r30 (fix r32) and awaits a newer Alpine rebuild."
+    statement: "traefik v3.8.3 (Alpine 3.25.1, built 2026-12-17, the latest 3.8 patch) ships BusyBox 1.38.0-r9 (fix r12) and awaits a newer Alpine rebuild (rechecked 2026-12-27)."
     expired_at: 2027-01-10
   # Go 1.26.12 / 1.27.5 stdlib and golang.org/x/net 0.64.0 wave (rechecked
   # 2026-12-26). Railpack 0.46.2 (Go 1.26.12, x/net 0.65.0) fixed its part.

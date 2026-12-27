@@ -6,7 +6,7 @@
 
 В карточке **Panel host (this server)** есть два способа обновления:
 
-- **Components** обновляет **Traefik** (веб-сервер, через который идёт весь HTTPS-трафик) и **Redis** (кэш панели). Во время замены Traefik на несколько секунд недоступны все сайты и админка. Во время замены Redis он на несколько секунд недоступен.
+- **Components** обновляет **Traefik** (веб-сервер, через который идёт весь HTTPS-трафик). Во время замены Traefik на несколько секунд недоступны все сайты и админка.
 - В том же окне **Components** у строки **Docker** есть своя кнопка **Upgrade to <версия>**. Она обновляет Docker Engine; подробности ниже.
 - **Web Server Update** обновляет саму **панель**.
 
@@ -18,7 +18,7 @@
 
 1. Скачивает новые пакеты Docker и сохраняет текущие для отката в `/var/backups/dokploy`. Если скачать не удалось, сервер не меняется.
 2. Ставит новые пакеты. Docker перезапускается.
-3. До пяти минут ждёт, пока снова заработают Traefik, панель, Postgres и Redis.
+3. До пяти минут ждёт, пока снова заработают Traefik, панель и Postgres.
 4. Если они не поднялись, сам возвращает прежнюю версию Docker из сохранённых пакетов.
 
 Окно с кнопкой можно не закрывать: пока панель перезапускается, оно ждёт и потом само показывает журнал и итог. Журнал лежит в `/etc/dokploy/host-updates/docker-engine-upgrade.log`, на сервере его видно и через `journalctl -u dokploy-docker-engine-upgrade`.
@@ -82,7 +82,7 @@ Postgres кнопкой не обновляется. Для Docker кнопка 
    docker service ls
    ```
 
-   У `dokploy`, `dokploy-postgres` и `dokploy-redis` в колонке REPLICAS должно быть `1/1`. Затем откройте панель в браузере.
+   У `dokploy` и `dokploy-postgres` в колонке REPLICAS должно быть `1/1`. Затем откройте панель в браузере.
 
 6. Если обновление остановилось с ошибкой, не запускайте его снова вслепую. Сначала посмотрите логи (раздел 5).
 
@@ -91,7 +91,6 @@ Postgres кнопкой не обновляется. Для Docker кнопка 
 - Установщик на диск логи не пишет. Вывод виден в терминале, а если вы использовали `tee`, он сохранён в файл.
 - Панель: `docker service logs --tail 120 dokploy`
 - Postgres: `docker service logs --tail 120 dokploy-postgres`
-- Redis: `docker service logs --tail 120 dokploy-redis`
 - Traefik: `docker logs --tail 120 dokploy-traefik`
 - Резервные копии Postgres: `/var/backups/dokploy/`, файлы вида `postgres-<дата>.sql.gz`. Доступны только root, сами не удаляются.
 - Копии пакетов Docker, если обновляли Docker: `/var/backups/dokploy/docker-rollback-<дата>/`.

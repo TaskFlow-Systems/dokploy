@@ -4,7 +4,6 @@ import {
 	AGE_RELEASE_ARCHIVES,
 	AGE_VERSION,
 	PINNED_VERSIONS,
-	REDIS_IMAGE,
 } from "@dokploy/server/setup/component-versions";
 import {
 	COMPONENT_CHECK_SCRIPT,
@@ -45,11 +44,6 @@ describe("install-agenthits.sh defaults", () => {
 				/POSTGRES_IMAGE="\$\{POSTGRES_IMAGE:-postgres:([^}]+)\}"/,
 			),
 		).toBe(PINNED_VERSIONS.postgres);
-	});
-	it("pins Redis", () => {
-		expect(pinIn(installer, /REDIS_IMAGE="\$\{REDIS_IMAGE:-([^}]+)\}"/)).toBe(
-			REDIS_IMAGE,
-		);
 	});
 	it("pins Nixpacks", () => {
 		expect(

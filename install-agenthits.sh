@@ -6,7 +6,6 @@ DOKPLOY_RELEASE_TAG="${DOKPLOY_RELEASE_TAG:-agenthits-dev}"
 DOKPLOY_OFFICIAL_VERSION="${DOKPLOY_OFFICIAL_VERSION:-}"
 TRAEFIK_IMAGE="${TRAEFIK_IMAGE:-traefik:v3.8.3}"
 POSTGRES_IMAGE="${POSTGRES_IMAGE:-postgres:18.7}"
-REDIS_IMAGE="${REDIS_IMAGE:-redis:8.10.5-alpine}"
 POSTGRES_DATA_TARGET="${POSTGRES_DATA_TARGET:-}"
 AGENTHITS_SCRIPT_BASE_URL="${AGENTHITS_SCRIPT_BASE_URL:-https://raw.githubusercontent.com/agentHits/dokploy/AgentHits-Dev}"
 DOCKER_VERSION="${DOCKER_VERSION:-29.10.2}"
@@ -23,7 +22,6 @@ PASSTHROUGH_VARS=(
 	DOKPLOY_FORK_VERSION
 	TRAEFIK_IMAGE
 	POSTGRES_IMAGE
-	REDIS_IMAGE
 	POSTGRES_DATA_TARGET
 	AGENTHITS_SCRIPT_BASE_URL
 	DOCKER_VERSION
@@ -295,7 +293,7 @@ inspect_swarm_state() {
 		fi
 
 		local svc=""
-		for svc in dokploy dokploy-postgres dokploy-redis; do
+		for svc in dokploy dokploy-postgres; do
 			if grep -qx "$svc" <<<"$services_out"; then
 				stop_dokploy_already_installed "Docker service '$svc' exists"
 			fi
@@ -1315,14 +1313,6 @@ install_agenthits_dokploy() {
 		"$POSTGRES_IMAGE"
 
 	docker service create \
-		--name dokploy-redis \
-		--constraint 'node.role==manager' \
-		--network dokploy-network \
-		--mount type=volume,source=dokploy-redis,target=/data \
-		$endpoint_mode \
-		"$REDIS_IMAGE"
-
-	docker service create \
 		--name dokploy \
 		--replicas 1 \
 		--network dokploy-network \
@@ -1529,7 +1519,7 @@ resolve_panel_update_script() {
 predownload_update_artifacts() {
 	resolve_panel_update_script
 	local image=""
-	local images=("$REDIS_IMAGE" "$TRAEFIK_IMAGE" "$DOKPLOY_IMAGE")
+	local images=("$TRAEFIK_IMAGE" "$DOKPLOY_IMAGE")
 	if [ "$POSTGRES_KEPT" = "0" ]; then
 		images=("$POSTGRES_IMAGE" "${images[@]}")
 	fi
@@ -1566,12 +1556,6 @@ task_container() {
 	fi
 }
 
-redis_ready() {
-	local container=""
-	container="$(task_container dokploy-redis "$REDIS_IMAGE")"
-	[ -n "$container" ] && [ "$(docker exec "$container" redis-cli ping 2>/dev/null)" = "PONG" ]
-}
-
 # A kept Postgres runs its installed major, so readiness follows the service's image, not the pinned one.
 postgres_ready() {
 	local container=""
@@ -1598,7 +1582,7 @@ traefik_running() {
 }
 
 docker_stack_ready() {
-	[ "$(docker_engine_version)" = "$1" ] && swarm_node_active && panel_ready && postgres_ready && redis_ready && traefik_running
+	[ "$(docker_engine_version)" = "$1" ] && swarm_node_active && panel_ready && postgres_ready && traefik_running
 }
 
 wait_within() {
@@ -1866,7 +1850,7 @@ swap_dokploy_traefik() {
 
 require_update_services() {
 	local service=""
-	for service in dokploy dokploy-postgres dokploy-redis; do
+	for service in dokploy dokploy-postgres; do
 		if ! docker service inspect "$service" >/dev/null 2>&1; then
 			echo "Error: Docker service '$service' was not found. Run install first." >&2
 			exit 1
@@ -1947,11 +1931,22 @@ upgrade_docker_engine() {
 	echo "Docker Engine is $DOCKER_VERSION"
 }
 
-# Order: Redis, Traefik, Postgres, then the panel. A failed Redis or Traefik swap
-# stops before the database changes. Postgres follows its backup and comes
-# before the panel, because the new panel migrates the database when it starts.
-# The panel is last, so its dependencies are already on their pinned versions
-# and healthy when its rollback-protected update runs.
+# Removes the unused dokploy-redis swarm service left by older installs.
+# Best-effort: never fails the update if the service is missing or busy.
+remove_legacy_redis() {
+	if docker service inspect dokploy-redis >/dev/null 2>&1; then
+		echo "Removing unused legacy service dokploy-redis..."
+		docker service rm dokploy-redis >/dev/null 2>&1 || \
+			echo "Warning: could not remove unused legacy service dokploy-redis." >&2
+	fi
+}
+
+# Order: Traefik, Postgres, then the panel. A failed Traefik swap stops before
+# the database changes. Postgres follows its backup and comes before the panel,
+# because the new panel migrates the database when it starts. The panel is last,
+# so its dependencies are already on their pinned versions and healthy when its
+# rollback-protected update runs. Any leftover dokploy-redis service is removed
+# best-effort after the panel update succeeds and before a Docker upgrade.
 update_agenthits_dokploy() {
 	require_update_services
 
@@ -1971,14 +1966,12 @@ update_agenthits_dokploy() {
 		postgres_swap=1
 		backup_postgres
 	fi
-	if [ "$(image_without_digest "$(service_image dokploy-redis)")" != "$(image_without_digest "$REDIS_IMAGE")" ]; then
-		swap_swarm_service dokploy-redis "$REDIS_IMAGE" redis_ready
-	fi
 	swap_dokploy_traefik
 	if [ "$postgres_swap" = "1" ]; then
 		swap_swarm_service dokploy-postgres "$POSTGRES_IMAGE" postgres_ready
 	fi
 	run_panel_update
+	remove_legacy_redis
 	upgrade_docker_engine
 	echo "Panel host update finished."
 }

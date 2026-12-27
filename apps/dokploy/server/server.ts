@@ -29,6 +29,7 @@ import {
 	keepTraefikServiceConnected,
 	listenAgentSocket,
 	reloadTraefikDynamicConfig,
+	removeLegacyRedis,
 	restoreInterruptedTraefikOnStartup,
 	runEncryptionCheck,
 	runStartupStep,
@@ -444,6 +445,7 @@ const main = async () => {
 			createDefaultProbeShield(),
 		);
 		await runStartupStep("initializeNetwork", () => initializeNetwork());
+		await runStartupStep("removeLegacyRedis", () => removeLegacyRedis());
 		await runStartupStep("restoreInterruptedTraefik", () =>
 			restoreInterruptedTraefikOnStartup(),
 		);

@@ -87,11 +87,10 @@ vi.mock("@dokploy/server", async () => ({
 	getDokployImageKeepCount: vi.fn(),
 	getDokployImages: vi.fn(),
 	IS_CLOUD: false,
-	HOST_STACK_COMPONENTS: ["panel", "docker", "traefik", "postgres", "redis"],
+	HOST_STACK_COMPONENTS: ["panel", "docker", "traefik", "postgres"],
 	...(await import("@dokploy/server/setup/host-stack-lock")),
 	hostStackRefusals: () => [],
-	isHostStackUiComponent: (component: string) =>
-		component === "traefik" || component === "redis",
+	isHostStackUiComponent: (component: string) => component === "traefik",
 	readHostStackRows: vi.fn(),
 	updateHostStackComponents: vi.fn(() => Promise.resolve()),
 	dockerRow: (await import("@dokploy/server/setup/host-stack-rows")).dockerRow,
@@ -934,7 +933,7 @@ describe("panel host update lock", () => {
 	});
 
 	const startHostUpdate = () =>
-		createCaller().updateHostStack({ components: ["redis"] });
+		createCaller().updateHostStack({ components: ["traefik"] });
 
 	const runToCompletion = (
 		stream: Awaited<ReturnType<typeof startHostUpdate>>,
@@ -1062,14 +1061,14 @@ describe("panel host Docker upgrade", () => {
 		expect(mocks.startHostDockerUpgrade).not.toHaveBeenCalled();
 	});
 
-	it("keeps the panel update and the Traefik and Redis update out while Docker is upgraded", async () => {
+	it("keeps the panel update and the Traefik update out while Docker is upgraded", async () => {
 		mocks.readHostDockerUpgradeStatus.mockResolvedValue(RUNNING);
 
 		await expect(createCaller().updateServer()).rejects.toMatchObject({
 			code: "CONFLICT",
 		});
 		await expect(
-			createCaller().updateHostStack({ components: ["redis"] }),
+			createCaller().updateHostStack({ components: ["traefik"] }),
 		).rejects.toMatchObject({ code: "CONFLICT" });
 		expect(mocks.startServerUpdate).not.toHaveBeenCalled();
 	});
