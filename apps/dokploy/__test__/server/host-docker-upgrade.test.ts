@@ -103,7 +103,7 @@ describe("buildHostDockerUpgradeScript", { timeout: 60_000 }, () => {
 		expect(result.status, result.stderr?.toString()).toBe(0);
 	});
 
-	it("upgrades Docker, waits for the panel, Postgres and Redis, and records success", () => {
+	it("upgrades Docker, waits for the panel and Postgres, and records success", () => {
 		const run = runHostScript();
 
 		expect(run.status, run.log).toBe(0);
@@ -128,7 +128,7 @@ describe("buildHostDockerUpgradeScript", { timeout: 60_000 }, () => {
 				call.startsWith("docker exec cid pg_isready -U dokploy -d dokploy"),
 			),
 		).toBe(true);
-		expect(run.calls).toContain("docker exec cid redis-cli ping");
+		expect(run.calls).not.toContain("docker exec cid redis-cli ping");
 		expect(run.calls.some((call) => call.includes("--allow-downgrades"))).toBe(
 			false,
 		);

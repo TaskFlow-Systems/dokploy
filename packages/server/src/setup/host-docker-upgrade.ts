@@ -68,7 +68,7 @@ const HOST_READY_CHECK = `
 	DOCKER_NOT_READY="this node is not an active swarm node"
 	[ "$(docker info --format '{{.Swarm.LocalNodeState}}' 2>/dev/null)" = "active" ] || return 1
 	local service="" container="" health=""
-	for service in dokploy dokploy-postgres dokploy-redis; do
+	for service in dokploy dokploy-postgres; do
 		DOCKER_NOT_READY="$service has no running task"
 		container="$(docker ps -q --no-trunc --filter "label=com.docker.swarm.service.name=$service" --filter status=running | head -n1)"
 		[ -n "$container" ] || return 1
@@ -84,10 +84,6 @@ const HOST_READY_CHECK = `
 			dokploy-postgres)
 				DOCKER_NOT_READY="Postgres does not accept connections"
 				docker exec "$container" pg_isready -U dokploy -d dokploy >/dev/null 2>&1 || return 1
-				;;
-			dokploy-redis)
-				DOCKER_NOT_READY="Redis does not answer PING"
-				[ "$(docker exec "$container" redis-cli ping 2>/dev/null)" = "PONG" ] || return 1
 				;;
 		esac
 	done

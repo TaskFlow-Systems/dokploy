@@ -20,11 +20,6 @@ case "$1" in
 	version) cat "$FAKE_STATE/engine" ;;
 	info) echo "\${FAKE_SWARM_STATE:-active}" ;;
 	ps) echo cid ;;
-	exec)
-		case "$*" in
-			*redis-cli*) echo PONG ;;
-		esac
-		;;
 	network)
 		case "$2" in
 			inspect) case " $FAKE_MISSING_NETWORKS " in *" $3 "*) exit 1 ;; esac ;;

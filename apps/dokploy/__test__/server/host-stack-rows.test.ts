@@ -1,7 +1,4 @@
-import {
-	PINNED_VERSIONS,
-	REDIS_IMAGE,
-} from "@dokploy/server/setup/component-versions";
+import { PINNED_VERSIONS } from "@dokploy/server/setup/component-versions";
 import {
 	buildHostStackRows,
 	HOST_STACK_COMPONENTS,
@@ -19,7 +16,6 @@ const upToDate: HostStackReadings = {
 	docker: PINNED_VERSIONS.docker,
 	traefikImage: `traefik:v${TRAEFIK_VERSION}`,
 	postgresImage: `postgres:${PINNED_VERSIONS.postgres}`,
-	redisImage: REDIS_IMAGE,
 	panel: {
 		installed: "agenthits-dev",
 		latest: "agenthits-dev",
@@ -45,7 +41,6 @@ describe("buildHostStackRows", () => {
 			"docker",
 			"traefik",
 			"postgres",
-			"redis",
 		]);
 	});
 
@@ -71,19 +66,16 @@ describe("buildHostStackRows", () => {
 		expect(rowNamed(rows, "postgres").reason).toContain("maintenance window");
 	});
 
-	it("gives Traefik and Redis no reason or command, since the panel runs them", () => {
+	it("gives Traefik no reason or command, since the panel runs it", () => {
 		const rows = rowsFor({
 			traefikImage: "traefik:v3.6.1",
-			redisImage: "redis:7",
 		});
 
-		for (const name of ["traefik", "redis"] as const) {
-			expect(rowNamed(rows, name)).toMatchObject({
-				action: "ui",
-				reason: null,
-				command: null,
-			});
-		}
+		expect(rowNamed(rows, "traefik")).toMatchObject({
+			action: "ui",
+			reason: null,
+			command: null,
+		});
 	});
 
 	it("offers the panel's own upgrade for Docker Engine behind its pin and keeps the manual command", () => {
@@ -213,41 +205,14 @@ describe("buildHostStackRows", () => {
 		);
 	});
 
-	it("marks Redis behind its pin as updatable from the panel, comparing versions numerically", () => {
-		expect(rowNamed(rowsFor({ redisImage: "redis:7" }), "redis")).toMatchObject(
-			{
-				installed: "7",
-				target: PINNED_VERSIONS.redis,
-				outdated: true,
-				action: "ui",
-			},
-		);
-		expect(
-			rowNamed(rowsFor({ redisImage: "redis:8.9.9" }), "redis").outdated,
-		).toBe(true);
-		expect(
-			rowNamed(rowsFor({ redisImage: REDIS_IMAGE }), "redis").outdated,
-		).toBe(false);
-	});
-
-	it("marks the Debian variant of the pinned Redis as updatable, since the panel runs the Alpine one", () => {
-		expect(
-			rowNamed(
-				rowsFor({ redisImage: `redis:${PINNED_VERSIONS.redis}` }),
-				"redis",
-			),
-		).toMatchObject({ installed: PINNED_VERSIONS.redis, outdated: true });
-	});
-
 	it("reports components whose version cannot be read as unknown rather than outdated", () => {
 		const rows = rowsFor({
 			docker: null,
 			traefikImage: null,
 			postgresImage: "postgres:latest",
-			redisImage: "redis:latest",
 		});
 
-		for (const name of ["docker", "traefik", "postgres", "redis"] as const) {
+		for (const name of ["docker", "traefik", "postgres"] as const) {
 			const row = rowNamed(rows, name);
 			expect(row.status, name).toBe("unknown");
 			expect(row.outdated, name).toBe(false);
@@ -304,10 +269,9 @@ describe("buildHostStackRows", () => {
 });
 
 describe("host stack update rules", () => {
-	it("allows the panel to update only Traefik and Redis", () => {
+	it("allows the panel to update only Traefik", () => {
 		expect(HOST_STACK_COMPONENTS.filter(isHostStackUiComponent)).toEqual([
 			"traefik",
-			"redis",
 		]);
 	});
 
@@ -323,6 +287,6 @@ describe("host stack update rules", () => {
 		expect(refusals[0]).toContain("its own button");
 		expect(refusals[1]).toContain("POSTGRES_IMAGE");
 		expect(refusals[2]).toContain("Web Server Update");
-		expect(hostStackRefusals(["traefik", "redis"])).toEqual([]);
+		expect(hostStackRefusals(["traefik"])).toEqual([]);
 	});
 });

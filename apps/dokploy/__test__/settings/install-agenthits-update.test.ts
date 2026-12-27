@@ -70,9 +70,6 @@ case "$1" in
 				if [ "$FAKE_DUMP_FAILS" = 1 ]; then exit 1; fi
 				echo "-- fake dump"
 				;;
-			*redis-cli*)
-				echo PONG
-				;;
 		esac
 		exit 0
 		;;
@@ -113,11 +110,14 @@ case "$1" in
 		;;
 	service)
 		if [ "$2" = "inspect" ]; then
+			if [ "$3" = "dokploy-redis" ]; then
+				[ "$FAKE_LEGACY_REDIS" = 1 ] && exit 0
+				exit 1
+			fi
 			case "$5" in
 				*ContainerSpec.Image*)
 					case "$3" in
 						dokploy) echo "$FAKE_PANEL_IMAGE" ;;
-						dokploy-redis) echo "$FAKE_REDIS_IMAGE" ;;
 						dokploy-postgres) echo "$FAKE_POSTGRES_IMAGE" ;;
 					esac
 					;;
@@ -133,7 +133,17 @@ case "$1" in
 			esac
 			exit 0
 		fi
+		if [ "$2" = "rm" ]; then
+			if [ "$3" = "dokploy-redis" ] && [ "$FAKE_REMOVE_REDIS_FAILS" = 1 ]; then
+				exit 1
+			fi
+			exit 0
+		fi
 		if [ "$2" = "update" ]; then
+			for last_arg in "$@"; do :; done
+			if [ "$last_arg" = "dokploy" ] && [ "$FAKE_PANEL_UPDATE_FAILS" = 1 ]; then
+				exit 1
+			fi
 			echo $(( $(cat "$DOCKER_INDEX_FILE") + 1 )) > "$DOCKER_INDEX_FILE"
 		fi
 		exit 0
@@ -272,10 +282,12 @@ const HTTP_TRAEFIK_CONFIG = textLines(
 );
 
 type OperatorScenario = {
-	redisImage?: string;
+	legacyRedis?: boolean;
+	removeRedisFails?: boolean;
 	postgresImage?: string;
 	traefikImage?: string;
 	panelImage?: string;
+	panelUpdateFails?: boolean;
 	traefikRunning?: "true" | "false";
 	traefikNetworks?: string;
 	traefikPublishesPort80?: boolean;
@@ -364,11 +376,12 @@ const runInstaller = (
 				DOKPLOY_HEALTH_TIMEOUT: "2",
 				DOKPLOY_DOCKER_VERIFY_TIMEOUT: "2",
 				DOKPLOY_TRAEFIK_SETTLE: scenario.settleSeconds ?? "0",
-				REDIS_IMAGE: "redis:8.10.3",
 				POSTGRES_IMAGE: "postgres:18.6",
 				TRAEFIK_IMAGE: "traefik:v3.7.14",
 				DOCKER_VERSION: "29.8.2",
-				FAKE_REDIS_IMAGE: scenario.redisImage ?? "redis:8.10.3",
+				FAKE_LEGACY_REDIS: scenario.legacyRedis ? "1" : "0",
+				FAKE_REMOVE_REDIS_FAILS: scenario.removeRedisFails ? "1" : "0",
+				FAKE_PANEL_UPDATE_FAILS: scenario.panelUpdateFails ? "1" : "0",
 				FAKE_POSTGRES_IMAGE: scenario.postgresImage ?? "postgres:18.6",
 				FAKE_TRAEFIK_IMAGE: scenario.traefikImage ?? "traefik:v3.7.14",
 				FAKE_PANEL_IMAGE:
@@ -475,7 +488,6 @@ describe("install-agenthits.sh update", () => {
 		() => {
 			const { result, calls } = runInstaller({
 				pullFailsFor: "traefik:v3.7.14",
-				redisImage: "redis:8.10.1",
 				traefikImage: "traefik:v3.6.25",
 			});
 
@@ -495,10 +507,9 @@ describe("install-agenthits.sh update", () => {
 	);
 
 	it(
-		"backs up Postgres and swaps Redis, Traefik, Postgres, then the panel, in that order",
+		"backs up Postgres and swaps Traefik, Postgres, then the panel, in that order",
 		() => {
 			const { result, calls, backups, backupModes } = runInstaller({
-				redisImage: "redis:8.10.1",
 				postgresImage: "postgres:18.5",
 				traefikImage: "traefik:v3.6.25",
 			});
@@ -509,10 +520,6 @@ describe("install-agenthits.sh update", () => {
 			expect(backups[0]).toMatch(/^postgres-.*\.sql\.gz$/);
 
 			const backup = firstIndex(calls, "ps -q");
-			const redis = firstIndex(
-				calls,
-				"service update --detach --update-order stop-first --update-failure-action rollback --image redis:8.10.3 dokploy-redis",
-			);
 			const traefikStop = firstIndex(calls, "stop dokploy-traefik");
 			const traefikRemove = firstIndex(calls, "rm dokploy-traefik");
 			const traefikCreate = firstIndex(calls, "create --name dokploy-traefik");
@@ -528,7 +535,6 @@ describe("install-agenthits.sh update", () => {
 
 			for (const step of [
 				backup,
-				redis,
 				traefikStop,
 				traefikRemove,
 				traefikCreate,
@@ -539,13 +545,58 @@ describe("install-agenthits.sh update", () => {
 				expect(step).toBeGreaterThanOrEqual(0);
 			}
 			expect(lastPull).toBeLessThan(backup);
-			expect(backup).toBeLessThan(redis);
-			expect(redis).toBeLessThan(traefikStop);
+			expect(backup).toBeLessThan(traefikStop);
 			expect(traefikStop).toBeLessThan(traefikRemove);
 			expect(traefikRemove).toBeLessThan(traefikCreate);
 			expect(traefikCreate).toBeLessThan(traefikStart);
 			expect(traefikStart).toBeLessThan(postgres);
 			expect(postgres).toBeLessThan(panel);
+			expect(calls).not.toContain("service rm dokploy-redis");
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+	it(
+		"removes a leftover dokploy-redis service best-effort after the panel update",
+		() => {
+			const present = runInstaller({
+				legacyRedis: true,
+				panelImage: "ghcr.io/agenthits/dokploy:agenthits-dev@sha256:old",
+			});
+			expect(present.result.status).toBe(0);
+			const panelUpdate = present.calls.findIndex((call) =>
+				/^service update .* dokploy$/.test(call),
+			);
+			const remove = firstIndex(present.calls, "service rm dokploy-redis");
+			expect(panelUpdate).toBeGreaterThanOrEqual(0);
+			expect(remove).toBeGreaterThan(panelUpdate);
+
+			const failedRemove = runInstaller({
+				legacyRedis: true,
+				removeRedisFails: true,
+				panelImage: "ghcr.io/agenthits/dokploy:agenthits-dev@sha256:old",
+			});
+			expect(failedRemove.result.status).toBe(0);
+			expect(failedRemove.calls).toContain("service rm dokploy-redis");
+			expect(failedRemove.result.stderr).toContain(
+				"could not remove unused legacy service dokploy-redis",
+			);
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+	it(
+		"does not remove dokploy-redis when the panel service update fails",
+		() => {
+			const { result, calls } = runInstaller({
+				legacyRedis: true,
+				panelImage: "ghcr.io/agenthits/dokploy:agenthits-dev@sha256:old",
+				panelUpdateFails: true,
+			});
+
+			expect(result.status).not.toBe(0);
+			expect(
+				calls.some((call) => /^service update .* dokploy$/.test(call)),
+			).toBe(true);
+			expect(calls).not.toContain("service rm dokploy-redis");
 		},
 		SPAWN_TEST_TIMEOUT_MS,
 	);
@@ -554,7 +605,6 @@ describe("install-agenthits.sh update", () => {
 		() => {
 			const { result, calls } = runInstaller({
 				postgresImage: "postgres:18.5",
-				redisImage: "redis:8.10.1",
 				dumpFails: true,
 			});
 
@@ -568,26 +618,18 @@ describe("install-agenthits.sh update", () => {
 	);
 
 	it(
-		"stops the update when swarm rolls Redis back",
+		"stops the update when swarm rolls Postgres back",
 		() => {
 			const { result, calls } = runInstaller({
-				redisImage: "redis:8.10.1",
 				postgresImage: "postgres:18.5",
 				updateState: "rollback_completed",
 			});
 
 			expect(result.status).not.toBe(0);
 			expect(result.stderr).toContain("swarm state: rollback_completed");
-			expect(
-				calls.some((call) => call.startsWith("stop dokploy-traefik")),
-			).toBe(false);
-			expect(
-				calls.some(
-					(call) =>
-						call.startsWith("service update") &&
-						call.includes("dokploy-postgres"),
-				),
-			).toBe(false);
+			expect(calls.some((call) => call.startsWith("buildx imagetools"))).toBe(
+				false,
+			);
 		},
 		SPAWN_TEST_TIMEOUT_MS,
 	);
@@ -694,7 +736,6 @@ describe("install-agenthits.sh update", () => {
 		() => {
 			const { result, calls, backups } = runInstaller({
 				postgresImage: "postgres:17.5",
-				redisImage: "redis:8.10.1",
 				traefikImage: "traefik:v3.6.25",
 			});
 
@@ -714,15 +755,10 @@ describe("install-agenthits.sh update", () => {
 				),
 			).toBe(false);
 
-			const redis = firstIndex(
-				calls,
-				"service update --detach --update-order stop-first --update-failure-action rollback --image redis:8.10.3 dokploy-redis",
-			);
 			const traefikStop = firstIndex(calls, "stop dokploy-traefik");
 			const traefikStart = firstIndex(calls, "start dokploy-traefik");
 			const panel = firstIndex(calls, "buildx imagetools inspect");
-			expect(redis).toBeGreaterThanOrEqual(0);
-			expect(redis).toBeLessThan(traefikStop);
+			expect(traefikStop).toBeGreaterThanOrEqual(0);
 			expect(traefikStop).toBeLessThan(traefikStart);
 			expect(traefikStart).toBeLessThan(panel);
 			expect(result.stdout).toContain("Panel host update finished.");
@@ -1266,7 +1302,7 @@ describe("install-agenthits.sh Docker verification window", () => {
 		);
 		const upgrade = installer.slice(
 			installer.indexOf("upgrade_docker_engine() {"),
-			installer.indexOf("# Order: Redis, Traefik, Postgres"),
+			installer.indexOf("# Removes the unused dokploy-redis"),
 		);
 
 		expect(installer).toContain(
@@ -2333,7 +2369,6 @@ describe("install-agenthits.sh install Swarm branches and secret files", () => {
 			for (const trace of [
 				{ services: ["dokploy"] },
 				{ services: ["dokploy-postgres"] },
-				{ services: ["dokploy-redis"] },
 				{ containers: ["dokploy-traefik"] },
 			]) {
 				const { result, calls } = runInstallMode({

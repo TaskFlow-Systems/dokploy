@@ -104,7 +104,7 @@ vi.mock("@dokploy/server", async () => ({
 	getDokployImageKeepCount: vi.fn(),
 	getDokployImages: vi.fn(),
 	IS_CLOUD: false,
-	HOST_STACK_COMPONENTS: ["panel", "docker", "traefik", "postgres", "redis"],
+	HOST_STACK_COMPONENTS: ["panel", "docker", "traefik", "postgres"],
 	checkGPUStatus: mocks.checkGPUStatus,
 	checkPortInUse: mocks.checkPortInUse,
 	checkPostgresHealth: mocks.checkPostgresHealth,

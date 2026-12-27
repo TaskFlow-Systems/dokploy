@@ -3,7 +3,7 @@ name: Image audit
 # bun audit sees only the npm dependencies. This scan reads the published panel
 # image: its Debian packages, the Go binaries of the bundled tools (Docker CLI,
 # rclone, Railpack, pack) and the npm packages inside it. Every day it also
-# reads the pinned Traefik, Postgres and Redis images that run next to the
+# reads the pinned Traefik and Postgres images that run next to the
 # panel and on servers. It fails on critical and high findings that already
 # have a fix; .trivyignore.yaml lists the ones still waiting for a release.
 # The findings go to the job summary. GitHub notifies the person who last
@@ -11,9 +11,9 @@ name: Image audit
 # A fix in a Debian package needs only a new build, since the base stage takes
 # every Debian update of the day, so the daily run of the published image
 # starts one. A fix in a bundled tool needs a new pin, which
-# pins-auto-update.yml proposes. After all four images pass on scheduled or
+# pins-auto-update.yml proposes. After all three images pass on scheduled or
 # manual runs, stale-ignores warns about any .trivyignore.yaml rule that
-# stopped matching across all four images.
+# stopped matching across all three images.
 on:
   schedule:
     - cron: "53 5 * * *"
@@ -109,7 +109,6 @@ jobs:
             # below so the scan rechecks gosu again.
             skip-files: usr/local/bin/gosu
             skip-until: "2027-01-10"
-          - name: redis
     steps:
       - uses: actions/checkout@v7
         with:

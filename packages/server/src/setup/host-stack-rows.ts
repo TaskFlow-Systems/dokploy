@@ -6,12 +6,11 @@ export const HOST_STACK_COMPONENTS = [
 	"docker",
 	"traefik",
 	"postgres",
-	"redis",
 ] as const;
 
 export type HostStackComponent = (typeof HOST_STACK_COMPONENTS)[number];
 
-export const HOST_STACK_UI_COMPONENTS = ["traefik", "redis"] as const;
+export const HOST_STACK_UI_COMPONENTS = ["traefik"] as const;
 
 export type HostStackUiComponent = (typeof HOST_STACK_UI_COMPONENTS)[number];
 
@@ -34,7 +33,6 @@ export type HostStackReadings = {
 	docker: string | null;
 	traefikImage: string | null;
 	postgresImage: string | null;
-	redisImage: string | null;
 	panel: {
 		installed: string | null;
 		latest: string | null;
@@ -216,27 +214,6 @@ const postgresRow = (image: string | null): HostStackRow => {
 	};
 };
 
-const redisRow = (image: string | null): HostStackRow => {
-	const target = PINNED_VERSIONS.redis;
-	const installed = imageVersion(image);
-	if (installed === null) {
-		return unknownRow("redis", target, "ui");
-	}
-	const outdated =
-		compareVersions(installed, target) < 0 ||
-		!imageTag(image ?? "")?.endsWith("-alpine");
-	return {
-		name: "redis",
-		installed,
-		target,
-		status: outdated ? "outdated" : "current",
-		outdated,
-		action: "ui",
-		reason: null,
-		command: null,
-	};
-};
-
 export const buildHostStackRows = (
 	readings: HostStackReadings,
 ): HostStackRow[] => [
@@ -244,7 +221,6 @@ export const buildHostStackRows = (
 	dockerRow(readings.docker),
 	traefikRow(readings.traefikImage),
 	postgresRow(readings.postgresImage),
-	redisRow(readings.redisImage),
 ];
 
 export const hostStackRefusals = (components: HostStackComponent[]) =>

@@ -55,13 +55,11 @@ const LABELS: Record<HostStackComponent, string> = {
 	docker: "Docker",
 	traefik: "Traefik",
 	postgres: "Postgres",
-	redis: "Redis",
 };
 
 const WARNINGS: Partial<Record<HostStackComponent, string>> = {
 	traefik:
 		"Traefik is recreated; the admin site is unreachable for a few seconds.",
-	redis: "Redis is restarted; it is unavailable for a few seconds.",
 };
 
 const DOCKER_POLL_MS = 2000;
@@ -387,8 +385,7 @@ const PanelHostCard = ({
 						)}
 					</div>
 					<CardDescription>
-						Docker, Traefik, Postgres and Redis on the server that runs this
-						panel.
+						Docker, Traefik and Postgres on the server that runs this panel.
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -468,7 +465,7 @@ const PanelHostCard = ({
 								{isUpdating && <Loader2 className="size-4 animate-spin" />}
 								{selected.length > 0
 									? `Update ${selected.map((name) => LABELS[name]).join(" and ")}`
-									: "Traefik and Redis: nothing to update"}
+									: "Traefik: nothing to update"}
 							</Button>
 
 							{logs && (

@@ -7,18 +7,12 @@ export const PINNED_VERSIONS = {
 	docker: "29.10.2",
 	traefik: "3.8.3",
 	postgres: "18.7",
-	redis: "8.10.5",
 	nixpacks: "1.41.0",
 	railpack: "0.46.2",
 	buildpacks: "0.41.0",
 	rclone: "1.76.1",
 	age: "1.4.0",
 } as const;
-
-// The panel's Redis runs the Alpine variant: on 2026-11-13 the Debian tags of
-// redis 8.x had not been rebuilt for a week and still shipped zlib1g with two
-// fixed high CVEs, while redis:8.10.3-alpine scanned clean.
-export const REDIS_IMAGE = `redis:${PINNED_VERSIONS.redis}-alpine`;
 
 export const NIXPACKS_VERSION = PINNED_VERSIONS.nixpacks;
 export const RAILPACK_VERSION = PINNED_VERSIONS.railpack;

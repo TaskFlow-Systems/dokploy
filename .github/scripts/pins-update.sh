@@ -5,8 +5,8 @@
 #
 # Allowed without review: a newer patch or minor release in the same major
 # (for a 0.x tool, only patches of the same minor), and a new digest of the
-# same Node tag. Traefik and Redis take patches only: their minor releases
-# change defaults of the proxy and the database that run on every server.
+# same Node tag. Traefik takes patches only: its minor releases change
+# defaults of the proxy that runs on every server.
 # Newer releases outside that range, and every Railpack release (its default
 # lives in a database migration), are listed in held.tsv for a manual PR.
 #
@@ -208,15 +208,6 @@ if [ "$postgres_new" != "$postgres_cur" ]; then
 fi
 if hub_tags library/postgres "$((${postgres_cur%%.*} + 1))." | stable | grep -q .; then
 	printf '%s\t%s\t%s\t%s\n' postgres "$postgres_new" "$((${postgres_cur%%.*} + 1)).x" "new major: data directory upgrade" >>"$held"
-fi
-
-redis_cur="$(current_pin redis)"
-# The panel runs redis:<version>-alpine, so only versions with that tag count.
-redis_new="$(hub_tags library/redis "${redis_cur%%.*}." | sed -n 's/^\([0-9.]*\)-alpine$/\1/p' | pick redis patch "$redis_cur")"
-if [ "$redis_new" != "$redis_cur" ]; then
-	replace "$redis_cur" "$redis_new" 'REDIS_IMAGE:-redis:' install-agenthits.sh
-	replace "$redis_cur" "$redis_new" 'redis: "' "$pins"
-	record redis "$redis_cur" "$redis_new"
 fi
 
 # Railpack: the default for new applications is a database migration, and

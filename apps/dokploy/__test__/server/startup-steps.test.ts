@@ -530,6 +530,7 @@ describe("restart notification with failed startup steps", () => {
 			"createDefaultMiddlewares",
 			"createDefaultProbeShield",
 			"initializeNetwork",
+			"removeLegacyRedis",
 			"restoreInterruptedTraefik",
 			"startTraefikAfterFailedBoot",
 			"reloadTraefikDynamicConfig",
