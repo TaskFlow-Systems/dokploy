@@ -49,5 +49,7 @@ export const createNodeResponse = () => {
 			return res;
 		},
 	};
+	res.status.mockReturnValue(res);
+	res.json.mockReturnValue(res);
 	return res as typeof res & ServerResponse;
 };

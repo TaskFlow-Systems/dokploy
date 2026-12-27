@@ -203,7 +203,7 @@ vi.mock("@dokploy/server/services/proprietary/license-key", () => ({
 	hasValidLicense: mocks.hasValidLicense,
 }));
 
-vi.mock("@/pages/api/stripe/webhook", () => ({
+vi.mock("@/server/routes/stripe/webhook", () => ({
 	updateServersBasedOnQuantity: mocks.updateServersBasedOnQuantity,
 }));
 

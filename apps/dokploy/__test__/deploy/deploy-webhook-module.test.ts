@@ -2,11 +2,11 @@ import { createHmac } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
-import type { NextApiRequest, NextApiResponse } from "next";
 import { describe, expect, it, vi } from "vitest";
-import * as refreshTokenRoute from "@/pages/api/deploy/[refreshToken]";
-import composeRefreshTokenHandler from "@/pages/api/deploy/compose/[refreshToken]";
+import composeRefreshTokenHandler from "@/server/routes/deploy/compose";
+import * as refreshTokenRoute from "@/server/routes/deploy/refresh-token";
 import * as deployWebhook from "@/server/utils/deploy-webhook";
+import { createNodeResponse } from "../utils/node-http";
 
 const createStubResponse = () => {
 	const headers = new Map<string, string | number | readonly string[]>();
@@ -120,7 +120,7 @@ const sendHttpRequest = (
 	});
 
 describe("server/utils/deploy-webhook module", () => {
-	it("re-exports all 16 helper symbols from pages/api/deploy/[refreshToken]", () => {
+	it("re-exports all 16 helper symbols from server/routes/deploy/refresh-token", () => {
 		expect(refreshTokenRoute.DEPLOY_WEBHOOK_BODY_LIMIT).toBe(
 			deployWebhook.DEPLOY_WEBHOOK_BODY_LIMIT,
 		);
@@ -400,38 +400,23 @@ describe("server/utils/deploy-webhook module", () => {
 	])(
 		"delegates method and oversized body checks in %s deploy handler",
 		async (_, handler) => {
-			const createNextRes = () => {
-				const res = {
-					status: vi.fn(),
-					json: vi.fn(),
-					setHeader: vi.fn(),
-				};
-				res.status.mockReturnValue(res);
-				return res as unknown as NextApiResponse & {
-					status: ReturnType<typeof vi.fn>;
-					json: ReturnType<typeof vi.fn>;
-					setHeader: ReturnType<typeof vi.fn>;
-				};
-			};
-
-			const getRes = createNextRes();
+			const getRes = createNodeResponse();
 			await handler(
 				{
 					method: "GET",
-					query: { refreshToken: "tok" },
 					headers: {},
-				} as unknown as NextApiRequest,
+				} as unknown as Parameters<typeof handler>[0],
 				getRes,
+				"tok",
 			);
 			expect(getRes.setHeader).toHaveBeenCalledWith("Allow", "POST");
 			expect(getRes.status).toHaveBeenCalledWith(405);
 
 			const destroy = vi.fn();
-			const bigRes = createNextRes();
+			const bigRes = createNodeResponse();
 			await handler(
 				{
 					method: "POST",
-					query: { refreshToken: "tok" },
 					headers: {
 						"content-type": "application/json",
 						"content-length": String(
@@ -440,8 +425,9 @@ describe("server/utils/deploy-webhook module", () => {
 					},
 					body: undefined,
 					destroy,
-				} as unknown as NextApiRequest,
+				} as unknown as Parameters<typeof handler>[0],
 				bigRes,
+				"tok",
 			);
 			expect(bigRes.status).toHaveBeenCalledWith(413);
 			expect(bigRes.setHeader).toHaveBeenCalledWith("Connection", "close");

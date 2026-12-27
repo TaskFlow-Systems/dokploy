@@ -12,9 +12,9 @@ describe("the panel's server runs on Bun", () => {
 		const cmd = read("Dockerfile").match(/^\s*CMD (\[.*\])\s*$/m)?.[1];
 		expect(cmd).toBeDefined();
 		const script = (JSON.parse(cmd ?? "[]") as string[]).at(-1) ?? "";
-		expect(script).toMatch(/\bbun dist\/wait-for-postgres\.mjs\b/);
-		expect(script).toMatch(/\bbun dist\/migration\.mjs\b/);
-		expect(script).toMatch(/\bexec bun --smol dist\/server\.mjs\b/);
+		expect(script).toMatch(/\bbun dist-server\/wait-for-postgres\.mjs\b/);
+		expect(script).toMatch(/\bbun dist-server\/migration\.mjs\b/);
+		expect(script).toMatch(/\bexec bun --smol dist-server\/server\.mjs\b/);
 		expect(script).not.toMatch(/\bnode\b/);
 	});
 
@@ -22,9 +22,20 @@ describe("the panel's server runs on Bun", () => {
 		const { scripts } = JSON.parse(read("apps/dokploy/package.json")) as {
 			scripts: Record<string, string>;
 		};
-		expect(scripts.start).toMatch(/^bun /);
+		expect(scripts.start).toMatch(/bun dist-server\/migration\.mjs/);
+		expect(scripts.start).toMatch(/bun --smol dist-server\/server\.mjs/);
 		expect(scripts.start).not.toMatch(/\bnode\b/);
-		expect(scripts["wait-for-postgres"]).toMatch(/^bun /);
+		expect(scripts["wait-for-postgres"]).toMatch(
+			/^bun dist-server\/wait-for-postgres\.mjs$/,
+		);
+		for (const name of [
+			"reset-password",
+			"reset-2fa",
+			"transfer-ownership",
+			"migrate-auth-secret",
+		]) {
+			expect(scripts[name]).toBe(`bun dist-server/${name}.mjs`);
+		}
 	});
 
 	// Bun answers an import of some packages with a built-in module, which

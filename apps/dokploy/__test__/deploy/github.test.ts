@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import { shouldRequirePreviewCollaboratorPermissions } from "@/server/routes/deploy/github";
 import {
 	extractCommitMessage,
 	extractImageName,
 	extractImageTag,
 	extractImageTagFromRequest,
 	rejectNonPostDeployWebhook,
-} from "@/pages/api/deploy/[refreshToken]";
-import { shouldRequirePreviewCollaboratorPermissions } from "@/pages/api/deploy/github";
+} from "@/server/routes/deploy/refresh-token";
 
 describe("GitHub Webhook Skip CI", () => {
 	const mockGithubHeaders = {

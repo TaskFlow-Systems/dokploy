@@ -85,12 +85,8 @@ vi.mock("@trpc/server/adapters/ws", () => ({
 
 vi.mock("node-pty", () => ({ spawn: vi.fn() }));
 
-vi.mock("../../server/api/root", () => ({ appRouter: {} }));
-vi.mock("../../server/api/trpc", () => ({ createTRPCContext: vi.fn() }));
-
-vi.mock("../../server/api/utils/monitoring-access", () => ({
-	assertContainerMetricsServiceAccess: vi.fn(async () => {}),
-}));
+vi.mock("@/server/api/root", () => ({ appRouter: {} }));
+vi.mock("@/server/api/trpc", () => ({ createTRPCContext: vi.fn() }));
 
 vi.mock("../../server/utils/docker", () => ({
 	getDockerHost: vi.fn(async () => "172.17.0.1"),
@@ -145,9 +141,6 @@ const { setupDockerContainerLogsWebSocketServer } = await import(
 const { setupDockerContainerTerminalWebSocketServer } = await import(
 	"../../server/wss/docker-container-terminal"
 );
-const { setupDockerStatsMonitoringSocketServer } = await import(
-	"../../server/wss/docker-stats"
-);
 const { setupDrawerLogsWebSocketServer } = await import(
 	"../../server/wss/drawer-logs"
 );
@@ -187,14 +180,13 @@ const CONTAINER_TERMINAL =
 const CONTAINER_LOGS =
 	"/docker-container-logs?containerId=abcdef123456&serverId=server-1";
 
-// Each path with what its client can read: the stats, tRPC and sandbox clients
+// Each path with what its client can read: the tRPC and sandbox clients
 // parse every message as JSON, so plain text would only throw there.
 const SOCKETS = [
 	[TERMINAL, "text"],
 	[CONTAINER_TERMINAL, "text"],
 	[CONTAINER_LOGS, "text"],
 	["/listen-deployment?deploymentId=deployment-1", "text"],
-	["/listen-docker-stats-monitoring?appName=web", "json"],
 	["/drawer-logs", "json"],
 	["/sandbox-exec?sandboxId=sandbox-1", "json"],
 ] as const;
@@ -281,7 +273,6 @@ describe("websocket handler failures", () => {
 		setupDockerContainerLogsWebSocketServer(server);
 		setupDockerContainerTerminalWebSocketServer(server);
 		setupTerminalWebSocketServer(server);
-		setupDockerStatsMonitoringSocketServer(server);
 		setupSandboxExecWebSocketServer(server);
 		closeUnknownUpgradePaths(server, { dev: false });
 		await new Promise<void>((resolve) => {
@@ -480,20 +471,6 @@ describe("websocket handler failures", () => {
 		);
 	});
 
-	describe("container stats", () => {
-		it("closes with a shortened reason when the error is too long for one", async () => {
-			mocks.getHostSystemStats.mockRejectedValue(new Error("x".repeat(500)));
-
-			const { closed } = open(
-				"/listen-docker-stats-monitoring?appName=dokploy",
-			);
-
-			const { code, reason } = await closed;
-			expect(code).toBe(4000);
-			expect(reason).toBe(`Error: ${"x".repeat(116)}`);
-		}, 5000);
-	});
-
 	describe("upgrade to a path no server handles", () => {
 		const host = () => `127.0.0.1:${port}`;
 
@@ -512,8 +489,8 @@ describe("websocket handler failures", () => {
 			"/terminal/",
 			"/terminal/extra",
 			"/",
-			"/_next/hmr",
-			"/_next/webpack-hmr",
+			"/@vite/client",
+			"/__vite_hmr",
 		])("answers 404 and closes %s", async (target) => {
 			const { closed, reply } = rawUpgrade(target, host());
 
@@ -521,18 +498,18 @@ describe("websocket handler failures", () => {
 			expect(reply()).toMatch(/^HTTP\/1\.1 404 /);
 		});
 
-		it("leaves /_next/ to Next's own listener in dev", async () => {
+		it("leaves Vite HMR upgrades open in dev", async () => {
 			await restart((next) => {
 				closeUnknownUpgradePaths(next, { dev: true });
-				const nextHotReload = new WebSocketServer({ noServer: true });
+				const viteHotReload = new WebSocketServer({ noServer: true });
 				next.on("upgrade", (req, socket, head) => {
-					if (req.url === "/_next/hmr") {
-						nextHotReload.handleUpgrade(req, socket, head, () => {});
+					if (req.url === "/@vite/client") {
+						viteHotReload.handleUpgrade(req, socket, head, () => {});
 					}
 				});
 			});
 
-			const hmr = rawUpgrade("/_next/hmr", host());
+			const hmr = rawUpgrade("/@vite/client", host());
 			await hmr.upgraded;
 			const unknown = rawUpgrade("/no-such-socket", host());
 			await unknown.closed;
@@ -541,7 +518,7 @@ describe("websocket handler failures", () => {
 			expect(hmr.socket.destroyed).toBe(false);
 		});
 
-		it("closes the stats path when its server is not set up, as in the cloud", async () => {
+		it("closes the sandbox path when its server is not set up", async () => {
 			vi.resetModules();
 			const connection = await import("../../server/wss/connection");
 			const { setupTerminalWebSocketServer: setupTerminal } = await import(
@@ -552,12 +529,9 @@ describe("websocket handler failures", () => {
 				connection.closeUnknownUpgradePaths(next, { dev: false });
 			});
 
-			const stats = rawUpgrade(
-				"/listen-docker-stats-monitoring?appName=web",
-				host(),
-			);
-			await stats.closed;
-			expect(stats.reply()).toMatch(/^HTTP\/1\.1 404 /);
+			const sandbox = rawUpgrade("/sandbox-exec?sandboxId=sandbox-1", host());
+			await sandbox.closed;
+			expect(sandbox.reply()).toMatch(/^HTTP\/1\.1 404 /);
 
 			await rawUpgrade(TERMINAL, host()).upgraded;
 		});
@@ -620,7 +594,7 @@ describe("websocket server sources", () => {
 
 	it("server.ts closes upgrades no server handles", () => {
 		expect(readFileSync(path.join(root, "server.ts"), "utf8")).toContain(
-			"closeUnknownUpgradePaths(server, { dev })",
+			"closeUnknownUpgradePaths(server, { dev: !isProd })",
 		);
 	});
 

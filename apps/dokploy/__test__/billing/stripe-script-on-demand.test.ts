@@ -5,16 +5,16 @@ import { describe, expect, it } from "vitest";
 const appRoot = path.resolve(__dirname, "../..");
 const read = (file: string) => readFileSync(path.join(appRoot, file), "utf8");
 
-const clientSources = ["components", "hooks", "lib", "pages", "utils"].flatMap(
-	(dir) =>
-		readdirSync(path.join(appRoot, dir), { recursive: true, encoding: "utf8" })
-			.filter((file) => /\.tsx?$/.test(file))
-			.map((file) => path.join(dir, file)),
+const clientSources = ["src"].flatMap((dir) =>
+	readdirSync(path.join(appRoot, dir), { recursive: true, encoding: "utf8" })
+		.filter((file) => /\.tsx?$/.test(file))
+		.map((file) => path.join(dir, file)),
 );
 
 describe("Stripe in the browser", () => {
 	it("is never loaded: checkout redirects to the session URL", () => {
-		const planScreen = "components/dashboard/onboarding/cloud/plan-screen.tsx";
+		const planScreen =
+			"src/components/dashboard/onboarding/cloud/plan-screen.tsx";
 		expect(clientSources).toContain(planScreen);
 		expect(read(planScreen)).toContain("window.location.href = session.url");
 

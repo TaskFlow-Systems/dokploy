@@ -2,7 +2,6 @@ import {
 	signGitProviderOAuthState,
 	verifyGitProviderOAuthState,
 } from "@dokploy/server/utils/providers/oauth-state";
-import type { NextApiRequest, NextApiResponse } from "next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const providerMocks = vi.hoisted(() => ({
@@ -57,19 +56,19 @@ vi.mock("octokit", () => ({
 }));
 
 const { default: githubSetupHandler } = await import(
-	"../../pages/api/providers/github/setup"
+	"../../server/routes/providers/github/setup"
 );
 const { default: giteaAuthorizeHandler } = await import(
-	"../../pages/api/providers/gitea/authorize"
+	"../../server/routes/providers/gitea/authorize"
 );
 const { default: giteaCallbackHandler } = await import(
-	"../../pages/api/providers/gitea/callback"
+	"../../server/routes/providers/gitea/callback"
 );
 const { default: gitlabAuthorizeHandler } = await import(
-	"../../pages/api/providers/gitlab/authorize"
+	"../../server/routes/providers/gitlab/authorize"
 );
 const { default: gitlabCallbackHandler } = await import(
-	"../../pages/api/providers/gitlab/callback"
+	"../../server/routes/providers/gitlab/callback"
 );
 
 const gitlabProvider = {
@@ -154,7 +153,29 @@ const createResponse = () => {
 			}
 			return response;
 		}),
-	} as unknown as NextApiResponse & {
+		setHeader: vi.fn((name: string, value: string) => {
+			response.headers[name.toLowerCase()] = value;
+		}),
+		writeHead: vi.fn((code: number, headers?: Record<string, string>) => {
+			response.statusCode = code;
+			if (headers) {
+				for (const [k, v] of Object.entries(headers)) {
+					response.headers[k.toLowerCase()] = v;
+				}
+			}
+			return response;
+		}),
+		end: vi.fn((data?: string) => {
+			if (data !== undefined) {
+				try {
+					response.body = JSON.parse(data);
+				} catch {
+					response.body = data;
+				}
+			}
+			return response;
+		}),
+	} as unknown as import("node:http").ServerResponse & {
 		statusCode: number;
 		headers: Record<string, string>;
 		body: unknown;
@@ -169,11 +190,17 @@ const createResponse = () => {
 const createRequest = (
 	query: Record<string, string | undefined>,
 	method = "GET",
-) =>
-	({
+) => {
+	const params = new URLSearchParams();
+	for (const [k, v] of Object.entries(query)) {
+		if (v !== undefined) params.set(k, v);
+	}
+	return {
 		method,
-		query,
-	}) as unknown as NextApiRequest;
+		url: `/?${params.toString()}`,
+		headers: { host: "localhost:3000" },
+	} as unknown as import("node:http").IncomingMessage;
+};
 
 describe("Git provider OAuth state callback boundary", () => {
 	beforeEach(() => {
@@ -349,12 +376,8 @@ describe("Git provider OAuth state callback boundary", () => {
 		expect(providerMocks.updateGithub).toHaveBeenCalledWith("github-1", {
 			githubInstallationId: "installation-1",
 		});
-		expect(initResponse.headers.location).toBe(
-			"/dashboard/settings/git-providers",
-		);
-		expect(setupResponse.headers.location).toBe(
-			"/dashboard/settings/git-providers",
-		);
+		expect(initResponse.headers.location).toBe("/settings/git-providers");
+		expect(setupResponse.headers.location).toBe("/settings/git-providers");
 	});
 
 	it("rejects unsigned Git provider OAuth callback state before token exchange", async () => {
@@ -607,11 +630,9 @@ describe("Git provider OAuth state callback boundary", () => {
 				refreshToken: "refresh-token",
 			}),
 		);
-		expect(gitlabResponse.headers.location).toBe(
-			"/dashboard/settings/git-providers",
-		);
+		expect(gitlabResponse.headers.location).toBe("/settings/git-providers");
 		expect(giteaResponse.headers.location).toBe(
-			"/dashboard/settings/git-providers?connected=true",
+			"/settings/git-providers?connected=true",
 		);
 	});
 
