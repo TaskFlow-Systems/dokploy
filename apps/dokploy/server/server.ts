@@ -10,6 +10,7 @@ import {
 	createDefaultServerTraefikConfig,
 	createDefaultTraefikConfig,
 	encryptStoredDestinationSecrets,
+	encryptStoredGitProviderSecrets,
 	encryptStoredNotificationSecrets,
 	encryptStoredServiceSecrets,
 	getFailedStartupSteps,
@@ -482,6 +483,9 @@ const main = async () => {
 		);
 		await runStartupStep("encryptStoredServiceSecrets", () =>
 			encryptStoredServiceSecrets(),
+		);
+		await runStartupStep("encryptStoredGitProviderSecrets", () =>
+			encryptStoredGitProviderSecrets(),
 		);
 		await runStartupStep("encryptionCheck", () => runEncryptionCheck());
 		void runStartupStep("cleanupOldDokployImages", () =>

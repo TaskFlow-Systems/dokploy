@@ -220,6 +220,9 @@ export const githubRouter = createTRPCRouter({
 				const result = await getGithubRepositories(input.githubId);
 				return `Found ${result.length} repositories`;
 			} catch (err) {
+				if (err instanceof TRPCError && err.code === "PRECONDITION_FAILED") {
+					throw err;
+				}
 				throw new TRPCError({
 					code: "BAD_REQUEST",
 					message: err instanceof Error ? err?.message : `Error: ${err}`,

@@ -136,6 +136,12 @@ export const bitbucketRouter = createTRPCRouter({
 
 				return `Found ${result} repositories`;
 			} catch (error) {
+				if (
+					error instanceof TRPCError &&
+					error.code === "PRECONDITION_FAILED"
+				) {
+					throw error;
+				}
 				throw new TRPCError({
 					code: "BAD_REQUEST",
 					message: error instanceof Error ? error?.message : `Error: ${error}`,

@@ -3,6 +3,7 @@ import { integer, pgTable, text } from "drizzle-orm/pg-core";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { gitProvider } from "./git-provider";
+import { encryptedText, isNotEncryptedPrefix } from "./utils";
 
 export const gitlab = pgTable("gitlab", {
 	gitlabId: text("gitlabId")
@@ -13,10 +14,10 @@ export const gitlab = pgTable("gitlab", {
 	gitlabInternalUrl: text("gitlabInternalUrl"),
 	applicationId: text("application_id"),
 	redirectUri: text("redirect_uri"),
-	secret: text("secret"),
-	webhookSecret: text("webhook_secret"),
-	accessToken: text("access_token"),
-	refreshToken: text("refresh_token"),
+	secret: encryptedText("secret"),
+	webhookSecret: encryptedText("webhook_secret"),
+	accessToken: encryptedText("access_token"),
+	refreshToken: encryptedText("refresh_token"),
 	groupName: text("group_name"),
 	expiresAt: integer("expires_at"),
 	gitProviderId: text("gitProviderId")
@@ -31,10 +32,14 @@ export const gitlabProviderRelations = relations(gitlab, ({ one }) => ({
 	}),
 }));
 
+const gitlabSecretSchema = z
+	.string()
+	.refine(isNotEncryptedPrefix, "Invalid GitLab secret");
+
 export const apiCreateGitlab = z.object({
 	applicationId: z.string().optional(),
-	secret: z.string().optional(),
-	webhookSecret: z.string().optional(),
+	secret: gitlabSecretSchema.optional(),
+	webhookSecret: gitlabSecretSchema.optional(),
 	groupName: z.string().optional(),
 	gitProviderId: z.string().optional(),
 	redirectUri: z.string().optional(),
@@ -63,8 +68,8 @@ export const apiFindGitlabBranches = z.object({
 
 export const apiUpdateGitlab = z.object({
 	applicationId: z.string().optional(),
-	secret: z.string().optional(),
-	webhookSecret: z.string().optional(),
+	secret: gitlabSecretSchema.optional(),
+	webhookSecret: gitlabSecretSchema.optional(),
 	groupName: z.string().optional(),
 	redirectUri: z.string().optional(),
 	name: z.string().min(1),

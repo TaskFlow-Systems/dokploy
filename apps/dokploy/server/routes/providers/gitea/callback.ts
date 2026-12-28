@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { updateGitea } from "@dokploy/server";
 import { validateRequest } from "@dokploy/server/lib/auth";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	canManageGitProviderOAuth,
 	verifyGitProviderOAuthState,
@@ -15,6 +16,10 @@ import { getQueryParam, redirect } from "../../../http";
 import { findGitea, type Gitea, redirectWithError } from "./helper";
 
 const fetchAccessToken = async (gitea: Gitea, code: string) => {
+	const clientSecret = assertDecrypted(
+		gitea.clientSecret,
+		"Gitea client secret",
+	);
 	// Use internal URL for token exchange when Gitea is on same instance as Dokploy
 	const baseUrl = await assertGitProviderBaseUrlAllowed(
 		gitea.giteaInternalUrl || gitea.giteaUrl,
@@ -30,7 +35,7 @@ const fetchAccessToken = async (gitea: Gitea, code: string) => {
 			},
 			body: new URLSearchParams({
 				client_id: gitea.clientId as string,
-				client_secret: gitea.clientSecret as string,
+				client_secret: clientSecret as string,
 				code,
 				grant_type: "authorization_code",
 				redirect_uri: gitea.redirectUri || "",

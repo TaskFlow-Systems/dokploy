@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { paths } from "@dokploy/server/constants";
 import type { apiGitlabTestConnection } from "@dokploy/server/db/schema";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	findGitlabById,
 	type Gitlab,
@@ -88,6 +89,15 @@ const refreshGitlabTokenIfExpired = async (gitlabProviderId: string) => {
 		return;
 	}
 
+	const refreshToken = assertDecrypted(
+		gitlabProvider.refreshToken,
+		"GitLab refresh token",
+	);
+	const secret = assertDecrypted(
+		gitlabProvider.secret,
+		"GitLab application secret",
+	);
+
 	// Use internal URL for token refresh when GitLab is on same instance as Dokploy
 	const baseUrl = await getGitlabProviderBaseUrl(gitlabProvider);
 	const response = await fetchWithPublicEgress(
@@ -99,9 +109,9 @@ const refreshGitlabTokenIfExpired = async (gitlabProviderId: string) => {
 			},
 			body: new URLSearchParams({
 				grant_type: "refresh_token",
-				refresh_token: gitlabProvider.refreshToken as string,
+				refresh_token: refreshToken as string,
 				client_id: gitlabProvider.applicationId as string,
-				client_secret: gitlabProvider.secret as string,
+				client_secret: secret as string,
 			}),
 		},
 		{ fieldName: "GitLab provider URL" },
@@ -255,11 +265,15 @@ export const cloneGitlabRepository = async ({
 	command += buildProviderEchoCommand(
 		`Cloning Repo ${repoClone} to ${outputPath}: ✅`,
 	);
+	const accessToken = assertDecrypted(
+		gitlab.accessToken,
+		"GitLab access token",
+	);
 	command += `${buildGitCloneCommand({
 		branch: gitlabBranch!,
 		checkoutRevision,
 		cloneUrl,
-		credentials: { username: "oauth2", password: gitlab.accessToken ?? "" },
+		credentials: { username: "oauth2", password: accessToken ?? "" },
 		enableSubmodules,
 		outputPath,
 	})};`;
@@ -332,6 +346,10 @@ export const getGitlabBranches = async (input: {
 		repo: input.repo,
 	});
 
+	const accessToken = assertDecrypted(
+		gitlabProvider.accessToken,
+		"GitLab access token",
+	);
 	const allBranches = [];
 	let page = 1;
 	const perPage = 100; // GitLab's max per page is 100
@@ -349,7 +367,7 @@ export const getGitlabBranches = async (input: {
 			),
 			{
 				headers: {
-					Authorization: `Bearer ${gitlabProvider.accessToken}`,
+					Authorization: `Bearer ${accessToken}`,
 				},
 			},
 			{ fieldName: "GitLab provider URL" },
@@ -415,6 +433,10 @@ export const testGitlabConnection = async (
 
 export const validateGitlabProvider = async (gitlabProvider: Gitlab) => {
 	try {
+		const accessToken = assertDecrypted(
+			gitlabProvider.accessToken,
+			"GitLab access token",
+		);
 		const allProjects = [];
 		let page = 1;
 		const perPage = 100; // GitLab's max per page is 100
@@ -428,7 +450,7 @@ export const validateGitlabProvider = async (gitlabProvider: Gitlab) => {
 				),
 				{
 					headers: {
-						Authorization: `Bearer ${gitlabProvider.accessToken}`,
+						Authorization: `Bearer ${accessToken}`,
 					},
 				},
 				{ fieldName: "GitLab provider URL" },

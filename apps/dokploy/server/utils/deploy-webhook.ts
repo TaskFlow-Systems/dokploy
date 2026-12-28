@@ -297,7 +297,10 @@ export const isProviderDeployWebhookAuthenticated = async (
 	}
 
 	if (provider === "github") {
-		const secret = providers.github?.githubWebhookSecret;
+		const secret = assertDecrypted(
+			providers.github?.githubWebhookSecret,
+			"GitHub webhook secret",
+		);
 		const signature = getHeaderValue(req.headers["x-hub-signature-256"]);
 		if (!secret || !signature) {
 			return false;
@@ -308,7 +311,15 @@ export const isProviderDeployWebhookAuthenticated = async (
 	}
 
 	if (provider === "gitlab") {
-		const secret = providers.gitlab?.webhookSecret || providers.gitlab?.secret;
+		// Check webhookSecret before fallback so an unreadable webhookSecret fails
+		// closed instead of accepting the legacy OAuth secret.
+		const webhookSecret = assertDecrypted(
+			providers.gitlab?.webhookSecret,
+			"GitLab webhook secret",
+		);
+		const secret =
+			webhookSecret ||
+			assertDecrypted(providers.gitlab?.secret, "GitLab application secret");
 		if (!secret) {
 			return false;
 		}
@@ -320,7 +331,10 @@ export const isProviderDeployWebhookAuthenticated = async (
 	}
 
 	if (provider === "gitea") {
-		const secret = providers.gitea?.webhookSecret;
+		const secret = assertDecrypted(
+			providers.gitea?.webhookSecret,
+			"Gitea webhook secret",
+		);
 		const signature = getHeaderValue(req.headers["x-gitea-signature"]);
 		if (!secret || !signature) {
 			return false;
