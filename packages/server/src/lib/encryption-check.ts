@@ -6,17 +6,24 @@ import {
 } from "drizzle-orm/pg-core";
 import { db } from "../db";
 import * as schema from "../db/schema";
-import { encryptedText } from "../db/schema/utils";
+import { encryptedJsonb, encryptedText } from "../db/schema/utils";
 import { inspectEncryptedValue, isEncrypted } from "./encryption";
 
 const SAMPLE_LIMIT = 100;
 const ENCRYPTED_VALUE_LIKE = "enc:v1:%";
+const ENCRYPTED_JSONB_VALUE_LIKE = '"enc:v1:%';
 
-// Match columns by encryptedText's own fromDriver reference so any future
-// non-encrypted customType column is not scanned as ciphertext.
+// Match columns by encryptedText's / encryptedJsonb's own fromDriver reference
+// so any future non-encrypted customType column is not scanned as ciphertext.
 const ENCRYPTED_TEXT_FROM_DRIVER = (
 	pgTable("_encryption_check_probe", {
 		value: encryptedText("value"),
+	}).value as unknown as { mapFrom?: unknown }
+).mapFrom;
+
+const ENCRYPTED_JSONB_FROM_DRIVER = (
+	pgTable("_encryption_check_jsonb_probe", {
+		value: encryptedJsonb("value"),
 	}).value as unknown as { mapFrom?: unknown }
 ).mapFrom;
 
@@ -25,6 +32,7 @@ export interface EncryptedColumnRef {
 	tableName: string;
 	column: AnyPgColumn;
 	columnName: string;
+	kind?: "text" | "jsonb";
 }
 
 export interface UnreadableColumnSummary {
@@ -68,10 +76,15 @@ export const getEncryptedColumns = (
 		const columns = getTableColumns(table);
 		for (const column of Object.values(columns)) {
 			const mapFrom = (column as unknown as { mapFrom?: unknown }).mapFrom;
-			if (
+			const kind: EncryptedColumnRef["kind"] =
 				typeof ENCRYPTED_TEXT_FROM_DRIVER === "function" &&
 				mapFrom === ENCRYPTED_TEXT_FROM_DRIVER
-			) {
+					? "text"
+					: typeof ENCRYPTED_JSONB_FROM_DRIVER === "function" &&
+							mapFrom === ENCRYPTED_JSONB_FROM_DRIVER
+						? "jsonb"
+						: undefined;
+			if (kind) {
 				const key = `${tableName}.${column.name}`;
 				if (seen.has(key)) {
 					continue;
@@ -82,6 +95,7 @@ export const getEncryptedColumns = (
 					tableName,
 					column,
 					columnName: column.name,
+					kind,
 				});
 			}
 		}
@@ -106,13 +120,23 @@ export const runEncryptionCheck = async (
 		await tx.execute(sql`SET LOCAL lock_timeout = '2s'`);
 		await tx.execute(sql`SET LOCAL statement_timeout = '5s'`);
 
-		for (const { table, tableName, column, columnName } of columns) {
-			// Read raw driver values via sql`` to bypass encryptedText.fromDriver and
-			// filter on the prefix so empty/plaintext rows do not crowd out the sample.
+		for (const { table, tableName, column, columnName, kind } of columns) {
+			// Read raw driver values via sql`` to bypass fromDriver and filter on
+			// the prefix so empty/plaintext rows do not crowd out the sample.
+			// Encrypted jsonb columns hold a single JSON-quoted string token.
+			const isJsonb = kind === "jsonb";
 			const rows = await tx
-				.select({ value: sql<string>`${column}` })
+				.select({
+					value: isJsonb
+						? sql<string>`${column} #>> '{}'`
+						: sql<string>`${column}`,
+				})
 				.from(table)
-				.where(sql`${column} LIKE ${ENCRYPTED_VALUE_LIKE}`)
+				.where(
+					isJsonb
+						? sql`${column}::text LIKE ${ENCRYPTED_JSONB_VALUE_LIKE}`
+						: sql`${column} LIKE ${ENCRYPTED_VALUE_LIKE}`,
+				)
 				.limit(SAMPLE_LIMIT);
 
 			let unreadableCount = 0;

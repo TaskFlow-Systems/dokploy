@@ -12,6 +12,7 @@ import {
 	encryptStoredDestinationSecrets,
 	encryptStoredGitProviderSecrets,
 	encryptStoredNotificationSecrets,
+	encryptStoredRollbackContexts,
 	encryptStoredServiceSecrets,
 	getFailedStartupSteps,
 	getMcpOAuthMetadata,
@@ -486,6 +487,9 @@ const main = async () => {
 		);
 		await runStartupStep("encryptStoredGitProviderSecrets", () =>
 			encryptStoredGitProviderSecrets(),
+		);
+		await runStartupStep("encryptStoredRollbackContexts", () =>
+			encryptStoredRollbackContexts(),
 		);
 		await runStartupStep("encryptionCheck", () => runEncryptionCheck());
 		void runStartupStep("cleanupOldDokployImages", () =>

@@ -1,4 +1,8 @@
-import { decryptValue, encryptValue } from "@dokploy/server/lib/encryption";
+import {
+	decryptValue,
+	encryptValue,
+	isEncrypted,
+} from "@dokploy/server/lib/encryption";
 import { generatePassword } from "@dokploy/server/templates";
 import { faker } from "@faker-js/faker/locale/en";
 import { customType } from "drizzle-orm/pg-core";
@@ -34,6 +38,46 @@ export const encryptedText = customType<{ data: string; driverData: string }>({
 
 export const isNotEncryptedPrefix = (value: string) =>
 	!value.trim().startsWith("enc:v1:");
+
+/**
+ * JSONB column encrypted at rest as one JSON string holding an `enc:v1:`
+ * token (AES-256-GCM, key derived from BETTER_AUTH_SECRET / ENCRYPTION_KEY).
+ * Legacy plain JSON objects pass through on read and are encrypted on write.
+ */
+export const encryptedJsonb = customType<{
+	data: unknown;
+	driverData: unknown;
+}>({
+	dataType() {
+		return "jsonb";
+	},
+	toDriver(value) {
+		if (value === null || value === undefined) {
+			return value;
+		}
+		if (typeof value === "string" && isEncrypted(value)) {
+			return JSON.stringify(value);
+		}
+		// Double JSON.stringify: inner matches Drizzle PgJsonb, outer produces
+		// a valid JSON string literal for postgres.js without double encoding.
+		return JSON.stringify(encryptValue(JSON.stringify(value)));
+	},
+	fromDriver(value) {
+		if (typeof value !== "string" || !isEncrypted(value)) {
+			return value;
+		}
+		try {
+			return JSON.parse(decryptValue(value));
+		} catch {
+			// Same fail-open rule as encryptedText so a key mismatch never
+			// breaks rollback listing, deployment pages, or deletion.
+			console.error(
+				"Failed to decrypt an encrypted jsonb column; returning the raw value. This usually means BETTER_AUTH_SECRET changed after the value was encrypted.",
+			);
+			return value;
+		}
+	},
+});
 
 const alphabet = "abcdefghijklmnopqrstuvwxyz123456789";
 

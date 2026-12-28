@@ -31,6 +31,12 @@ export const rollbackRouter = createTRPCRouter({
 				});
 				return result;
 			} catch (error) {
+				if (
+					error instanceof TRPCError &&
+					error.code === "PRECONDITION_FAILED"
+				) {
+					throw error;
+				}
 				const message =
 					error instanceof Error
 						? error.message
