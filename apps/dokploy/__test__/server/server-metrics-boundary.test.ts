@@ -49,15 +49,12 @@ const mocks = vi.hoisted(() => ({
 
 		return {
 			...server,
-			metricsConfig: server.metricsConfig
+			agentConfig: server.agentConfig
 				? {
-						...server.metricsConfig,
-						server: {
-							...server.metricsConfig.server,
-							token: "__DOKPLOY_REDACTED_SECRET__",
-						},
+						...server.agentConfig,
+						token: "__DOKPLOY_REDACTED_SECRET__",
 					}
-				: server.metricsConfig,
+				: server.agentConfig,
 			sshKey: server.sshKey
 				? {
 						...server.sshKey,
@@ -108,18 +105,6 @@ vi.mock("@dokploy/server", () => ({
 	removeDeploymentsByServerId: mocks.removeDeploymentsByServerId,
 	redactServer: mocks.redactServer,
 	redactServers: vi.fn((servers) => servers.map(mocks.redactServer)),
-	resolveServerMetricsConfigUpdate: vi.fn(
-		(metricsConfig, currentMetricsConfig) => ({
-			...metricsConfig,
-			server: {
-				...metricsConfig.server,
-				token:
-					metricsConfig.server.token === "__DOKPLOY_REDACTED_SECRET__"
-						? currentMetricsConfig?.server?.token || ""
-						: metricsConfig.server.token,
-			},
-		}),
-	),
 	serverAudit: mocks.serverAudit,
 	serverSetup: mocks.serverSetup,
 	serverValidate: mocks.serverValidate,
@@ -163,18 +148,6 @@ vi.mock("@dokploy/server/index", () => ({
 	removeDeploymentsByServerId: mocks.removeDeploymentsByServerId,
 	redactServer: mocks.redactServer,
 	redactServers: vi.fn((servers) => servers.map(mocks.redactServer)),
-	resolveServerMetricsConfigUpdate: vi.fn(
-		(metricsConfig, currentMetricsConfig) => ({
-			...metricsConfig,
-			server: {
-				...metricsConfig.server,
-				token:
-					metricsConfig.server.token === "__DOKPLOY_REDACTED_SECRET__"
-						? currentMetricsConfig?.server?.token || ""
-						: metricsConfig.server.token,
-			},
-		}),
-	),
 	serverAudit: mocks.serverAudit,
 	serverSetup: mocks.serverSetup,
 	serverValidate: mocks.serverValidate,
@@ -287,11 +260,8 @@ describe("server router assigned-server boundary", () => {
 			organizationId: "org-1",
 			serverStatus: "active",
 			serverType: "deploy",
-			metricsConfig: {
-				server: {
-					port: 4500,
-					token: "stored-monitoring-token",
-				},
+			agentConfig: {
+				token: "stored-monitoring-token",
 			},
 			sshKey: {
 				sshKeyId: "ssh-1",
@@ -304,10 +274,8 @@ describe("server router assigned-server boundary", () => {
 		await expect(
 			createCaller().one({ serverId: "server-1" }),
 		).resolves.toMatchObject({
-			metricsConfig: {
-				server: {
-					token: "__DOKPLOY_REDACTED_SECRET__",
-				},
+			agentConfig: {
+				token: "__DOKPLOY_REDACTED_SECRET__",
 			},
 			sshKey: {
 				privateKey: "__DOKPLOY_REDACTED_SECRET__",
@@ -322,11 +290,8 @@ describe("server router assigned-server boundary", () => {
 			name: "primary",
 			organizationId: "org-1",
 			buildsConcurrency: 2,
-			metricsConfig: {
-				server: {
-					port: 4500,
-					token: "stored-monitoring-token",
-				},
+			agentConfig: {
+				token: "stored-monitoring-token",
 			},
 		});
 
@@ -336,10 +301,8 @@ describe("server router assigned-server boundary", () => {
 				buildsConcurrency: 2,
 			}),
 		).resolves.toMatchObject({
-			metricsConfig: {
-				server: {
-					token: "__DOKPLOY_REDACTED_SECRET__",
-				},
+			agentConfig: {
+				token: "__DOKPLOY_REDACTED_SECRET__",
 			},
 		});
 
@@ -354,11 +317,8 @@ describe("server router assigned-server boundary", () => {
 			name: "primary",
 			organizationId: "org-1",
 			buildTimeoutMinutes: 90,
-			metricsConfig: {
-				server: {
-					port: 4500,
-					token: "stored-monitoring-token",
-				},
+			agentConfig: {
+				token: "stored-monitoring-token",
 			},
 		});
 
@@ -368,10 +328,8 @@ describe("server router assigned-server boundary", () => {
 				buildTimeoutMinutes: 90,
 			}),
 		).resolves.toMatchObject({
-			metricsConfig: {
-				server: {
-					token: "__DOKPLOY_REDACTED_SECRET__",
-				},
+			agentConfig: {
+				token: "__DOKPLOY_REDACTED_SECRET__",
 			},
 		});
 
@@ -508,10 +466,8 @@ describe("server router assigned-server boundary", () => {
 		mocks.createServer.mockResolvedValue({
 			serverId: "server-2",
 			name: "remote",
-			metricsConfig: {
-				server: {
-					token: "",
-				},
+			agentConfig: {
+				token: "",
 			},
 		});
 

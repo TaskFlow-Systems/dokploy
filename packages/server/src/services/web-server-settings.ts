@@ -7,19 +7,7 @@ import {
 import { and, eq, isNull, or } from "drizzle-orm";
 
 type WebServerSettings = typeof webServerSettings.$inferSelect;
-type WebServerMetricsConfig = WebServerSettings["metricsConfig"];
 type WebServerAgentConfig = WebServerSettings["agentConfig"];
-type WebServerMetricsConfigUpdate = {
-	server: Omit<WebServerMetricsConfig["server"], "type"> & {
-		type?: WebServerMetricsConfig["server"]["type"];
-	};
-	containers: Omit<WebServerMetricsConfig["containers"], "services"> & {
-		services: {
-			include?: string[];
-			exclude?: string[];
-		};
-	};
-};
 
 export const redactWebServerSettings = <
 	T extends WebServerSettings | null | undefined,
@@ -33,15 +21,6 @@ export const redactWebServerSettings = <
 	return {
 		...settings,
 		sshPrivateKey: redactSecretValue(settings.sshPrivateKey),
-		metricsConfig: settings.metricsConfig
-			? {
-					...settings.metricsConfig,
-					server: {
-						...settings.metricsConfig.server,
-						token: redactSecretValue(settings.metricsConfig.server.token),
-					},
-				}
-			: settings.metricsConfig,
 		agentConfig: settings.agentConfig
 			? {
 					...settings.agentConfig,
@@ -50,21 +29,6 @@ export const redactWebServerSettings = <
 			: settings.agentConfig,
 	} as T;
 };
-
-export const resolveWebServerMetricsConfigUpdate = <
-	T extends WebServerMetricsConfigUpdate,
->(
-	metricsConfig: T,
-	currentMetricsConfig: WebServerMetricsConfig | null | undefined,
-) => ({
-	...metricsConfig,
-	server: {
-		...metricsConfig.server,
-		token: isRedactedSecretValue(metricsConfig.server.token)
-			? (currentMetricsConfig?.server?.token ?? "")
-			: metricsConfig.server.token,
-	},
-});
 
 export const resolveWebServerAgentConfigUpdate = (
 	agentConfig: WebServerAgentConfig,

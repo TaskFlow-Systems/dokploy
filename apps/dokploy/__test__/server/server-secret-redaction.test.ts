@@ -9,29 +9,16 @@ vi.mock("@dokploy/server/services/proprietary/license-key", () => ({
 	hasValidLicense: vi.fn(),
 }));
 
-const { redactServer, redactServers, resolveServerMetricsConfigUpdate } =
+const { redactServer, redactServers, resolveServerAgentConfigUpdate } =
 	await import("@dokploy/server/services/server");
 
-const metricsConfig = {
-	server: {
-		type: "Remote" as const,
-		refreshRate: 60,
-		port: 4500,
-		token: "stored-token",
-		urlCallback: "https://example.com/callback",
-		retentionDays: 2,
-		cronJob: "0 0 * * *",
-		thresholds: {
-			cpu: 80,
-			memory: 80,
-		},
-	},
-	containers: {
-		refreshRate: 60,
-		services: {
-			include: [],
-			exclude: [],
-		},
+const agentConfig = {
+	token: "stored-token",
+	interval: 60,
+	retentionDays: 7,
+	thresholds: {
+		cpu: 80,
+		memory: 80,
 	},
 };
 
@@ -40,7 +27,7 @@ describe("server secret redaction helpers", () => {
 		const redacted = redactServer({
 			serverId: "server-1",
 			command: "curl https://example.com/install.sh | sh",
-			metricsConfig,
+			agentConfig,
 			sshKey: {
 				sshKeyId: "ssh-1",
 				privateKey: "private-key",
@@ -49,7 +36,7 @@ describe("server secret redaction helpers", () => {
 		});
 
 		expect(redacted.command).toBe(REDACTED_SECRET_VALUE);
-		expect(redacted.metricsConfig.server.token).toBe(REDACTED_SECRET_VALUE);
+		expect(redacted.agentConfig?.token).toBe(REDACTED_SECRET_VALUE);
 		expect(redacted.sshKey?.privateKey).toBe(REDACTED_SECRET_VALUE);
 		expect(redacted.sshKey?.publicKey).toBe("public-key");
 	});
@@ -58,7 +45,7 @@ describe("server secret redaction helpers", () => {
 		const [redacted] = redactServers([
 			{
 				serverId: "server-1",
-				metricsConfig,
+				agentConfig,
 			},
 		]);
 
@@ -66,21 +53,18 @@ describe("server secret redaction helpers", () => {
 		if (!redacted) {
 			throw new Error("Expected redacted server row");
 		}
-		expect(redacted.metricsConfig.server.token).toBe(REDACTED_SECRET_VALUE);
+		expect(redacted.agentConfig?.token).toBe(REDACTED_SECRET_VALUE);
 	});
 
 	it("preserves the existing monitoring token when the update payload is redacted", () => {
-		const resolved = resolveServerMetricsConfigUpdate(
+		const resolved = resolveServerAgentConfigUpdate(
 			{
-				...metricsConfig,
-				server: {
-					...metricsConfig.server,
-					token: REDACTED_SECRET_VALUE,
-				},
+				...agentConfig,
+				token: REDACTED_SECRET_VALUE,
 			},
-			metricsConfig,
+			agentConfig,
 		);
 
-		expect(resolved.server.token).toBe("stored-token");
+		expect(resolved.token).toBe("stored-token");
 	});
 });

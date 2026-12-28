@@ -25,8 +25,6 @@ export const gitea = pgTable("gitea", {
 	refreshToken: encryptedText("refresh_token"),
 	expiresAt: integer("expires_at"),
 	scopes: text("scopes").default("repo,repo:status,read:user,read:org"),
-	// legacy-v032-drop-in-pr2c
-	lastAuthenticatedAt: integer("last_authenticated_at"),
 });
 
 export const giteaProviderRelations = relations(gitea, ({ one }) => ({

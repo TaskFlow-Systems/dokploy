@@ -48,7 +48,6 @@ const storedGitea = {
 	refreshToken: "stored-refresh-token",
 	expiresAt: 1_900_000_000,
 	scopes: "repo",
-	lastAuthenticatedAt: null,
 };
 
 describe("git provider stored secret binding", () => {

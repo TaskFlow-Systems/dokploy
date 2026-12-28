@@ -27,11 +27,9 @@ import { and, desc, eq, isNotNull } from "drizzle-orm";
 import type { z } from "zod";
 
 export type Server = typeof server.$inferSelect;
-type ServerMetricsConfig = Server["metricsConfig"];
 type ServerAgentConfig = Server["agentConfig"];
 type ServerLike = {
 	command?: string | null;
-	metricsConfig?: ServerMetricsConfig | null;
 	agentConfig?: ServerAgentConfig | null;
 	sshKey?: Record<string, unknown> | null;
 };
@@ -86,15 +84,6 @@ export const redactServer = <T extends ServerLike | null | undefined>(
 
 	return {
 		...currentServer,
-		metricsConfig: currentServer.metricsConfig
-			? {
-					...currentServer.metricsConfig,
-					server: {
-						...currentServer.metricsConfig.server,
-						token: redactSecretValue(currentServer.metricsConfig.server.token),
-					},
-				}
-			: currentServer.metricsConfig,
 		agentConfig: currentServer.agentConfig
 			? {
 					...currentServer.agentConfig,
@@ -108,19 +97,6 @@ export const redactServer = <T extends ServerLike | null | undefined>(
 
 export const redactServers = <T extends ServerLike>(servers: T[]) =>
 	servers.map((currentServer) => redactServer(currentServer));
-
-export const resolveServerMetricsConfigUpdate = (
-	metricsConfig: ServerMetricsConfig,
-	currentMetricsConfig: ServerMetricsConfig | null | undefined,
-): ServerMetricsConfig => ({
-	...metricsConfig,
-	server: {
-		...metricsConfig.server,
-		token: isRedactedSecretValue(metricsConfig.server.token)
-			? (currentMetricsConfig?.server?.token ?? "")
-			: metricsConfig.server.token,
-	},
-});
 
 export const resolveServerAgentConfigUpdate = (
 	agentConfig: ServerAgentConfig,

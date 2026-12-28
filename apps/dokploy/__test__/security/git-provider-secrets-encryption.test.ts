@@ -817,7 +817,6 @@ describe("Provider operations fail closed on unreadable ciphertext", () => {
 			refreshToken: "plain-refresh",
 			expiresAt: future,
 			scopes: "repo",
-			lastAuthenticatedAt: null,
 			gitProvider: {
 				...baseGitProvider,
 				providerType: "gitea" as const,

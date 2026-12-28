@@ -46,7 +46,6 @@ const { createCertificate, removeCertificateById } = await import(
 );
 
 const certificate = {
-	autoRenew: false,
 	certificateData:
 		"-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----",
 	certificateId: "certificate-1",
@@ -83,7 +82,6 @@ describe("certificate service command boundary", () => {
 		await expect(
 			createCertificate(
 				{
-					autoRenew: false,
 					certificateData: certificate.certificateData,
 					organizationId: "org-1",
 					privateKey: certificate.privateKey,
@@ -110,7 +108,6 @@ describe("certificate service command boundary", () => {
 		await expect(
 			createCertificate(
 				{
-					autoRenew: false,
 					certificateData: certificate.certificateData,
 					organizationId: "org-1",
 					privateKey: certificate.privateKey,
@@ -142,7 +139,6 @@ describe("certificate service command boundary", () => {
 		await expect(
 			createCertificate(
 				{
-					autoRenew: false,
 					certificateData: certificate.certificateData,
 					organizationId: "org-1",
 					privateKey: certificate.privateKey,

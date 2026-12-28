@@ -41,8 +41,6 @@ export const previewDeployments = pgTable(
 		createdAt: text("createdAt")
 			.notNull()
 			.$defaultFn(() => new Date().toISOString()),
-		// legacy-v032-drop-in-pr2c
-		expiresAt: text("expiresAt"),
 	},
 	(t) => [
 		uniqueIndex("preview_deployments_branch_unique")

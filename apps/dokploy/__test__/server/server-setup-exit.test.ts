@@ -91,7 +91,6 @@ vi.mock("@dokploy/server/services/server", async (importOriginal) => ({
 		port: 22,
 		username: "root",
 		command: "",
-		metricsConfig: { server: {}, containers: {} },
 	})),
 	updateServerById: vi.fn(),
 }));
