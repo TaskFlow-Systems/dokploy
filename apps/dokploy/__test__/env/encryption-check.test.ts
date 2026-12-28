@@ -162,6 +162,7 @@ const EXPECTED_ENCRYPTED_COLUMNS = [
 	"redis.env",
 	"registry.password",
 	"resend.apiKey",
+	"rollback.fullContext",
 	"sandbox.envVars",
 	"security.password",
 	"slack.webhookUrl",
@@ -181,6 +182,7 @@ const createMockDatabase = (
 	const executedStatements: string[] = [];
 	const queries: Array<{
 		table: string;
+		fieldSql: string;
 		whereSql: string;
 		whereParams: unknown[];
 		limit: number;
@@ -205,11 +207,14 @@ const createMockDatabase = (
 											limit: async (limitCount: number) => {
 												queries.push({
 													table: tableName,
+													fieldSql,
 													whereSql: rendered.sql,
 													whereParams: rendered.params,
 													limit: limitCount,
 												});
-												const columnMatch = fieldSql.match(/"([^"]+)"$/);
+												const columnMatch = fieldSql.match(
+													/"([^"]+)"(?:\s*#>>\s*'\{\}')?$/,
+												);
 												const columnName = columnMatch?.[1] ?? "";
 												return (
 													rowsByTableAndColumn[`${tableName}.${columnName}`] ??
@@ -234,14 +239,18 @@ const createMockDatabase = (
 };
 
 describe("getEncryptedColumns", () => {
-	it("discovers all 59 encryptedText columns across 37 tables in Drizzle schema", () => {
+	it("discovers all 60 encrypted columns across 38 tables in Drizzle schema", () => {
 		const columns = getEncryptedColumns();
 		const fullNames = columns.map((c) => `${c.tableName}.${c.columnName}`);
 		const uniqueTables = new Set(columns.map((c) => c.tableName));
 
-		expect(columns).toHaveLength(59);
-		expect(uniqueTables.size).toBe(37);
+		expect(columns).toHaveLength(60);
+		expect(uniqueTables.size).toBe(38);
 		expect(fullNames).toEqual(EXPECTED_ENCRYPTED_COLUMNS);
+		const rollbackCol = columns.find(
+			(c) => `${c.tableName}.${c.columnName}` === "rollback.fullContext",
+		);
+		expect(rollbackCol?.kind).toBe("jsonb");
 	});
 
 	it("ignores non-encrypted customType columns", () => {
@@ -317,6 +326,10 @@ describe("runEncryptionCheck", () => {
 				{ value: unreadableCiphertext },
 				{ value: `${currentCiphertext}\nAPPENDED_PLAIN=4` },
 			],
+			"rollback.fullContext": [
+				{ value: currentCiphertext },
+				{ value: unreadableCiphertext },
+			],
 			"ssh-key.privateKey": [{ value: unreadableCiphertext }],
 		});
 
@@ -326,17 +339,25 @@ describe("runEncryptionCheck", () => {
 			"SET LOCAL lock_timeout = '2s'",
 			"SET LOCAL statement_timeout = '5s'",
 		]);
-		expect(queries).toHaveLength(59);
+		expect(queries).toHaveLength(60);
 		for (const q of queries) {
-			expect(q.whereSql).toContain("LIKE $1");
-			expect(q.whereParams).toEqual(["enc:v1:%"]);
+			if (q.table === "rollback") {
+				expect(q.fieldSql).toContain("#>> '{}'");
+				expect(q.whereSql).toContain("::text LIKE $1");
+				expect(q.whereParams).toEqual(['"enc:v1:%']);
+			} else {
+				expect(q.whereSql).toContain("LIKE $1");
+				expect(q.whereSql).not.toContain("::text LIKE $1");
+				expect(q.whereParams).toEqual(["enc:v1:%"]);
+			}
 			expect(q.limit).toBe(100);
 		}
 
 		expect(summary).toEqual({
-			checkedColumns: 59,
+			checkedColumns: 60,
 			unreadable: [
 				{ table: "application", column: "env", count: 2 },
+				{ table: "rollback", column: "fullContext", count: 1 },
 				{ table: "ssh-key", column: "privateKey", count: 1 },
 			],
 			fallbackKeyCount: 1,
@@ -348,6 +369,7 @@ describe("runEncryptionCheck", () => {
 		expect(logSpy).not.toHaveBeenCalled();
 		const logged = warnSpy.mock.calls.map((args) => args.join(" ")).join("\n");
 		expect(logged).toContain("application.env (2)");
+		expect(logged).toContain("rollback.fullContext (1)");
 		expect(logged).toContain("ssh-key.privateKey (1)");
 		expect(logged).not.toContain("enc:v1:");
 		expect(logged).not.toContain("FOREIGN_SECRET_GAMMA");
@@ -366,12 +388,12 @@ describe("runEncryptionCheck", () => {
 
 		const summary = await runEncryptionCheck(dbMock);
 
-		expect(summary.checkedColumns).toBe(59);
+		expect(summary.checkedColumns).toBe(60);
 		expect(summary.unreadable).toEqual([]);
 		expect(summary.fallbackKeyCount).toBe(0);
 		expect(warnSpy).not.toHaveBeenCalled();
 		expect(logSpy).toHaveBeenCalledWith(
-			expect.stringContaining("Checked 59 encrypted columns"),
+			expect.stringContaining("Checked 60 encrypted columns"),
 		);
 	});
 

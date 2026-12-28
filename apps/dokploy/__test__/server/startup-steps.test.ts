@@ -546,6 +546,7 @@ describe("restart notification with failed startup steps", () => {
 			"encryptStoredNotificationSecrets",
 			"encryptStoredServiceSecrets",
 			"encryptStoredGitProviderSecrets",
+			"encryptStoredRollbackContexts",
 			"encryptionCheck",
 			"cleanupOldDokployImages",
 			"startDiskHistorySampler",
@@ -830,6 +831,29 @@ describe("server startup ordering", () => {
 		expect(encryptIndex).toBeLessThan(checkIndex);
 		expect(serverSource.slice(listenIndex)).toMatch(
 			/await\s+runStartupStep\(\s*"encryptStoredGitProviderSecrets"\s*,\s*\(\)\s*=>\s*encryptStoredGitProviderSecrets\(\)\s*,?\s*\)/,
+		);
+	});
+
+	it("runs encryptStoredRollbackContexts once through runStartupStep after server.listen and before encryptionCheck", () => {
+		const serverSource = readFileSync(
+			join(__dirname, "../../server/server.ts"),
+			"utf8",
+		);
+		const callMatches =
+			serverSource.match(/encryptStoredRollbackContexts\s*\(/g) ?? [];
+		expect(callMatches).toHaveLength(1);
+
+		const listenIndex = serverSource.indexOf("server.listen(");
+		const encryptIndex = serverSource.indexOf(
+			'"encryptStoredRollbackContexts"',
+		);
+		const checkIndex = serverSource.indexOf('"encryptionCheck"');
+
+		expect(listenIndex).toBeGreaterThan(-1);
+		expect(encryptIndex).toBeGreaterThan(listenIndex);
+		expect(encryptIndex).toBeLessThan(checkIndex);
+		expect(serverSource.slice(listenIndex)).toMatch(
+			/await\s+runStartupStep\(\s*"encryptStoredRollbackContexts"\s*,\s*\(\)\s*=>\s*encryptStoredRollbackContexts\(\)\s*,?\s*\)/,
 		);
 	});
 });

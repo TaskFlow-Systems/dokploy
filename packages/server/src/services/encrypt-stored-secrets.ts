@@ -8,6 +8,7 @@ import {
 	github,
 	gitlab,
 	registry,
+	rollbacks,
 	security,
 } from "@dokploy/server/db/schema";
 import { isEncrypted } from "@dokploy/server/lib/encryption";
@@ -85,3 +86,60 @@ export const encryptStoredServiceSecrets = () =>
 
 export const encryptStoredGitProviderSecrets = () =>
 	encryptStoredColumns(encryptedGitProviderSecretColumns);
+
+const ENCRYPTED_JSONB_VALUE_LIKE = '"enc:v1:%';
+
+// Read IDs first and migrate one row at a time so large rollback snapshots are
+// never loaded into memory all at once. Raw JSON text bypasses fromDriver and
+// doubles as the compare-and-swap value against concurrent updates.
+export const encryptStoredRollbackContexts = async () => {
+	let encrypted = 0;
+	const rows = await db
+		.select({ id: rollbacks.rollbackId })
+		.from(rollbacks)
+		.where(
+			and(
+				isNotNull(rollbacks.fullContext),
+				sql`${rollbacks.fullContext}::text NOT LIKE ${ENCRYPTED_JSONB_VALUE_LIKE}`,
+			),
+		);
+	for (const { id } of rows) {
+		const [row] = await db
+			.select({ rawText: sql<string>`${rollbacks.fullContext}::text` })
+			.from(rollbacks)
+			.where(
+				and(
+					eq(rollbacks.rollbackId, id),
+					isNotNull(rollbacks.fullContext),
+					sql`${rollbacks.fullContext}::text NOT LIKE ${ENCRYPTED_JSONB_VALUE_LIKE}`,
+				),
+			)
+			.limit(1);
+		if (!row?.rawText) {
+			continue;
+		}
+		const parsed = JSON.parse(row.rawText);
+		if (
+			parsed === null ||
+			(typeof parsed === "string" && isEncrypted(parsed))
+		) {
+			continue;
+		}
+		const updated = await db
+			.update(rollbacks)
+			.set({
+				fullContext: parsed as (typeof rollbacks.$inferInsert)["fullContext"],
+			})
+			.where(
+				and(
+					eq(rollbacks.rollbackId, id),
+					sql`${rollbacks.fullContext} = ${row.rawText}::jsonb`,
+				),
+			)
+			.returning({ id: rollbacks.rollbackId });
+		if (updated.length > 0) {
+			encrypted += 1;
+		}
+	}
+	return encrypted;
+};

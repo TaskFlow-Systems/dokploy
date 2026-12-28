@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import type { CreateServiceOptions } from "dockerode";
 import { eq } from "drizzle-orm";
 import type { z } from "zod";
@@ -181,6 +182,23 @@ export const rollback = async (rollbackId: string) => {
 
 	if (!result.fullContext) {
 		throw new Error("Rollback context not found");
+	}
+	if (typeof result.fullContext === "string") {
+		assertDecrypted(result.fullContext, "Rollback snapshot");
+		throw new TRPCError({
+			code: "PRECONDITION_FAILED",
+			message:
+				"Rollback snapshot could not be decrypted. BETTER_AUTH_SECRET or ENCRYPTION_KEY changed after it was saved; restore the previous secret or enter it again.",
+		});
+	}
+	if (
+		typeof result.fullContext !== "object" ||
+		Array.isArray(result.fullContext)
+	) {
+		throw new TRPCError({
+			code: "PRECONDITION_FAILED",
+			message: "Rollback snapshot is invalid and cannot be restored.",
+		});
 	}
 	await updateApplicationStatus(application.applicationId, "running");
 	try {
