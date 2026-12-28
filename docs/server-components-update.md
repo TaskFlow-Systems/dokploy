@@ -38,7 +38,7 @@ Postgres относится к базе панели. На серверах VPS 
 
 ## Как поменять версию
 
-1. Поменять значение в `PINNED_VERSIONS` (`component-versions.ts`). Для Traefik также можно переопределить переменной окружения `TRAEFIK_VERSION`, но для одинаковой установки этого делать не стоит.
+1. Поменять значение в `PINNED_VERSIONS` (`component-versions.ts`). Для Traefik также можно переопределить переменной окружения `TRAEFIK_VERSION`, но для одинаковой установки этого делать не стоит: по умолчанию `TRAEFIK_VERSION` не сохраняется между обновлениями — `update.sh` удаляет устаревший `TRAEFIK_VERSION`, если переменная не передана заново при запуске обновления, а обновление из интерфейса панели всегда удаляет `TRAEFIK_VERSION`, чтобы панель следовала `PINNED_VERSIONS.traefik` из образа.
 2. Поменять то же значение в `install-agenthits.sh` (значения по умолчанию), `Dockerfile` (ARG), `.github/workflows/pull-request.yml` и `.github/workflows/image-audit.yml`. Если тест не проходит, какой-то файл остался со старым значением.
    Node.js: тег и digest `node:<версия>-trixie-slim@sha256:…` меняются вместе во всех `Dockerfile*` и в `.devcontainer/Dockerfile`. Digest — у индекса тега (все архитектуры): `docker buildx imagetools inspect node:<версия>-trixie-slim`. Официальный образ пересобирают под тем же тегом, когда Debian выпускает исправления, а закреплённый digest этих пересборок не получает. Если аудит образа краснеет из-за пакета базового образа, поднять digest того же тега.
 3. Выпустить панель обычным путём: PR, merge, образ.
