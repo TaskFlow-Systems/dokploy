@@ -379,10 +379,13 @@ const runInstaller = (
 			chmodSync(path.join(dir, name), 0o755);
 		}
 
+		const env: NodeJS.ProcessEnv = { ...process.env };
+		delete env.TRAEFIK_VERSION;
+
 		const result = spawnSync("bash", [installerScript, ...args], {
 			encoding: "utf8",
 			env: {
-				...process.env,
+				...env,
 				PATH: `${dir}:${process.env.PATH}`,
 				DOCKER_CALL_LOG: callLog,
 				DOCKER_INDEX_FILE: indexFile,
@@ -2306,11 +2309,15 @@ exit 0
 			chmodSync(targetScript, 0o755);
 		}
 
+		const baseEnv: NodeJS.ProcessEnv = { ...process.env };
+		delete baseEnv.TRAEFIK_VERSION;
+		delete baseEnv.TRAEFIK_IMAGE;
+
 		const result = spawnSync("bash", [targetScript, ...(scenario.args ?? [])], {
 			cwd: dir,
 			encoding: "utf8",
 			env: {
-				...process.env,
+				...baseEnv,
 				PATH: `${dir}:${process.env.PATH}`,
 				AGENTHITS_SKIP_HOST_CHECK: "1",
 				DOCKER_CALL_LOG: callLog,
@@ -2365,9 +2372,12 @@ describe("install-agenthits.sh install Swarm branches and secret files", () => {
 			expect(calls).toContain(
 				"network create --driver overlay --attachable dokploy-network",
 			);
-			const panelCreate =
-				calls.find((c) => c.startsWith("service create --name dokploy ")) ?? "";
+			const panelCreate = calls.find((c) =>
+				c.startsWith("service create --name dokploy "),
+			);
+			expect(panelCreate).toBeDefined();
 			expect(panelCreate).not.toContain("DOKPLOY_OFFICIAL_VERSION");
+			expect(panelCreate).not.toContain("TRAEFIK_VERSION");
 			expect(panelCreate).not.toContain("dokploy_encryption_key");
 		},
 		SPAWN_TEST_TIMEOUT_MS,
@@ -2383,9 +2393,53 @@ describe("install-agenthits.sh install Swarm branches and secret files", () => {
 			});
 
 			expect(result.status).toBe(0);
-			const panelCreate =
-				calls.find((c) => c.startsWith("service create --name dokploy ")) ?? "";
+			const panelCreate = calls.find((c) =>
+				c.startsWith("service create --name dokploy "),
+			);
+			expect(panelCreate).toBeDefined();
 			expect(panelCreate).toContain("-e DOKPLOY_OFFICIAL_VERSION=v0.31.8");
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"passes TRAEFIK_VERSION to the dokploy service only when TRAEFIK_IMAGE or TRAEFIK_VERSION is overridden",
+		() => {
+			const withImageOverride = runInstallMode({
+				swarmState: "inactive",
+				redirectEtc: true,
+				env: { TRAEFIK_IMAGE: "traefik:v3.7.20" },
+			});
+			expect(withImageOverride.result.status).toBe(0);
+			const imagePanelCreate = withImageOverride.calls.find((c) =>
+				c.startsWith("service create --name dokploy "),
+			);
+			expect(imagePanelCreate).toBeDefined();
+			expect(imagePanelCreate).toContain("-e TRAEFIK_VERSION=3.7.20");
+
+			const withVersionOverride = runInstallMode({
+				swarmState: "inactive",
+				redirectEtc: true,
+				env: { TRAEFIK_VERSION: "3.7.21" },
+			});
+			expect(withVersionOverride.result.status).toBe(0);
+			const versionPanelCreate = withVersionOverride.calls.find((c) =>
+				c.startsWith("service create --name dokploy "),
+			);
+			expect(versionPanelCreate).toBeDefined();
+			expect(versionPanelCreate).toContain("-e TRAEFIK_VERSION=3.7.21");
+
+			const withCustomImage = runInstallMode({
+				swarmState: "inactive",
+				redirectEtc: true,
+				env: { TRAEFIK_IMAGE: "registry.example.com/traefik:custom" },
+			});
+			expect(withCustomImage.result.status).toBe(0);
+			const customPanelCreate = withCustomImage.calls.find((c) =>
+				c.startsWith("service create --name dokploy "),
+			);
+			expect(customPanelCreate).toBeDefined();
+			expect(customPanelCreate).not.toContain("TRAEFIK_VERSION");
 		},
 		SPAWN_TEST_TIMEOUT_MS,
 	);

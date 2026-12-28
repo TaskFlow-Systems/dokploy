@@ -163,9 +163,13 @@ const runUpdateScript = (
 		writeFakeDocker(tempDir, fakeDockerOptions);
 		writeFakeCurl(tempDir, fakeDockerOptions);
 
+		const baseEnv: NodeJS.ProcessEnv = { ...process.env };
+		delete baseEnv.TRAEFIK_VERSION;
+		delete baseEnv.TRAEFIK_IMAGE;
+
 		const result = spawnSync("bash", [updateScript], {
 			env: {
-				...process.env,
+				...baseEnv,
 				AGENTHITS_SKIP_HOST_CHECK: "1",
 				AGENTHITS_PULL_RETRY_DELAY: "0",
 				DOKPLOY_HEALTH_INTERVAL: "0",
@@ -474,6 +478,98 @@ describe("AgentHits update script", () => {
 			expect(result.status).toBe(0);
 			expect(calls).toContain("service update");
 			expect(calls).not.toContain("DOKPLOY_OFFICIAL_VERSION");
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"removes stale TRAEFIK_VERSION on the same digest when no override is set",
+		() => {
+			const { result, calls } = runUpdateScript({
+				currentDigest: "sha256:index",
+				latestIndexDigest: "sha256:index",
+				latestPlatformDigest: "sha256:platform",
+				latestOfficialVersion: "",
+				latestForkVersion: "agenthits-v1.4.0",
+				serviceEnv: [
+					"RELEASE_TAG=agenthits-dev",
+					"DOKPLOY_FORK_VERSION=agenthits-v1.4.0",
+					"TRAEFIK_VERSION=3.7.20",
+				],
+			});
+
+			expect(result.status).toBe(0);
+			expect(calls).toContain("service update");
+			expect(calls).toContain("--env-rm TRAEFIK_VERSION");
+			expect(calls).not.toContain("--env-add TRAEFIK_VERSION=");
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"omits --env-rm TRAEFIK_VERSION when updating a service without it",
+		() => {
+			const { result, calls } = runUpdateScript({
+				currentDigest: "sha256:old",
+				latestIndexDigest: "sha256:index",
+				latestPlatformDigest: "sha256:platform",
+				latestOfficialVersion: "",
+				latestForkVersion: "agenthits-v1.4.0",
+				serviceEnv: [
+					"RELEASE_TAG=agenthits-dev",
+					"DOKPLOY_FORK_VERSION=agenthits-v1.3.0",
+				],
+			});
+
+			expect(result.status).toBe(0);
+			expect(calls).toContain("service update");
+			expect(calls).not.toContain("TRAEFIK_VERSION");
+		},
+		SPAWN_TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"preserves and applies an explicit TRAEFIK_VERSION override",
+		() => {
+			const { result, calls } = runUpdateScript(
+				{
+					currentDigest: "sha256:index",
+					latestIndexDigest: "sha256:index",
+					latestPlatformDigest: "sha256:platform",
+					latestOfficialVersion: "",
+					latestForkVersion: "agenthits-v1.4.0",
+					serviceEnv: [
+						"RELEASE_TAG=agenthits-dev",
+						"DOKPLOY_FORK_VERSION=agenthits-v1.4.0",
+					],
+				},
+				{ TRAEFIK_VERSION: "3.7.20" },
+			);
+
+			expect(result.status).toBe(0);
+			expect(calls).toContain("service update");
+			expect(calls).toContain("--env-add TRAEFIK_VERSION=3.7.20");
+			expect(calls).not.toContain("--env-rm TRAEFIK_VERSION");
+
+			const alreadyMatching = runUpdateScript(
+				{
+					currentDigest: "sha256:index",
+					latestIndexDigest: "sha256:index",
+					latestPlatformDigest: "sha256:platform",
+					latestOfficialVersion: "",
+					latestForkVersion: "agenthits-v1.4.0",
+					serviceEnv: [
+						"RELEASE_TAG=agenthits-dev",
+						"DOKPLOY_FORK_VERSION=agenthits-v1.4.0",
+						"TRAEFIK_VERSION=3.7.20",
+					],
+				},
+				{ TRAEFIK_VERSION: "3.7.20" },
+			);
+
+			expect(alreadyMatching.result.status).toBe(0);
+			expect(alreadyMatching.result.stdout).toContain("already up to date");
+			expect(alreadyMatching.calls).not.toContain("service update");
 		},
 		SPAWN_TEST_TIMEOUT_MS,
 	);

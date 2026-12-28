@@ -728,11 +728,16 @@ fork_version_env_arg=""
 if printf '%s\\n' "$service_env" | grep -q '^DOKPLOY_FORK_VERSION='; then
 	fork_version_env_arg="--env-rm DOKPLOY_FORK_VERSION"
 fi
+traefik_version_env_arg=""
+if printf '%s\\n' "$service_env" | grep -q '^TRAEFIK_VERSION='; then
+	traefik_version_env_arg="--env-rm TRAEFIK_VERSION"
+fi
 docker service update --force --no-resolve-image \\
 	--image "$pinned_image" \\
 	--env-add ${quoteShellArg(`RELEASE_TAG=${getAgentHitsUpdateTag()}`)} \\
 	${officialVersionArg} \\
 	${forkVersionArg} \\
+	$traefik_version_env_arg \\
 	${keepImagesArg} \\
 	${PREVIOUS_IMAGE_ENV_ARG} \\
 	--update-order stop-first \\

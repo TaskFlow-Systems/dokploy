@@ -4,6 +4,7 @@ set -euo pipefail
 DOKPLOY_IMAGE="${DOKPLOY_IMAGE:-ghcr.io/agenthits/dokploy:agenthits-dev}"
 DOKPLOY_RELEASE_TAG="${DOKPLOY_RELEASE_TAG:-agenthits-dev}"
 DOKPLOY_OFFICIAL_VERSION="${DOKPLOY_OFFICIAL_VERSION:-}"
+TRAEFIK_IMAGE_OVERRIDE="${TRAEFIK_IMAGE:-}"
 TRAEFIK_IMAGE="${TRAEFIK_IMAGE:-traefik:v3.8.3}"
 POSTGRES_IMAGE="${POSTGRES_IMAGE:-postgres:18.7}"
 POSTGRES_DATA_TARGET="${POSTGRES_DATA_TARGET:-}"
@@ -21,6 +22,7 @@ PASSTHROUGH_VARS=(
 	DOKPLOY_OFFICIAL_VERSION
 	DOKPLOY_FORK_VERSION
 	TRAEFIK_IMAGE
+	TRAEFIK_VERSION
 	POSTGRES_IMAGE
 	POSTGRES_DATA_TARGET
 	AGENTHITS_SCRIPT_BASE_URL
@@ -1298,8 +1300,16 @@ install_agenthits_dokploy() {
 	fi
 	local panel_hardening=""
 	panel_hardening="$(panel_server_hardening)"
-	local traefik_version=""
-	traefik_version="$(traefik_version_from_image "$TRAEFIK_IMAGE")"
+	local traefik_version_env_args=()
+	if [ -n "${TRAEFIK_VERSION:-}" ]; then
+		traefik_version_env_args=(-e "TRAEFIK_VERSION=$TRAEFIK_VERSION")
+	elif [ -n "$TRAEFIK_IMAGE_OVERRIDE" ]; then
+		local traefik_version=""
+		traefik_version="$(traefik_version_from_image "$TRAEFIK_IMAGE_OVERRIDE")"
+		if [ -n "$traefik_version" ]; then
+			traefik_version_env_args=(-e "TRAEFIK_VERSION=$traefik_version")
+		fi
+	fi
 
 	docker service create \
 		--name dokploy-postgres \
@@ -1331,7 +1341,7 @@ install_agenthits_dokploy() {
 		$endpoint_mode \
 		-e RELEASE_TAG="$DOKPLOY_RELEASE_TAG" \
 		-e DOKPLOY_SERVER_HARDENING="$panel_hardening" \
-		-e TRAEFIK_VERSION="$traefik_version" \
+		${traefik_version_env_args[@]+"${traefik_version_env_args[@]}"} \
 		${official_version_env_args[@]+"${official_version_env_args[@]}"} \
 		${fork_version_env_args[@]+"${fork_version_env_args[@]}"} \
 		${encryption_key_service_args[@]+"${encryption_key_service_args[@]}"} \

@@ -836,7 +836,7 @@ esac
 					},
 				);
 				const calls = readFileSync(log, "utf8").trim().split("\n");
-				return calls.find((call) => call.startsWith("service update")) ?? "";
+				return calls.find((call) => call.startsWith("service update"));
 			} finally {
 				rmSync(dir, { recursive: true, force: true });
 			}
@@ -846,10 +846,63 @@ esac
 			"RELEASE_TAG=agenthits-stable",
 			"DOKPLOY_OFFICIAL_VERSION=v0.29.8",
 		]);
+		expect(withOldEnv).toBeDefined();
 		expect(withOldEnv).toContain("--env-rm DOKPLOY_OFFICIAL_VERSION");
 		expect(withOldEnv).not.toContain("--env-add DOKPLOY_OFFICIAL_VERSION");
 
 		const withoutOldEnv = runWithServiceEnv(["RELEASE_TAG=agenthits-stable"]);
+		expect(withoutOldEnv).toBeDefined();
 		expect(withoutOldEnv).not.toContain("DOKPLOY_OFFICIAL_VERSION");
+	});
+
+	it("removes TRAEFIK_VERSION only when present on the service", () => {
+		const runWithServiceEnv = (serviceEnv: string[]) => {
+			const dir = mkdtempSync(path.join(tmpdir(), "dokploy-update-traefik-"));
+			const log = path.join(dir, "log");
+			try {
+				writeFileSync(
+					path.join(dir, "docker"),
+					`#!/bin/sh
+echo "$*" >> "${log}"
+case "$*" in
+	"ps -q"*) echo task1 ;;
+	"inspect --format {{.Image}} task1") echo sha256:prev ;;
+	"image inspect "*)
+		echo "ghcr.io/agenthits/dokploy@sha256:${"a".repeat(64)}"
+		echo sha256:new ;;
+	"service inspect dokploy --format "*)
+${serviceEnv.map((entry) => `		printf '%s\\n' "${entry}"`).join("\n")}
+		;;
+esac
+`,
+				);
+				chmodSync(path.join(dir, "docker"), 0o755);
+				writeFileSync(log, "");
+				execFileSync(
+					"sh",
+					["-c", getAgentHitsUpdateCommand("agenthits-v1.4.0", "")],
+					{
+						env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+						encoding: "utf8",
+					},
+				);
+				const calls = readFileSync(log, "utf8").trim().split("\n");
+				return calls.find((call) => call.startsWith("service update"));
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
+		};
+
+		const withOldEnv = runWithServiceEnv([
+			"RELEASE_TAG=agenthits-stable",
+			"TRAEFIK_VERSION=3.7.20",
+		]);
+		expect(withOldEnv).toBeDefined();
+		expect(withOldEnv).toContain("--env-rm TRAEFIK_VERSION");
+		expect(withOldEnv).not.toContain("--env-add TRAEFIK_VERSION");
+
+		const withoutOldEnv = runWithServiceEnv(["RELEASE_TAG=agenthits-stable"]);
+		expect(withoutOldEnv).toBeDefined();
+		expect(withoutOldEnv).not.toContain("TRAEFIK_VERSION");
 	});
 });

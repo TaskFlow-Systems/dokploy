@@ -7,6 +7,7 @@ DOKPLOY_OFFICIAL_VERSION_OVERRIDE="${DOKPLOY_OFFICIAL_VERSION:-}"
 DOKPLOY_FORK_VERSION_OVERRIDE="${DOKPLOY_FORK_VERSION:-}"
 DOKPLOY_OFFICIAL_VERSION="${DOKPLOY_OFFICIAL_VERSION_OVERRIDE:-}"
 DOKPLOY_FORK_VERSION="${DOKPLOY_FORK_VERSION_OVERRIDE:-}"
+TRAEFIK_VERSION_OVERRIDE="${TRAEFIK_VERSION:-}"
 DOKPLOY_HEALTH_TIMEOUT="${DOKPLOY_HEALTH_TIMEOUT:-240}"
 DOKPLOY_HEALTH_INTERVAL="${DOKPLOY_HEALTH_INTERVAL:-3}"
 DOCKER_VERSION="${DOCKER_VERSION:-29.10.2}"
@@ -229,6 +230,11 @@ metadata_matches() {
 	grep -qx "RELEASE_TAG=$DOKPLOY_RELEASE_TAG" <<<"$service_env" || return 1
 	service_version_env_matches "$service_env" DOKPLOY_OFFICIAL_VERSION "${DOKPLOY_OFFICIAL_VERSION:-}" "$DOKPLOY_OFFICIAL_VERSION_OVERRIDE" "$remote_metadata_loaded" || return 1
 	service_version_env_matches "$service_env" DOKPLOY_FORK_VERSION "${DOKPLOY_FORK_VERSION:-}" "$DOKPLOY_FORK_VERSION_OVERRIDE" "$remote_metadata_loaded" || return 1
+	if [ -n "$TRAEFIK_VERSION_OVERRIDE" ]; then
+		grep -qx "TRAEFIK_VERSION=$TRAEFIK_VERSION_OVERRIDE" <<<"$service_env" || return 1
+	elif grep -q '^TRAEFIK_VERSION=' <<<"$service_env"; then
+		return 1
+	fi
 
 	return 0
 }
@@ -358,6 +364,11 @@ update_agenthits_dokploy() {
 		update_args+=(--env-add "DOKPLOY_FORK_VERSION=$DOKPLOY_FORK_VERSION")
 	elif grep -q '^DOKPLOY_FORK_VERSION=' <<<"$service_env"; then
 		update_args+=(--env-rm DOKPLOY_FORK_VERSION)
+	fi
+	if [ -n "$TRAEFIK_VERSION_OVERRIDE" ]; then
+		update_args+=(--env-add "TRAEFIK_VERSION=$TRAEFIK_VERSION_OVERRIDE")
+	elif grep -q '^TRAEFIK_VERSION=' <<<"$service_env"; then
+		update_args+=(--env-rm TRAEFIK_VERSION)
 	fi
 	local previous_index=""
 	previous_index="$(docker service inspect dokploy --format '{{.Version.Index}}' 2>/dev/null || true)"
