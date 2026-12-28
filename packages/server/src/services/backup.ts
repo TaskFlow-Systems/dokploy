@@ -89,6 +89,7 @@ export const findBackupsByDbId = async (
 			mariadb: true,
 			mongo: true,
 			libsql: true,
+			compose: true,
 			destination: {
 				columns: {
 					accessKey: false,

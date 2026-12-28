@@ -7,6 +7,7 @@ import { logger } from "@dokploy/server/lib/logger";
 import {
 	type BackupSchedule,
 	findBackupById,
+	findBackupsByDbId,
 } from "@dokploy/server/services/backup";
 import type { Destination } from "@dokploy/server/services/destination";
 import { getWebServerSettings } from "@dokploy/server/services/web-server-settings";
@@ -26,6 +27,7 @@ import {
 	quoteRestoreShellArg,
 	wrapBashPipefail,
 } from "@dokploy/server/utils/restore/safe-input";
+import { signScheduledQueueJob } from "@dokploy/server/utils/schedules/signed-job";
 import { redactSensitiveText } from "@dokploy/server/utils/security/redaction";
 import {
 	quoteShellArgs,
@@ -44,6 +46,7 @@ import {
 } from "./age";
 import { runComposeBackup } from "./compose";
 import { isBackupScheduleTargetBound } from "./invariant";
+import { postSignedJob } from "./jobs-service";
 import { runLibsqlBackup } from "./libsql";
 import { runMariadbBackup } from "./mariadb";
 import { runMongoBackup } from "./mongo";
@@ -136,6 +139,46 @@ export const scheduleBackup = (backup: BackupSchedule) => {
 export const removeScheduleBackup = (backupId: string) => {
 	const currentJob = scheduledJobs[backupId];
 	currentJob?.cancel();
+};
+
+export const startBackupSchedules = async (
+	databaseId: string,
+	type: "postgres" | "mysql" | "mariadb" | "mongo",
+	onData?: (data: string) => void,
+) => {
+	try {
+		const backups = await findBackupsByDbId(databaseId, type);
+		const results = await Promise.allSettled(
+			backups
+				.filter(({ enabled }) => enabled)
+				.map(async (backup) => {
+					if (IS_CLOUD) {
+						const signedJob = await signScheduledQueueJob(
+							{
+								type: "backup",
+								cronSchedule: backup.schedule,
+								backupId: backup.backupId,
+							},
+							{ operation: "create" },
+						);
+						await postSignedJob("/create-backup", signedJob);
+					} else if (!scheduledJobs[backup.backupId]) {
+						// node-schedule overwrites scheduledJobs[name] without cancelling the prior job.
+						scheduleBackup(backup);
+					}
+				}),
+		);
+		const failed = results.find((result) => result.status === "rejected");
+		if (failed) throw failed.reason;
+	} catch (error) {
+		console.error(
+			"Could not start the backup schedules",
+			redactSensitiveText(
+				error instanceof Error ? error.message : String(error),
+			),
+		);
+		onData?.("Could not start the backup schedules");
+	}
 };
 
 export const getBackupTimestamp = () =>

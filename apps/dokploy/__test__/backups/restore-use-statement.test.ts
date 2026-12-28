@@ -36,6 +36,24 @@ describe("restore drops database-switch statements (mysql/mariadb)", () => {
 		);
 	});
 
+	it("keeps rows with raw binary data and drops USE lines in a UTF-8 locale", () => {
+		const useLine = Buffer.from("USE `production_db`;\n");
+		const expected = Buffer.concat([
+			Buffer.from(
+				"CREATE TABLE `files` (`data` blob);\nINSERT INTO `files` VALUES ('",
+			),
+			Buffer.from([0x89, 0x50, 0xff, 0xfe]),
+			Buffer.from("');\n"),
+		]);
+		const input = Buffer.concat([useLine, expected]);
+		const result = execSync(stripDatabaseSwitchCommand, {
+			input,
+			shell: "/bin/bash",
+			env: { ...process.env, LC_ALL: "C.UTF-8" },
+		});
+		expect(result.toString("hex")).toBe(expected.toString("hex"));
+	});
+
 	it("is wired into mysql and mariadb restore pipelines only", () => {
 		const base = {
 			appName: "my-app",
@@ -50,8 +68,25 @@ describe("restore drops database-switch statements (mysql/mariadb)", () => {
 		for (const type of ["mysql", "mariadb"] as const) {
 			const cmd = getRestoreCommand({ ...base, type });
 			expect(cmd).toContain(`gunzip | ${stripDatabaseSwitchCommand} | docker`);
+
+			const encryptedCmd = getRestoreCommand({
+				...base,
+				type,
+				rcloneCommand: "rclone cat ':s3:bucket/file.sql.gz.age'",
+				encrypted: true,
+			});
+			expect(encryptedCmd).toContain(
+				`gunzip -c "$T/plain.sql.gz" | ${stripDatabaseSwitchCommand} | docker`,
+			);
 		}
 		const pgCmd = getRestoreCommand({ ...base, type: "postgres" });
 		expect(pgCmd).not.toContain(stripDatabaseSwitchCommand);
+		const pgEncryptedCmd = getRestoreCommand({
+			...base,
+			type: "postgres",
+			rcloneCommand: "rclone cat ':s3:bucket/file.sql.gz.age'",
+			encrypted: true,
+		});
+		expect(pgEncryptedCmd).not.toContain(stripDatabaseSwitchCommand);
 	});
 });
