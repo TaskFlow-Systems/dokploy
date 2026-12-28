@@ -111,6 +111,7 @@ export const compose = pgTable("compose", {
 		.default(false),
 	pullImages: boolean("pullImages").notNull().default(false),
 	triggerType: triggerType("triggerType").default("push"),
+	triggerTags: text("triggerTags").array(),
 	composeStatus: applicationStatus("composeStatus").notNull().default("idle"),
 	resourceLimitsOverride: boolean("resourceLimitsOverride")
 		.notNull()
@@ -247,6 +248,7 @@ const createSchema = createInsertSchema(compose, {
 		])
 		.optional(),
 	triggerType: z.enum(["push", "tag"]).nullable().optional(),
+	triggerTags: z.array(z.string().trim().min(1)).nullable().optional(),
 	composeStatus: z.enum(["idle", "running", "done", "error"]).optional(),
 	icon: z
 		.string()

@@ -1744,6 +1744,20 @@
       "when": 1798474112901,
       "tag": "0248_drop_legacy_v032_columns",
       "breakpoints": true
+    },
+    {
+      "idx": 249,
+      "version": "7",
+      "when": 1798474172901,
+      "tag": "0249_database_schedules",
+      "breakpoints": true
+    },
+    {
+      "idx": 250,
+      "version": "7",
+      "when": 1798474232901,
+      "tag": "0250_tag_trigger_filters",
+      "breakpoints": true
     }
   ]
 }

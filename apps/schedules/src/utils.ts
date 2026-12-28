@@ -218,6 +218,12 @@ export const initializeJobs = async () => {
 				},
 			},
 			server: true,
+			postgres: { columns: {}, with: { server: true } },
+			mysql: { columns: {}, with: { server: true } },
+			mariadb: { columns: {}, with: { server: true } },
+			mongo: { columns: {}, with: { server: true } },
+			redis: { columns: {}, with: { server: true } },
+			libsql: { columns: {}, with: { server: true } },
 		},
 	});
 
@@ -231,6 +237,16 @@ export const initializeJobs = async () => {
 			}
 			if (schedule.compose) {
 				return schedule.compose.server?.serverStatus === "active";
+			}
+			const database =
+				schedule.postgres ||
+				schedule.mysql ||
+				schedule.mariadb ||
+				schedule.mongo ||
+				schedule.redis ||
+				schedule.libsql;
+			if (database) {
+				return database.server?.serverStatus === "active";
 			}
 			return false;
 		},

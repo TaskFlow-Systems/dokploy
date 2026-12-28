@@ -9,10 +9,13 @@ import {
 	findComposeById,
 	findComposeDeploymentOperation,
 	findDeploymentById,
+	findDeploymentOwnerById,
+	findLastDeploymentsByEnvironment,
 	findPreviewDeploymentById,
 	findScheduleById,
 	findVolumeBackupById,
 	getAccessibleServerIds,
+	getScheduleServerId,
 	getScheduleServiceId,
 	IS_CLOUD,
 	markDeploymentOperationDispatched,
@@ -47,6 +50,7 @@ import {
 	apiFindAllByCompose,
 	apiFindAllByServer,
 	apiFindAllByType,
+	apiFindOneEnvironment,
 	apiReconcileDeployment,
 	apiReconcileDeploymentResponse,
 	deployments,
@@ -441,6 +445,21 @@ export const deploymentRouter = createTRPCRouter({
 			return findAllDeploymentsCentralized(orgId, accessedServices);
 		},
 	),
+
+	lastByEnvironment: withPermission("deployment", "read")
+		.input(apiFindOneEnvironment)
+		.query(async ({ input, ctx }) => {
+			const orgId = ctx.session.activeOrganizationId;
+			const accessedServices =
+				ctx.user.role !== "owner" && ctx.user.role !== "admin"
+					? (await findMemberByUserId(ctx.user.id, orgId)).accessedServices
+					: null;
+			return findLastDeploymentsByEnvironment(
+				orgId,
+				input.environmentId,
+				accessedServices,
+			);
+		}),
 
 	queueList: withPermission("deployment", "read").query(async ({ ctx }) => {
 		const orgId = ctx.session.activeOrganizationId;

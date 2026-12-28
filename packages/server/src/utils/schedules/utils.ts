@@ -10,8 +10,10 @@ import {
 	assertScheduleTarget,
 	findScheduleById,
 	findSchedulesByOwner,
+	getScheduleDatabase,
 	getScheduleDirectory,
 	getScheduleScriptPath,
+	isServiceSchedule,
 	scheduleExists,
 } from "@dokploy/server/services/schedule";
 import { scheduledJobs, scheduleJob as scheduleJobNode } from "node-schedule";
@@ -93,7 +95,7 @@ export const runCommand = async (scheduleId: string) => {
 	});
 
 	try {
-		if (scheduleType === "application" || scheduleType === "compose") {
+		if (isServiceSchedule(scheduleType)) {
 			let containerId = "";
 			let serverId = "";
 			if (scheduleType === "application" && application) {
@@ -109,10 +111,20 @@ export const runCommand = async (scheduleId: string) => {
 				containerId = container?.Id || "";
 				serverId = compose.serverId || "";
 			}
+			const database = getScheduleDatabase(schedule);
+			if (database) {
+				const container = await getServiceContainer(
+					database.appName,
+					database.serverId,
+				);
+				containerId = container?.Id || "";
+				serverId = database.serverId || "";
+			}
 
 			if (!containerId) {
-				const target =
-					scheduleType === "compose"
+				const target = database
+					? `${scheduleType} database '${database.name}'`
+					: scheduleType === "compose"
 						? `service '${serviceName}' of compose '${compose?.name}'`
 						: `application '${application?.appName}'`;
 				const message = `Container not found for ${target}, make sure the service is running`;

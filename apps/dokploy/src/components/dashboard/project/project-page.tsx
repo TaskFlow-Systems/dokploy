@@ -1,8 +1,10 @@
-import { getRouteApi } from "@tanstack/react-router";
+import { getRouteApi, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { DeployFreezeBanner } from "~/components/dashboard/shared/deploy-freeze-banner";
 import { DeployFreezeControl } from "~/components/dashboard/shared/deploy-freeze-control";
+import { BreadcrumbSeparator } from "~/components/layouts/breadcrumbs";
 import { HeaderSlot } from "~/components/layouts/header";
+import { SectionFrame } from "~/components/shared/section-card";
 import { cn } from "~/lib/utils";
 import { api } from "~/utils/api";
 import { Canvas } from "./canvas";
@@ -11,21 +13,37 @@ import { ProjectSettings } from "./project-settings";
 import { ProjectSwitcher } from "./project-switcher";
 import { ServiceDetails } from "./service-details";
 import { getEnvironmentServices } from "./services";
+import { ServicesGrid } from "./services-grid";
 import { SharedVariables } from "./shared-variables";
 
 const route = getRouteApi("/_app/project/$projectId");
 
 const VIEWS = [
 	{ id: "canvas", label: "Canvas" },
+	{ id: "grid", label: "Grid" },
 	{ id: "variables", label: "Variables" },
 	{ id: "settings", label: "Settings" },
 ] as const;
+
+type View = (typeof VIEWS)[number]["id"];
+
+const VIEW_KEY = "project-services-view";
 
 export const ProjectPage = () => {
 	const { projectId } = route.useParams();
 	const search = route.useSearch();
 	const navigate = route.useNavigate();
-	const [view, setView] = useState<(typeof VIEWS)[number]["id"]>("canvas");
+	const [view, setView] = useState<View>(() =>
+		typeof window !== "undefined" && localStorage.getItem(VIEW_KEY) === "grid"
+			? "grid"
+			: "canvas",
+	);
+	const selectView = (next: View) => {
+		setView(next);
+		if (next === "canvas" || next === "grid") {
+			localStorage.setItem(VIEW_KEY, next);
+		}
+	};
 	const { data: permissions } = api.user.getPermissions.useQuery();
 	const views = VIEWS.filter(
 		(v) =>
@@ -62,42 +80,32 @@ export const ProjectPage = () => {
 	);
 	const selected = services.find((s) => s.id === search.service);
 
-	const tabs = (
-		<div role="tablist" aria-label="Project views" className="flex">
-			{views.map((v) => (
-				<button
-					key={v.id}
-					type="button"
-					role="tab"
-					aria-selected={v.id === view}
-					onClick={() => setView(v.id)}
-					className={cn(
-						"flex-none px-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
-						"aria-selected:text-foreground aria-selected:shadow-[inset_0_-1px_0_var(--foreground)]",
-					)}
-				>
-					{v.label}
-				</button>
-			))}
-		</div>
-	);
+	const openService = (service: string, tab?: string) =>
+		navigate({
+			search: (prev) => ({
+				...prev,
+				service,
+				tab,
+				deployment: undefined,
+				backup: undefined,
+			}),
+		});
 
 	return (
-		<div className="flex h-[calc(100dvh-57px)] flex-col">
+		<div className="absolute inset-0 flex flex-col">
 			<HeaderSlot>
-				<span aria-hidden className="text-lg text-muted-foreground/30">
-					/
-				</span>
+				<Link
+					to="/projects"
+					className="text-sm text-muted-foreground transition-colors hover:text-foreground max-sm:hidden"
+				>
+					Projects
+				</Link>
+				<BreadcrumbSeparator />
 				<ProjectSwitcher
 					projectId={projectId}
 					projectName={environment?.project.name}
 				/>
-				<span
-					aria-hidden
-					className="text-lg text-muted-foreground/30 max-sm:hidden"
-				>
-					/
-				</span>
+				<BreadcrumbSeparator />
 				{environments && (
 					<EnvironmentSwitcher
 						projectId={projectId}
@@ -106,7 +114,7 @@ export const ProjectPage = () => {
 						onSelect={(id) => navigate({ search: { environmentId: id } })}
 					/>
 				)}
-				{environmentId && canManageEnvFreeze && (
+				{!selected && environmentId && canManageEnvFreeze && (
 					<DeployFreezeControl
 						serviceType="environment"
 						serviceId={environmentId}
@@ -116,9 +124,19 @@ export const ProjectPage = () => {
 						className="ml-2 max-md:hidden"
 					/>
 				)}
-				<div className="ml-4 flex self-stretch max-lg:hidden">{tabs}</div>
+				{selected && (
+					<>
+						<BreadcrumbSeparator />
+						<span
+							aria-current="page"
+							className="truncate px-2 text-sm font-medium max-sm:hidden"
+						>
+							{selected.name}
+						</span>
+					</>
+				)}
 			</HeaderSlot>
-			{environment?.deployFreeze?.active && environmentId && (
+			{!selected && environment?.deployFreeze?.active && environmentId && (
 				<div className="border-b border-border px-4 py-2">
 					<DeployFreezeBanner
 						serviceType="environment"
@@ -131,34 +149,62 @@ export const ProjectPage = () => {
 					/>
 				</div>
 			)}
-			<div className="flex h-10 flex-none border-b border-border px-2 lg:hidden">
-				{tabs}
-			</div>
+			{selected && (
+				<div className="flex min-h-0 flex-1 flex-col p-2 sm:p-4">
+					<SectionFrame fill>
+						<ServiceDetails service={selected} />
+					</SectionFrame>
+				</div>
+			)}
+			{!selected && (
+				<div className="flex h-11 flex-none border-b border-border px-2">
+					<div
+						role="tablist"
+						aria-label="Project views"
+						className="flex overflow-x-auto"
+					>
+						{views.map((v) => (
+							<button
+								key={v.id}
+								type="button"
+								role="tab"
+								aria-selected={v.id === view}
+								onClick={() => selectView(v.id)}
+								className={cn(
+									"flex-none px-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
+									"aria-selected:text-foreground aria-selected:shadow-[inset_0_-1px_0_var(--foreground)]",
+								)}
+							>
+								{v.label}
+							</button>
+						))}
+					</div>
+				</div>
+			)}
+			{/* Stays mounted behind an open service so going back keeps its pan and zoom. */}
 			{view === "canvas" && environmentId && (
-				<div className="relative flex min-h-0 flex-1 overflow-hidden">
+				<div className={cn("flex min-h-0 flex-1", selected && "hidden")}>
 					<Canvas
 						services={services}
-						selectedId={selected?.id}
 						environmentId={environmentId}
 						environmentName={environment?.name}
 						projectName={environment?.project.name}
 						loading={!environment}
-						onOpen={(service, tab) =>
-							navigate({
-								search: (prev) => ({
-									...prev,
-									service,
-									tab,
-									deployment: undefined,
-									backup: undefined,
-								}),
-							})
-						}
+						onOpen={openService}
 					/>
-					{selected && <ServiceDetails service={selected} />}
 				</div>
 			)}
-			{view === "variables" && environmentId && (
+			{!selected && view === "grid" && environmentId && (
+				<ServicesGrid
+					key={environmentId}
+					services={services}
+					environmentId={environmentId}
+					projectName={environment?.project.name}
+					loading={!environment}
+					onOpen={openService}
+				/>
+			)}
+			{!selected && view === "variables" && environmentId && (
 				<div className="min-h-0 flex-1 overflow-auto">
 					<SharedVariables
 						projectId={projectId}
@@ -166,7 +212,7 @@ export const ProjectPage = () => {
 					/>
 				</div>
 			)}
-			{view === "settings" && (
+			{!selected && view === "settings" && (
 				<div className="min-h-0 flex-1 overflow-auto">
 					<ProjectSettings projectId={projectId} />
 				</div>

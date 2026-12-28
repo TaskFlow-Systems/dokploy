@@ -4,6 +4,7 @@ import { deployments } from "@dokploy/server/db/schema/deployment";
 import {
 	createScheduleSchema,
 	schedules,
+	scheduleType,
 	updateScheduleSchema,
 } from "@dokploy/server/db/schema/schedule";
 import { runCommand } from "@dokploy/server/index";
@@ -19,6 +20,7 @@ import {
 	deleteSchedule,
 	findScheduleById,
 	getScheduleServiceId,
+	isServiceSchedule,
 	updateSchedule,
 } from "@dokploy/server/services/schedule";
 import { signScheduledQueueJob } from "@dokploy/server/utils/schedules/signed-job";
@@ -159,7 +161,9 @@ export const scheduleRouter = createTRPCRouter({
 				if (IS_CLOUD) {
 					await assertScheduledJobLimit(
 						ctx.session.activeOrganizationId,
-						input.applicationId ? "application" : "compose",
+						isServiceSchedule(input.scheduleType)
+							? input.scheduleType
+							: "application",
 						serviceId,
 					);
 				}
@@ -235,6 +239,12 @@ export const scheduleRouter = createTRPCRouter({
 				applicationId: existingSchedule.applicationId,
 				composeId: existingSchedule.composeId,
 				serverId: existingSchedule.serverId,
+				postgresId: existingSchedule.postgresId,
+				mysqlId: existingSchedule.mysqlId,
+				mariadbId: existingSchedule.mariadbId,
+				mongoId: existingSchedule.mongoId,
+				redisId: existingSchedule.redisId,
+				libsqlId: existingSchedule.libsqlId,
 			};
 			await assertHostScheduleAccess(
 				ctx,
@@ -343,19 +353,11 @@ export const scheduleRouter = createTRPCRouter({
 		.input(
 			z.object({
 				id: z.string(),
-				scheduleType: z.enum([
-					"application",
-					"compose",
-					"server",
-					"dokploy-server",
-				]),
+				scheduleType: z.enum(scheduleType.enumValues),
 			}),
 		)
 		.query(async ({ input, ctx }) => {
-			if (
-				input.scheduleType === "application" ||
-				input.scheduleType === "compose"
-			) {
+			if (isServiceSchedule(input.scheduleType)) {
 				await checkServicePermissionAndAccess(ctx, input.id, {
 					schedule: ["read"],
 				});
@@ -380,6 +382,12 @@ export const scheduleRouter = createTRPCRouter({
 			const where = {
 				application: eq(schedules.applicationId, input.id),
 				compose: eq(schedules.composeId, input.id),
+				postgres: eq(schedules.postgresId, input.id),
+				mysql: eq(schedules.mysqlId, input.id),
+				mariadb: eq(schedules.mariadbId, input.id),
+				mongo: eq(schedules.mongoId, input.id),
+				redis: eq(schedules.redisId, input.id),
+				libsql: eq(schedules.libsqlId, input.id),
 				server: eq(schedules.serverId, input.id),
 				"dokploy-server": eq(
 					schedules.organizationId,
@@ -407,6 +415,12 @@ export const scheduleRouter = createTRPCRouter({
 							serverId: true,
 						},
 					},
+					postgres: { columns: { serverId: true } },
+					mysql: { columns: { serverId: true } },
+					mariadb: { columns: { serverId: true } },
+					mongo: { columns: { serverId: true } },
+					redis: { columns: { serverId: true } },
+					libsql: { columns: { serverId: true } },
 					deployments: {
 						orderBy: [desc(deployments.createdAt)],
 					},
