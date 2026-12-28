@@ -3,6 +3,7 @@ import {
 	IS_CLOUD,
 	removeScheduleBackup,
 } from "@dokploy/server/index";
+import { postSignedJob } from "@dokploy/server/utils/backups/jobs-service";
 import {
 	type ScheduledQueueJob,
 	type SignedScheduledQueueJob,
@@ -51,26 +52,8 @@ const normalizeQueueJob = (job: QueueJob): ScheduledQueueJob => {
 	};
 };
 
-const postJob = async (path: string, signedJob: SignedScheduledQueueJob) => {
-	const result = await fetch(`${process.env.JOBS_URL}${path}`, {
-		method: "POST",
-		headers: {
-			"Content-Type": "application/json",
-			"X-API-Key": process.env.API_KEY || "NO-DEFINED",
-		},
-		body: JSON.stringify(signedJob),
-	});
-	const data = await result.json();
-	if (!result.ok) {
-		throw new Error(
-			`Jobs service ${path} failed (${result.status}): ${JSON.stringify(data)}`,
-		);
-	}
-	return data;
-};
-
 export const schedule = async (job: QueueJob) =>
-	postJob(
+	postSignedJob(
 		"/create-backup",
 		await signScheduledQueueJob(normalizeQueueJob(job), {
 			operation: "create",
@@ -87,10 +70,10 @@ export const removeJob = async (job: QueueJob) =>
 	);
 
 export const removeSignedJob = (signedJob: SignedScheduledQueueJob) =>
-	postJob("/remove-job", signedJob);
+	postSignedJob("/remove-job", signedJob);
 
 export const updateJob = async (job: QueueJob) =>
-	postJob(
+	postSignedJob(
 		"/update-backup",
 		await signScheduledQueueJob(normalizeQueueJob(job), {
 			operation: "update",
