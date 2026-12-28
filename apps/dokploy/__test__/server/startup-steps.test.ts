@@ -542,6 +542,7 @@ describe("restart notification with failed startup steps", () => {
 			"initSchedules",
 			"initCancelDeployments",
 			"initVolumeBackupsCronJobs",
+			"encryptStoredDestinationSecrets",
 			"encryptStoredNotificationSecrets",
 			"encryptionCheck",
 			"cleanupOldDokployImages",
@@ -760,6 +761,29 @@ describe("server startup ordering", () => {
 		const afterListen = serverSource.slice(listenIndex);
 		expect(afterListen).toMatch(
 			/await\s+runStartupStep\(\s*"encryptionCheck"\s*,\s*\(\)\s*=>\s*runEncryptionCheck\(\)\s*,?\s*\)/,
+		);
+	});
+
+	it("runs encryptStoredDestinationSecrets once through runStartupStep after server.listen and before encryptionCheck", () => {
+		const serverSource = readFileSync(
+			join(__dirname, "../../server/server.ts"),
+			"utf8",
+		);
+		const callMatches =
+			serverSource.match(/encryptStoredDestinationSecrets\s*\(/g) ?? [];
+		expect(callMatches).toHaveLength(1);
+
+		const listenIndex = serverSource.indexOf("server.listen(");
+		const encryptIndex = serverSource.indexOf(
+			'"encryptStoredDestinationSecrets"',
+		);
+		const checkIndex = serverSource.indexOf('"encryptionCheck"');
+
+		expect(listenIndex).toBeGreaterThan(-1);
+		expect(encryptIndex).toBeGreaterThan(listenIndex);
+		expect(encryptIndex).toBeLessThan(checkIndex);
+		expect(serverSource.slice(listenIndex)).toMatch(
+			/await\s+runStartupStep\(\s*"encryptStoredDestinationSecrets"\s*,\s*\(\)\s*=>\s*encryptStoredDestinationSecrets\(\)\s*,?\s*\)/,
 		);
 	});
 });

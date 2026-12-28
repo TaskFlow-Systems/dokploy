@@ -21,8 +21,8 @@ export const destinations = pgTable("destination", {
 		.$defaultFn(() => nanoid()),
 	name: text("name").notNull(),
 	provider: text("provider"),
-	accessKey: text("accessKey").notNull(),
-	secretAccessKey: text("secretAccessKey").notNull(),
+	accessKey: encryptedText("accessKey").notNull(),
+	secretAccessKey: encryptedText("secretAccessKey").notNull(),
 	bucket: text("bucket").notNull(),
 	region: text("region").notNull(),
 	endpoint: text("endpoint").notNull(),
@@ -142,6 +142,11 @@ const validateKeyPair = (
 	}
 };
 
+const s3CredentialField = (label: string) =>
+	z
+		.string()
+		.refine((value) => !value.trim().startsWith("enc:v1:"), `Invalid ${label}`);
+
 export const apiCreateDestination = createSchema
 	.pick({
 		name: true,
@@ -153,8 +158,8 @@ export const apiCreateDestination = createSchema
 	})
 	.required()
 	.extend({
-		accessKey: z.string().default(""),
-		secretAccessKey: z.string().default(""),
+		accessKey: s3CredentialField("access key").default(""),
+		secretAccessKey: s3CredentialField("secret access key").default(""),
 		serverId: z.string().optional(),
 		...encryptionFields,
 	})
@@ -186,8 +191,8 @@ export const apiUpdateDestination = createSchema
 	})
 	.required()
 	.extend({
-		accessKey: z.string().optional(),
-		secretAccessKey: z.string().optional(),
+		accessKey: s3CredentialField("access key").optional(),
+		secretAccessKey: s3CredentialField("secret access key").optional(),
 		serverId: z.string().optional(),
 		...encryptionFields,
 	})

@@ -2,7 +2,7 @@ import { createCipheriv, randomBytes } from "node:crypto";
 import { appendFile } from "node:fs/promises";
 import { IS_CLOUD } from "@dokploy/server/constants";
 import { assertRcloneAdditionalFlagsAllowed } from "@dokploy/server/db/validations/destination";
-import { isEncrypted } from "@dokploy/server/lib/encryption";
+import { assertDecrypted, isEncrypted } from "@dokploy/server/lib/encryption";
 import { logger } from "@dokploy/server/lib/logger";
 import {
 	type BackupSchedule,
@@ -218,8 +218,15 @@ export const getS3CredentialArgs = (
 	destination: RcloneS3Destination,
 	options?: S3CredentialsOptions,
 ) => {
-	const { accessKey, secretAccessKey, region, endpoint, provider } =
-		destination;
+	const accessKey = assertDecrypted(
+		destination.accessKey,
+		"Destination Access Key ID",
+	);
+	const secretAccessKey = assertDecrypted(
+		destination.secretAccessKey,
+		"Destination Secret Access Key",
+	);
+	const { region, endpoint, provider } = destination;
 	const hasAccessKey = Boolean(accessKey?.trim());
 	const hasSecretAccessKey = Boolean(secretAccessKey?.trim());
 	if (hasAccessKey !== hasSecretAccessKey) {
@@ -325,8 +332,15 @@ const getRcloneS3EnvironmentAssignments = (
 	destination: RcloneS3Destination,
 	options?: S3CredentialsOptions,
 ) => {
-	const { accessKey, secretAccessKey, region, endpoint, provider } =
-		destination;
+	const accessKey = assertDecrypted(
+		destination.accessKey,
+		"Destination Access Key ID",
+	);
+	const secretAccessKey = assertDecrypted(
+		destination.secretAccessKey,
+		"Destination Secret Access Key",
+	);
+	const { region, endpoint, provider } = destination;
 	const hasAccessKey = Boolean(accessKey?.trim());
 	const hasSecretAccessKey = Boolean(secretAccessKey?.trim());
 	if (hasAccessKey !== hasSecretAccessKey) {

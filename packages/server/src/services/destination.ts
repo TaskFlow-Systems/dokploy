@@ -3,9 +3,10 @@ import {
 	type apiCreateDestination,
 	destinations,
 } from "@dokploy/server/db/schema";
+import { isEncrypted } from "@dokploy/server/lib/encryption";
 import { validateAndNormalizeAgeRecipients } from "@dokploy/server/utils/backups/age";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
 import type { z } from "zod";
 
 export type Destination = typeof destinations.$inferSelect;
@@ -122,3 +123,34 @@ export const findDestinationOptionsByOrganization = (organizationId: string) =>
 		where: eq(destinations.organizationId, organizationId),
 		orderBy: [desc(destinations.createdAt)],
 	});
+
+const encryptedDestinationSecretColumns = [
+	destinations.accessKey,
+	destinations.secretAccessKey,
+] as const;
+
+// The columns read plain text through, so rows saved before they were
+// encrypted stay readable; this writes each of them once more, encrypted.
+export const encryptStoredDestinationSecrets = async () => {
+	let encrypted = 0;
+	for (const column of encryptedDestinationSecretColumns) {
+		const rows = await db
+			.select({
+				id: sql<string>`${destinations.destinationId}`,
+				value: sql<string>`${column}`,
+			})
+			.from(destinations)
+			.where(isNotNull(column));
+		for (const row of rows) {
+			if (!row.value || isEncrypted(row.value)) {
+				continue;
+			}
+			await db
+				.update(destinations)
+				.set({ [column.name]: row.value } as never)
+				.where(eq(destinations.destinationId, row.id));
+			encrypted += 1;
+		}
+	}
+	return encrypted;
+};

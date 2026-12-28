@@ -166,6 +166,15 @@ const { buildVectorConfigYaml } = await import(
 const { createLibsqlGrpcCa, issueLibsqlGrpcCertificate } = await import(
 	"@dokploy/server/utils/databases/libsql-grpc-tls"
 );
+const {
+	buildRcloneS3Command,
+	buildRcloneS3DeleteXargsCommand,
+	getS3CredentialArgs,
+	getS3Credentials,
+} = await import("@dokploy/server/utils/backups/utils");
+const { runDestinationConnectionTest } = await import(
+	"@dokploy/server/utils/destination/connection-test"
+);
 const { prepareEnvironmentVariables } = await import(
 	"@dokploy/server/utils/docker/utils"
 );
@@ -667,6 +676,53 @@ describe("assertDecrypted guards on sandbox, libSQL, telemetry and env", () => {
 		expectThrowsPreconditionFailed(() =>
 			prepareEnvironmentVariables("FOO=1", "", UNREADABLE_CIPHERTEXT),
 		);
+	});
+});
+
+describe("assertDecrypted guards on S3 destination credentials", () => {
+	const baseDestination = {
+		accessKey: "AKIA_PLAIN",
+		secretAccessKey: "SECRET_PLAIN",
+		bucket: "my-bucket",
+		region: "us-east-1",
+		endpoint: "https://s3.example.com",
+		provider: "AWS",
+		additionalFlags: [],
+		organizationId: "org-1",
+	};
+
+	it("throws PRECONDITION_FAILED on unreadable accessKey or secretAccessKey without leaking ciphertext", async () => {
+		const brokenVariants = [
+			{ ...baseDestination, accessKey: UNREADABLE_CIPHERTEXT },
+			{ ...baseDestination, secretAccessKey: UNREADABLE_CIPHERTEXT },
+			{
+				...baseDestination,
+				accessKey: UNREADABLE_CIPHERTEXT,
+				secretAccessKey: "",
+			},
+			{
+				...baseDestination,
+				accessKey: "",
+				secretAccessKey: UNREADABLE_CIPHERTEXT,
+			},
+		];
+		const run = vi.fn(async () => undefined);
+
+		for (const destination of brokenVariants) {
+			expectThrowsPreconditionFailed(() => getS3CredentialArgs(destination));
+			expectThrowsPreconditionFailed(() => getS3Credentials(destination));
+			expectThrowsPreconditionFailed(() =>
+				buildRcloneS3Command("ls", destination, ["dokploys3:my-bucket"]),
+			);
+			expectThrowsPreconditionFailed(() =>
+				buildRcloneS3DeleteXargsCommand(destination, "dokploys3:my-bucket/"),
+			);
+			await expectRejectsPreconditionFailed(
+				runDestinationConnectionTest(destination, run),
+			);
+		}
+
+		expect(run).not.toHaveBeenCalled();
 	});
 });
 

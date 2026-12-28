@@ -9,6 +9,7 @@ import {
 	createDefaultProbeShield,
 	createDefaultServerTraefikConfig,
 	createDefaultTraefikConfig,
+	encryptStoredDestinationSecrets,
 	encryptStoredNotificationSecrets,
 	getFailedStartupSteps,
 	getMcpOAuthMetadata,
@@ -471,6 +472,9 @@ const main = async () => {
 		await runStartupStep("initSchedules", () => initSchedules());
 		await runStartupStep("initVolumeBackupsCronJobs", () =>
 			initVolumeBackupsCronJobs(),
+		);
+		await runStartupStep("encryptStoredDestinationSecrets", () =>
+			encryptStoredDestinationSecrets(),
 		);
 		await runStartupStep("encryptStoredNotificationSecrets", () =>
 			encryptStoredNotificationSecrets(),

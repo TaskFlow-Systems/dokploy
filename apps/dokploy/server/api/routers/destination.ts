@@ -10,6 +10,7 @@ import {
 	updateDestinationById,
 } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { getS3CredentialsOptions } from "@dokploy/server/utils/backups/utils";
 import { runDestinationConnectionTest } from "@dokploy/server/utils/destination/connection-test";
 import {
@@ -213,7 +214,14 @@ export const destinationRouter = createTRPCRouter({
 						message: "You are not allowed to access this destination",
 					});
 				}
-				connectionInput.secretAccessKey = destination.secretAccessKey;
+				connectionInput.accessKey = assertDecrypted(
+					connectionInput.accessKey,
+					"Destination Access Key ID",
+				);
+				connectionInput.secretAccessKey = assertDecrypted(
+					destination.secretAccessKey,
+					"Destination Secret Access Key",
+				);
 				assertEnvAuthAllowed(
 					connectionInput.accessKey,
 					connectionInput.secretAccessKey,
@@ -242,6 +250,9 @@ export const destinationRouter = createTRPCRouter({
 					s3Options,
 				);
 			} catch (error) {
+				if (error instanceof TRPCError) {
+					throw error;
+				}
 				throw new TRPCError({
 					code: "BAD_REQUEST",
 					message:

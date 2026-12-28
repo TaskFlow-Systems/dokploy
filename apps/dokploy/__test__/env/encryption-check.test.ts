@@ -124,7 +124,9 @@ const EXPECTED_ENCRYPTED_COLUMNS = [
 	"compose.env",
 	"compose.webhookSecret",
 	"custom.endpoint",
+	"destination.accessKey",
 	"destination.encryptionKey",
+	"destination.secretAccessKey",
 	"discord.webhookUrl",
 	"email.password",
 	"environment.env",
@@ -214,12 +216,12 @@ const createMockDatabase = (
 };
 
 describe("getEncryptedColumns", () => {
-	it("discovers all 39 encryptedText columns across 29 tables in Drizzle schema", () => {
+	it("discovers all 41 encryptedText columns across 29 tables in Drizzle schema", () => {
 		const columns = getEncryptedColumns();
 		const fullNames = columns.map((c) => `${c.tableName}.${c.columnName}`);
 		const uniqueTables = new Set(columns.map((c) => c.tableName));
 
-		expect(columns).toHaveLength(39);
+		expect(columns).toHaveLength(41);
 		expect(uniqueTables.size).toBe(29);
 		expect(fullNames).toEqual(EXPECTED_ENCRYPTED_COLUMNS);
 	});
@@ -306,7 +308,7 @@ describe("runEncryptionCheck", () => {
 			"SET LOCAL lock_timeout = '2s'",
 			"SET LOCAL statement_timeout = '5s'",
 		]);
-		expect(queries).toHaveLength(39);
+		expect(queries).toHaveLength(41);
 		for (const q of queries) {
 			expect(q.whereSql).toContain("LIKE $1");
 			expect(q.whereParams).toEqual(["enc:v1:%"]);
@@ -314,7 +316,7 @@ describe("runEncryptionCheck", () => {
 		}
 
 		expect(summary).toEqual({
-			checkedColumns: 39,
+			checkedColumns: 41,
 			unreadable: [
 				{ table: "application", column: "env", count: 2 },
 				{ table: "ssh-key", column: "privateKey", count: 1 },
@@ -346,12 +348,12 @@ describe("runEncryptionCheck", () => {
 
 		const summary = await runEncryptionCheck(dbMock);
 
-		expect(summary.checkedColumns).toBe(39);
+		expect(summary.checkedColumns).toBe(41);
 		expect(summary.unreadable).toEqual([]);
 		expect(summary.fallbackKeyCount).toBe(0);
 		expect(warnSpy).not.toHaveBeenCalled();
 		expect(logSpy).toHaveBeenCalledWith(
-			expect.stringContaining("Checked 39 encrypted columns"),
+			expect.stringContaining("Checked 41 encrypted columns"),
 		);
 	});
 
