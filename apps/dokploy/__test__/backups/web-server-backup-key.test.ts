@@ -39,6 +39,7 @@ vi.mock("@dokploy/server/lib/encryption-secret", () => ({
 
 vi.mock("@dokploy/server/lib/encryption", () => ({
 	ENCRYPTION_KEY_BACKUP_FILE: "encryption.key",
+	assertDecrypted: (value: string) => value,
 	exportEncryptionKeys: mocks.exportEncryptionKeys,
 }));
 
