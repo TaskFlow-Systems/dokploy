@@ -62,7 +62,10 @@ const getDeploymentLogServiceId = (deployment: DeploymentOwnerCandidate) => {
 		schedule?.scheduleType === "server"
 			? null
 			: schedule?.scheduleType
-				? getScheduleServiceId(schedule)
+				? getScheduleServiceId({
+						...schedule,
+						scheduleType: schedule.scheduleType,
+					})
 				: getServiceId(schedule);
 	return getDeploymentServiceId(deployment) || scheduleServiceId;
 };

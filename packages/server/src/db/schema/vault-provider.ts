@@ -6,10 +6,7 @@ import { organization } from "./account";
 import { encryptedJsonb, isNotEncryptedPrefix } from "./utils";
 
 const plainSecretField = (label: string) =>
-	z
-		.string()
-		.min(1)
-		.refine(isNotEncryptedPrefix, `Invalid ${label}`);
+	z.string().min(1).refine(isNotEncryptedPrefix, `Invalid ${label}`);
 
 export const vaultProviderType = pgEnum("VaultProviderType", [
 	"hashicorp",

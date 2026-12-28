@@ -410,7 +410,12 @@ describe("vault provider fail-closed decryption and redaction", () => {
 			},
 		]);
 
-		const updated = await updateVaultProvider("vp-bad", "prod", freshConfig, []);
+		const updated = await updateVaultProvider(
+			"vp-bad",
+			"prod",
+			freshConfig,
+			[],
+		);
 		expect(updated.config).toEqual(freshConfig);
 	});
 });
