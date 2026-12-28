@@ -34,8 +34,11 @@ export const ProjectsToolbar = ({
 	view,
 	onViewChange,
 }: Props) => {
-	const { data: tags } = api.tag.all.useQuery();
 	const { data: permissions } = api.user.getPermissions.useQuery();
+	const canReadTags = Boolean(permissions?.tag.read);
+	const { data: tags } = api.tag.all.useQuery(undefined, {
+		enabled: canReadTags,
+	});
 
 	return (
 		<div className="flex flex-wrap items-center gap-2.5">
@@ -51,7 +54,7 @@ export const ProjectsToolbar = ({
 					className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground/70 [&::-webkit-search-cancel-button]:hidden"
 				/>
 			</label>
-			{tags && (tags.length > 0 || permissions?.tag.create) && (
+			{canReadTags && tags && (tags.length > 0 || permissions?.tag.create) && (
 				<TagFilter
 					tags={tags.map((tag) => ({
 						id: tag.tagId,

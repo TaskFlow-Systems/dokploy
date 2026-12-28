@@ -157,11 +157,11 @@ export const ProjectPage = () => {
 				</div>
 			)}
 			{!selected && (
-				<div className="flex h-11 flex-none border-b border-border px-2">
+				<div className="flex min-h-11 flex-none flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2">
 					<div
 						role="tablist"
 						aria-label="Project views"
-						className="flex overflow-x-auto"
+						className="flex h-11 overflow-x-auto"
 					>
 						{views.map((v) => (
 							<button
@@ -179,12 +179,23 @@ export const ProjectPage = () => {
 							</button>
 						))}
 					</div>
+					{environmentId && canManageEnvFreeze && (
+						<DeployFreezeControl
+							serviceType="environment"
+							serviceId={environmentId}
+							deployFreeze={environment?.deployFreeze}
+							environmentName={environment?.name}
+							onChanged={() => refetchEnvironment()}
+							className="ml-auto shrink-0 py-1 md:hidden"
+						/>
+					)}
 				</div>
 			)}
 			{/* Stays mounted behind an open service so going back keeps its pan and zoom. */}
 			{view === "canvas" && environmentId && (
 				<div className={cn("flex min-h-0 flex-1", selected && "hidden")}>
 					<Canvas
+						key={environmentId}
 						services={services}
 						environmentId={environmentId}
 						environmentName={environment?.name}

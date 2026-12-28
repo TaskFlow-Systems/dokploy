@@ -203,13 +203,23 @@ function ConnectionView({
 						) : (
 							<p className="text-xs text-yellow-600 dark:text-yellow-500">
 								Set the{" "}
-								<Link
-									to="/settings/$section"
-									params={{ section: serverId ? "servers" : "web-server" }}
-									className="underline"
-								>
-									server IP
-								</Link>{" "}
+								{serverId ? (
+									<Link
+										to="/infrastructure/$serverId"
+										params={{ serverId }}
+										className="underline"
+									>
+										server IP
+									</Link>
+								) : (
+									<Link
+										to="/settings/$section"
+										params={{ section: "server" }}
+										className="underline"
+									>
+										server IP
+									</Link>
+								)}{" "}
 								to get the public URL.
 							</p>
 						))}

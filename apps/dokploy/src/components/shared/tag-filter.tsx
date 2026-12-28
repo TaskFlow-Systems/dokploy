@@ -18,6 +18,7 @@ import {
 	PopoverTrigger,
 } from "~/components/ui/popover";
 import { cn } from "~/lib/utils";
+import { api } from "~/utils/api";
 
 export interface Tag {
 	id: string;
@@ -39,6 +40,8 @@ export function TagFilter({
 	className,
 }: TagFilterProps) {
 	const [open, setOpen] = React.useState(false);
+	const { data: permissions } = api.user.getPermissions.useQuery();
+	const canCreate = Boolean(permissions?.tag.create);
 
 	const handleTagToggle = (tagId: string) => {
 		if (selectedTags.includes(tagId)) {
@@ -99,23 +102,27 @@ export function TagFilter({
 								})}
 							</CommandGroup>
 						</CommandList>
-						<div
-							className={cn(
-								"-mx-1 mt-1 flex items-center border-t px-2 pt-2 pb-1",
-								selectedTags.length > 0 ? "justify-between" : "justify-center",
-							)}
-						>
-							{selectedTags.length > 0 && (
-								<Button
-									variant="ghost"
-									size="sm"
-									onClick={() => onTagsChange([])}
-								>
-									Clear
-								</Button>
-							)}
-							<HandleTag />
-						</div>
+						{(selectedTags.length > 0 || canCreate) && (
+							<div
+								className={cn(
+									"-mx-1 mt-1 flex items-center border-t px-2 pt-2 pb-1",
+									selectedTags.length > 0 && canCreate
+										? "justify-between"
+										: "justify-center",
+								)}
+							>
+								{selectedTags.length > 0 && (
+									<Button
+										variant="ghost"
+										size="sm"
+										onClick={() => onTagsChange([])}
+									>
+										Clear
+									</Button>
+								)}
+								{canCreate && <HandleTag />}
+							</div>
+						)}
 					</Command>
 				</PopoverContent>
 			</Popover>

@@ -25,12 +25,12 @@ export const InfrastructureLayout = ({
 }: {
 	serverParam: string;
 }) => {
-	const { isPending, servers, server, serverId, sections } =
+	const { isPending, hasAccess, servers, server, serverId, sections } =
 		useInfrastructure(serverParam);
 	const active = useActiveSection();
 	const contentRef = useSoloCard();
 	const navigate = useNavigate();
-	const isMissing = !isPending && !!serverId && !server;
+	const isMissing = !isPending && hasAccess && !!serverId && !server;
 
 	// <Navigate> fires on every render, which restarts the pending navigation forever.
 	useEffect(() => {
@@ -43,6 +43,10 @@ export const InfrastructureLayout = ({
 				Loading <Loader2 className="size-4 animate-spin" />
 			</div>
 		);
+	}
+
+	if (!hasAccess) {
+		return <NoInfrastructureAccess />;
 	}
 
 	return (
@@ -120,6 +124,7 @@ export const NoSectionAccess = () => (
 
 export const NoInfrastructureAccess = () => (
 	<div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">
+		<HeaderTitle>Infrastructure</HeaderTitle>
 		You don't have access to infrastructure in this organization.
 	</div>
 );

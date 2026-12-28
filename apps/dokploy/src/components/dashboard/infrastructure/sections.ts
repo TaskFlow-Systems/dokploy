@@ -51,6 +51,14 @@ export type InfraServer = {
 
 type Permissions = RouterOutputs["user"]["getPermissions"];
 
+export const canAccessInfrastructure = (permissions?: Permissions) =>
+	!!(
+		permissions?.docker.read ||
+		permissions?.traefikFiles.read ||
+		permissions?.server.read ||
+		permissions?.sandbox.read
+	);
+
 export const toServerId = (param: string) =>
 	param === LOCAL_SERVER ? undefined : param;
 
@@ -110,10 +118,23 @@ export const loadInfrastructure = async (
 	trpc: RouterContext["trpc"],
 	serverParam: string,
 ) => {
-	const [isCloud, permissions, user, deploy, build] = await Promise.all([
+	const [isCloud, permissions, user] = await Promise.all([
 		trpc.settings.isCloud.ensureData(),
 		trpc.user.getPermissions.ensureData(),
 		trpc.user.get.ensureData(),
+	]);
+	const hasAccess = canAccessInfrastructure(permissions);
+	if (!hasAccess) {
+		return {
+			hasAccess: false,
+			isCloud,
+			servers: [] as InfraServer[],
+			server: undefined,
+			found: false,
+			sections: [] as InfraSection[],
+		};
+	}
+	const [deploy, build] = await Promise.all([
 		trpc.server.withSSHKey.ensureData(),
 		trpc.server.buildServers.ensureData(),
 	]);
@@ -123,6 +144,7 @@ export const loadInfrastructure = async (
 	// Cloud has no local Dokploy server.
 	const found = serverId ? !!server : !isCloud;
 	return {
+		hasAccess: true,
 		isCloud,
 		servers,
 		server,
@@ -141,7 +163,13 @@ export const guardSection = async (
 	serverParam: string,
 	section: InfraSection,
 ) => {
-	const { sections } = await loadInfrastructure(trpc, serverParam);
+	const { hasAccess, sections } = await loadInfrastructure(trpc, serverParam);
+	if (!hasAccess) {
+		throw redirect({
+			to: "/infrastructure",
+			replace: true,
+		});
+	}
 	if (!sections.includes(section)) {
 		throw redirect({
 			to: "/infrastructure/$serverId",

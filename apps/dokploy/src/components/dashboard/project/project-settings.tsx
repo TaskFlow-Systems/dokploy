@@ -106,6 +106,8 @@ export const ProjectSettings = ({ projectId }: { projectId: string }) => {
 			.catch((error) => toast.error(error.message));
 	};
 
+	const canUpdateProject = Boolean(permissions?.project.update);
+
 	return (
 		<div className="mx-auto flex w-full max-w-[1200px] flex-col px-4 pt-8 pb-[72px] sm:px-10 sm:pt-10">
 			<SectionCard
@@ -118,6 +120,7 @@ export const ProjectSettings = ({ projectId }: { projectId: string }) => {
 						className="flex flex-col gap-4"
 						onSubmit={async (e) => {
 							e.preventDefault();
+							if (!canUpdateProject) return;
 							await update
 								.mutateAsync({ projectId, name, description })
 								.then(() => {
@@ -137,6 +140,7 @@ export const ProjectSettings = ({ projectId }: { projectId: string }) => {
 							<Input
 								id="project-name"
 								value={name}
+								readOnly={!canUpdateProject}
 								onChange={(e) => setName(e.target.value)}
 							/>
 						</div>
@@ -150,10 +154,11 @@ export const ProjectSettings = ({ projectId }: { projectId: string }) => {
 							<Input
 								id="project-description"
 								value={description}
+								readOnly={!canUpdateProject}
 								onChange={(e) => setDescription(e.target.value)}
 							/>
 						</div>
-						{permissions?.project.create && (
+						{canUpdateProject && (
 							<Button
 								type="submit"
 								size="sm"
@@ -179,69 +184,86 @@ export const ProjectSettings = ({ projectId }: { projectId: string }) => {
 							)}
 						</div>
 						<RowList>
-							{environments?.map((environment) => (
-								<Row
-									key={environment.environmentId}
-									title={
-										<>
-											<span className="truncate">{environment.name}</span>
-											{environment.isDefault && (
-												<span className="font-sans text-[12px] text-muted-foreground/70">
-													DEFAULT
-												</span>
-											)}
-										</>
-									}
-									meta={environment.description || undefined}
-									status={
-										<span className="font-sans text-xs text-muted-foreground">
-											{serviceCount(environment)}{" "}
-											{serviceCount(environment) === 1 ? "service" : "services"}
-										</span>
-									}
-									actions={
-										<DropdownMenu>
-											<DropdownMenuTrigger asChild>
-												<Button
-													variant="ghost"
-													size="icon-sm"
-													className="size-8 text-muted-foreground"
-													aria-label={`Actions for ${environment.name}`}
-												>
-													<MoreHorizontal className="size-4" />
-												</Button>
-											</DropdownMenuTrigger>
-											<DropdownMenuContent align="end" className="w-40">
-												{!environment.isDefault && (
-													<DropdownMenuItem
-														onSelect={() =>
-															setEditing({ open: true, environment })
-														}
-													>
-														Edit
-													</DropdownMenuItem>
+							{environments?.map((environment) => {
+								const canEditEnv = Boolean(
+									permissions?.environment.update && !environment.isDefault,
+								);
+								const canDuplicateEnv = Boolean(
+									permissions?.environment.create,
+								);
+								const canDeleteEnv = Boolean(
+									permissions?.environment.delete && !environment.isDefault,
+								);
+								const hasEnvActions =
+									canEditEnv || canDuplicateEnv || canDeleteEnv;
+
+								return (
+									<Row
+										key={environment.environmentId}
+										title={
+											<>
+												<span className="truncate">{environment.name}</span>
+												{environment.isDefault && (
+													<span className="font-sans text-[12px] text-muted-foreground/70">
+														DEFAULT
+													</span>
 												)}
-												{permissions?.environment.create && (
-													<DropdownMenuItem
-														onSelect={() => onDuplicate(environment)}
-													>
-														Duplicate
-													</DropdownMenuItem>
-												)}
-												{permissions?.environment.delete &&
-													!environment.isDefault && (
-														<DropdownMenuItem
-															className="text-destructive focus:text-destructive"
-															onSelect={() => setDeleting(environment)}
+											</>
+										}
+										meta={environment.description || undefined}
+										status={
+											<span className="font-sans text-xs text-muted-foreground">
+												{serviceCount(environment)}{" "}
+												{serviceCount(environment) === 1
+													? "service"
+													: "services"}
+											</span>
+										}
+										actions={
+											hasEnvActions ? (
+												<DropdownMenu>
+													<DropdownMenuTrigger asChild>
+														<Button
+															variant="ghost"
+															size="icon-sm"
+															className="size-8 text-muted-foreground"
+															aria-label={`Actions for ${environment.name}`}
 														>
-															Delete
-														</DropdownMenuItem>
-													)}
-											</DropdownMenuContent>
-										</DropdownMenu>
-									}
-								/>
-							))}
+															<MoreHorizontal className="size-4" />
+														</Button>
+													</DropdownMenuTrigger>
+													<DropdownMenuContent align="end" className="w-40">
+														{canEditEnv && (
+															<DropdownMenuItem
+																onSelect={() =>
+																	setEditing({ open: true, environment })
+																}
+															>
+																Edit
+															</DropdownMenuItem>
+														)}
+														{canDuplicateEnv && (
+															<DropdownMenuItem
+																onSelect={() => onDuplicate(environment)}
+															>
+																Duplicate
+															</DropdownMenuItem>
+														)}
+														{canDeleteEnv && (
+															<DropdownMenuItem
+																className="text-destructive focus:text-destructive"
+																onSelect={() => setDeleting(environment)}
+															>
+																Delete
+															</DropdownMenuItem>
+														)}
+													</DropdownMenuContent>
+												</DropdownMenu>
+											) : undefined
+										}
+									/>
+								);
+							})}
 						</RowList>
 						<EnvironmentDialog
 							projectId={projectId}

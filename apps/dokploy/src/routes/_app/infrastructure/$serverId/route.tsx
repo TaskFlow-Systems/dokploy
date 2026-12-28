@@ -4,8 +4,11 @@ import { loadInfrastructure } from "~/components/dashboard/infrastructure/sectio
 
 export const Route = createFileRoute("/_app/infrastructure/$serverId")({
 	beforeLoad: async ({ context, params }) => {
-		const { found } = await loadInfrastructure(context.trpc, params.serverId);
-		if (!found) {
+		const { hasAccess, found } = await loadInfrastructure(
+			context.trpc,
+			params.serverId,
+		);
+		if (!hasAccess || !found) {
 			throw redirect({ to: "/infrastructure", replace: true });
 		}
 	},

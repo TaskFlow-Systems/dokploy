@@ -17,19 +17,19 @@ export const ProjectCard = ({ project, serviceCount }: ProjectRow) => {
 		.join(" · ");
 
 	return (
-		<article className="relative flex min-h-[136px] flex-col rounded-lg border border-border p-6 transition-colors hover:bg-border">
+		<article className="relative flex min-h-[136px] min-w-0 flex-col rounded-lg border border-border p-6 transition-colors hover:bg-border">
 			<div className="flex items-start gap-2">
 				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 					<Link
 						to="/project/$projectId"
 						params={{ projectId: project.projectId }}
-						className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em] after:absolute after:inset-0"
+						className="flex min-w-0 items-center gap-2 text-[15px] font-semibold tracking-[-0.01em] after:absolute after:inset-0"
 					>
 						<BookIcon
 							className="size-4 flex-none text-muted-foreground"
 							aria-hidden
 						/>
-						<span className="truncate">{project.name}</span>
+						<span className="min-w-0 truncate">{project.name}</span>
 					</Link>
 					{project.description && (
 						<p className="truncate text-[13px] text-muted-foreground">
@@ -52,14 +52,14 @@ export const ProjectCard = ({ project, serviceCount }: ProjectRow) => {
 				</div>
 			)}
 
-			<div className="mt-auto flex items-center justify-between gap-3 pt-3 text-[13px] text-muted-foreground">
+			<div className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-3 text-[13px] text-muted-foreground">
 				<DateTooltip
 					date={project.createdAt}
-					className="relative z-10 truncate text-[13px]"
+					className="relative z-10 min-w-0 truncate text-[13px]"
 				>
 					Created
 				</DateTooltip>
-				<span className="flex-none">{summary}</span>
+				<span className="min-w-0 truncate">{summary}</span>
 			</div>
 		</article>
 	);

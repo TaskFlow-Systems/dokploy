@@ -240,6 +240,14 @@ export const SearchCommand = () => {
 							Deployments
 						</CommandItem>
 					)}
+					{permissions?.traefikFiles.read && (
+						<CommandItem
+							onSelect={() => go(() => navigate({ to: "/domains" }))}
+						>
+							<GlobeIcon className="size-4 shrink-0 text-muted-foreground" />
+							Domains
+						</CommandItem>
+					)}
 					{(permissions?.docker.read ||
 						permissions?.traefikFiles.read ||
 						permissions?.server.read ||
