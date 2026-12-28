@@ -64,6 +64,71 @@ export const createSecurityMiddleware = async (
 	});
 };
 
+export const replaceSecurityMiddleware = async (
+	application: ApplicationNested,
+	previous: Security,
+	next: Security,
+) => {
+	const { appName, serverId } = application;
+	const middlewareName = `auth-${appName}`;
+	const password = assertDecrypted(next.password, "Basic auth password");
+	const nextUser = `${next.username}:${await bcrypt.hash(password, 10)}`;
+
+	await withTraefikConfigLock(appName, serverId, async () => {
+		let needsAttach = false;
+		// Always acquire app lock before middlewares lock to prevent deadlocks.
+		await withTraefikConfigLock("middlewares", serverId, async () => {
+			const config = await loadOrCreateMiddlewares(serverId);
+			config.http = config.http || {};
+			config.http.middlewares = config.http.middlewares || {};
+
+			const currentMiddleware = config.http.middlewares[middlewareName];
+			let foundOldUser = false;
+			if (isBasicAuthMiddleware(currentMiddleware)) {
+				const users = currentMiddleware.basicAuth.users ?? [];
+				const nextUsers: string[] = [];
+				for (const entry of users) {
+					const [username] = entry.split(":");
+					if (username === previous.username) {
+						if (!foundOldUser) {
+							nextUsers.push(nextUser);
+							foundOldUser = true;
+						}
+					} else {
+						nextUsers.push(entry);
+					}
+				}
+				if (!foundOldUser) {
+					nextUsers.push(nextUser);
+				}
+				currentMiddleware.basicAuth.users = nextUsers;
+			} else {
+				config.http.middlewares[middlewareName] = {
+					basicAuth: {
+						removeHeader: true,
+						users: [nextUser],
+					},
+				};
+			}
+
+			needsAttach = !foundOldUser;
+			if (serverId) {
+				await writeTraefikConfigRemote(config, "middlewares", serverId);
+			} else {
+				writeMiddleware(config);
+			}
+		});
+
+		if (needsAttach) {
+			const appConfig = serverId
+				? await loadOrCreateConfigRemote(serverId, appName)
+				: loadOrCreateConfig(appName);
+			addMiddleware(appConfig, middlewareName);
+			await writeAppTraefikConfig(appConfig, appName, serverId);
+		}
+	});
+};
+
 export const removeSecurityMiddleware = async (
 	application: ApplicationNested,
 	data: Security,

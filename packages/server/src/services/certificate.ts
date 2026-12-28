@@ -13,6 +13,7 @@ import {
 	buildSecretFileWriteCommand,
 	writeSecretFileSync,
 } from "@dokploy/server/utils/filesystem/secret-file";
+import { secretUpdateValue } from "@dokploy/server/utils/security/redaction";
 import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
 import { stringify } from "yaml";
@@ -188,19 +189,30 @@ export const updateCertificate = async (
 	},
 ) => {
 	const current = await findCertificateById(certificateId);
-	if (updates.certificateData || updates.privateKey) {
+	const nextUpdates = Object.fromEntries(
+		Object.entries({
+			...updates,
+			privateKey: secretUpdateValue(updates.privateKey),
+		}).filter(([, value]) => value !== undefined),
+	) as {
+		name?: string;
+		certificateData?: string;
+		privateKey?: string;
+	};
+	if (Object.keys(nextUpdates).length === 0) {
+		return current;
+	}
+	if (nextUpdates.certificateData || nextUpdates.privateKey) {
 		assertDecrypted(
-			updates.privateKey !== undefined
-				? updates.privateKey
+			nextUpdates.privateKey !== undefined
+				? nextUpdates.privateKey
 				: current.privateKey,
 			"Certificate private key",
 		);
 	}
 	const updated = await db
 		.update(certificates)
-		.set({
-			...updates,
-		})
+		.set(nextUpdates)
 		.where(eq(certificates.certificateId, certificateId))
 		.returning();
 
@@ -214,7 +226,7 @@ export const updateCertificate = async (
 	const cert = updated[0];
 
 	// If cert data or private key changed, rewrite files
-	if (updates.certificateData || updates.privateKey) {
+	if (nextUpdates.certificateData || nextUpdates.privateKey) {
 		await createCertificateFiles(cert);
 	}
 

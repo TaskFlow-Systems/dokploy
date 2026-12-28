@@ -8,6 +8,7 @@ import {
 import {
 	createSecurityMiddleware,
 	removeSecurityMiddleware,
+	replaceSecurityMiddleware,
 } from "@dokploy/server/utils/traefik/security";
 import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
@@ -117,9 +118,10 @@ export const updateSecurityById = async (
 
 			const { password: rawPassword, securityId: _securityId, ...rest } = data;
 			const password = secretUpdateValue(rawPassword);
-			if (password === undefined) {
-				assertDecrypted(securityResponse.password, "Basic auth password");
-			}
+			const nextPassword = assertDecrypted(
+				password !== undefined ? password : securityResponse.password,
+				"Basic auth password",
+			);
 			const updateData = Object.fromEntries(
 				Object.entries({
 					...rest,
@@ -129,8 +131,6 @@ export const updateSecurityById = async (
 			if (Object.keys(updateData).length === 0) {
 				return securityResponse;
 			}
-
-			await removeSecurityMiddleware(application, securityResponse);
 
 			const response = await tx
 				.update(security)
@@ -146,7 +146,10 @@ export const updateSecurityById = async (
 				});
 			}
 
-			await createSecurityMiddleware(application, response);
+			await replaceSecurityMiddleware(application, securityResponse, {
+				...response,
+				password: nextPassword,
+			});
 
 			return response;
 		});

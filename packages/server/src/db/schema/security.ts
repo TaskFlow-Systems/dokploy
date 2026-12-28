@@ -39,6 +39,7 @@ const createSchema = createInsertSchema(security, {
 	password: z
 		.string()
 		.min(1)
+		.refine((value) => value.trim().length > 0, "Invalid basic auth password")
 		.refine(isNotEncryptedPrefix, "Invalid basic auth password"),
 });
 

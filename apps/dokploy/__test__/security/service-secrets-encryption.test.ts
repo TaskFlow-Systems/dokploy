@@ -555,6 +555,31 @@ describe("core service secrets encryption", () => {
 				registryUrl: "ghcr.io",
 			}).success,
 		).toBe(true);
+		// apiCreateSecurity and apiUpdateSecurity reject whitespace-only passwords
+		for (const blank of ["", "   ", "\t\n"]) {
+			expect(
+				apiCreateSecurity.safeParse({
+					applicationId: "app-1",
+					username: "alice",
+					password: blank,
+				}).success,
+			).toBe(false);
+			expect(
+				apiUpdateSecurity.safeParse({
+					securityId: "sec-1",
+					username: "alice",
+					password: blank,
+				}).success,
+			).toBe(false);
+		}
+		expect(
+			apiCreateSecurity.safeParse({
+				applicationId: "app-1",
+				username: "alice",
+				password: " my pass ",
+			}).success,
+		).toBe(true);
+
 		// Allow apiUpdateSecurity to accept the placeholder so the edit form can
 		// submit a username-only change back to updateSecurityById, which keeps
 		// the stored password; createSecurity refuses it at the service layer.
@@ -890,6 +915,18 @@ describe("core service secrets encryption", () => {
 		expect(mocks.writeMiddleware).not.toHaveBeenCalled();
 
 		// username-only edit with placeholder keeps stored password in row and middleware
+		mocks.loadOrCreateMiddlewares.mockResolvedValueOnce({
+			http: {
+				middlewares: {
+					"auth-demo-app": {
+						basicAuth: {
+							removeHeader: true,
+							users: ["alice:$2b$10$existinghash"],
+						},
+					},
+				},
+			},
+		});
 		mocks.tableRows.set("security", [
 			{
 				securityId: "sec-1",
@@ -923,8 +960,9 @@ describe("core service secrets encryption", () => {
 		expect(mocks.updateCalls).toHaveLength(1);
 		expect(mocks.updateCalls[0]?.values).toEqual({ username: "bob" });
 		expect(mocks.updateCalls[0]?.values).not.toHaveProperty("password");
-		expect(mocks.writeMiddleware).toHaveBeenCalledTimes(2);
-		const writtenConfig = mocks.writeMiddleware.mock.calls[1]?.[0] as {
+		expect(mocks.writeMiddleware).toHaveBeenCalledTimes(1);
+		expect(mocks.writeAppTraefikConfig).not.toHaveBeenCalled();
+		const writtenConfig = mocks.writeMiddleware.mock.calls[0]?.[0] as {
 			http: { middlewares: Record<string, { basicAuth: { users: string[] } }> };
 		};
 		const createdEntry =
@@ -988,6 +1026,26 @@ describe("core service secrets encryption", () => {
 		expect(mocks.loadExistingMiddlewares).not.toHaveBeenCalled();
 		expect(mocks.writeMiddleware).not.toHaveBeenCalled();
 		expect(mocks.updateCalls).toEqual([]);
+
+		// Incoming unreadable ciphertext is rejected before DB update or Traefik writes
+		vi.clearAllMocks();
+		mocks.updateCalls = [];
+		mocks.findApplicationFirst.mockResolvedValue(baseApp);
+		mocks.findSecurityFirst.mockResolvedValue({
+			securityId: "sec-1",
+			username: "alice",
+			password: "stored-real-password",
+			applicationId: "app-1",
+		});
+		await expectRejectsPreconditionFailed(
+			updateSecurityById("sec-1", {
+				username: "bob",
+				password: UNREADABLE_CIPHERTEXT,
+			}),
+		);
+		expect(mocks.updateCalls).toEqual([]);
+		expect(mocks.loadExistingMiddlewares).not.toHaveBeenCalled();
+		expect(mocks.writeMiddleware).not.toHaveBeenCalled();
 	});
 
 	it("checks updateCertificate and updateRegistry secrets before writing rows or files", async () => {
@@ -1045,6 +1103,76 @@ describe("core service secrets encryption", () => {
 		).resolves.toBeDefined();
 		expect(mocks.updateCalls).toHaveLength(1);
 		expect(mocks.renameSync).toHaveBeenCalledTimes(1);
+
+		// updateCertificate treats both REDACTED_SECRET_VALUE and [REDACTED] as "keep stored key"
+		for (const placeholder of [REDACTED_SECRET_VALUE, "[REDACTED]"]) {
+			mocks.updateCalls = [];
+			mocks.writeFileSync.mockClear();
+			mocks.renameSync.mockClear();
+			mocks.findCertificateFirst.mockResolvedValue({
+				certificateId: "cert-1",
+				name: "cert",
+				certificateData: "OLD_CERT",
+				privateKey: "STORED_REAL_KEY",
+				certificatePath: "certificate-abc123",
+				organizationId: "org-1",
+				serverId: null,
+			});
+			mocks.updateReturning.mockImplementation((values) => [
+				{
+					certificateId: "cert-1",
+					name: "cert",
+					certificateData: values.certificateData ?? "OLD_CERT",
+					privateKey: "STORED_REAL_KEY",
+					certificatePath: "certificate-abc123",
+					organizationId: "org-1",
+					serverId: null,
+				},
+			]);
+
+			// Placeholder with certificateData keeps stored key out of update set and files
+			await expect(
+				updateCertificate("cert-1", {
+					certificateData: "NEW_CERT",
+					privateKey: placeholder,
+				}),
+			).resolves.toBeDefined();
+			expect(mocks.updateCalls).toHaveLength(1);
+			expect(mocks.updateCalls[0]?.values).toEqual({
+				certificateData: "NEW_CERT",
+			});
+			expect(mocks.updateCalls[0]?.values).not.toHaveProperty("privateKey");
+
+			// Placeholder alone is a no-op
+			mocks.updateCalls = [];
+			mocks.writeFileSync.mockClear();
+			mocks.renameSync.mockClear();
+			await expect(
+				updateCertificate("cert-1", { privateKey: placeholder }),
+			).resolves.toMatchObject({ privateKey: "STORED_REAL_KEY" });
+			expect(mocks.updateCalls).toEqual([]);
+			expect(mocks.writeFileSync).not.toHaveBeenCalled();
+			expect(mocks.renameSync).not.toHaveBeenCalled();
+
+			// Placeholder with certificateData on unreadable stored key fails closed before db.update
+			mocks.updateCalls = [];
+			mocks.findCertificateFirst.mockResolvedValue({
+				certificateId: "cert-1",
+				name: "cert",
+				certificateData: "OLD_CERT",
+				privateKey: UNREADABLE_CIPHERTEXT,
+				certificatePath: "certificate-abc123",
+				organizationId: "org-1",
+				serverId: null,
+			});
+			await expectRejectsPreconditionFailed(
+				updateCertificate("cert-1", {
+					certificateData: "NEW_CERT",
+					privateKey: placeholder,
+				}),
+			);
+			expect(mocks.updateCalls).toEqual([]);
+		}
 
 		// updateRegistry keeping an unreadable stored password fails BEFORE db.update or docker login
 		mocks.updateCalls = [];
