@@ -11,6 +11,7 @@ import {
 	createDefaultTraefikConfig,
 	encryptStoredDestinationSecrets,
 	encryptStoredNotificationSecrets,
+	encryptStoredServiceSecrets,
 	getFailedStartupSteps,
 	getMcpOAuthMetadata,
 	getMcpResourceMetadata,
@@ -478,6 +479,9 @@ const main = async () => {
 		);
 		await runStartupStep("encryptStoredNotificationSecrets", () =>
 			encryptStoredNotificationSecrets(),
+		);
+		await runStartupStep("encryptStoredServiceSecrets", () =>
+			encryptStoredServiceSecrets(),
 		);
 		await runStartupStep("encryptionCheck", () => runEncryptionCheck());
 		void runStartupStep("cleanupOldDokployImages", () =>

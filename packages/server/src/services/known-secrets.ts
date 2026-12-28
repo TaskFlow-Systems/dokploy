@@ -12,6 +12,7 @@ import {
 	redis,
 	registry,
 } from "@dokploy/server/db/schema";
+import { isEncrypted } from "@dokploy/server/lib/encryption";
 import { collectComposeSecretValues } from "@dokploy/server/utils/security/compose-secrets";
 import {
 	buildKnownSecretMatcher,
@@ -93,6 +94,9 @@ const loadKnownSecretValues = async () => {
 	};
 	const addPassword = (...passwords: (string | null | undefined)[]) => {
 		for (const password of passwords) {
+			if (!password || isEncrypted(password)) {
+				continue;
+			}
 			values.push(...collectSecretValue("PASSWORD", password));
 		}
 	};

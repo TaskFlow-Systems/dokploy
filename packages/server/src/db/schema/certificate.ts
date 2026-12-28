@@ -5,7 +5,7 @@ import { nanoid } from "nanoid";
 import { z } from "zod";
 import { organization } from "./account";
 import { server } from "./server";
-import { generateAppName } from "./utils";
+import { encryptedText, generateAppName, isNotEncryptedPrefix } from "./utils";
 
 export const certificates = pgTable("certificate", {
 	certificateId: text("certificateId")
@@ -14,7 +14,7 @@ export const certificates = pgTable("certificate", {
 		.$defaultFn(() => nanoid()),
 	name: text("name").notNull(),
 	certificateData: text("certificateData").notNull(),
-	privateKey: text("privateKey").notNull(),
+	privateKey: encryptedText("privateKey").notNull(),
 	certificatePath: text("certificatePath")
 		.notNull()
 		.$defaultFn(() => generateAppName("certificate"))
@@ -40,10 +40,15 @@ export const certificatesRelations = relations(certificates, ({ one }) => ({
 	}),
 }));
 
+const certificatePrivateKeySchema = z
+	.string()
+	.min(1)
+	.refine(isNotEncryptedPrefix, "Invalid certificate private key");
+
 export const apiCreateCertificate = createInsertSchema(certificates, {
 	name: z.string().min(1),
 	certificateData: z.string().min(1),
-	privateKey: z.string().min(1),
+	privateKey: certificatePrivateKeySchema,
 	autoRenew: z.boolean().nullable().optional(),
 	serverId: z.string().nullable().optional(),
 }).omit({ certificatePath: true });
@@ -56,7 +61,7 @@ export const apiUpdateCertificate = z.object({
 	certificateId: z.string().min(1),
 	name: z.string().min(1).optional(),
 	certificateData: z.string().min(1).optional(),
-	privateKey: z.string().min(1).optional(),
+	privateKey: certificatePrivateKeySchema.optional(),
 });
 
 export const apiDeleteCertificate = z.object({

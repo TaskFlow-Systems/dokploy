@@ -1,5 +1,10 @@
 import { db } from "@dokploy/server/db";
 import { type apiCreateSecurity, security } from "@dokploy/server/db/schema";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
+import {
+	isSecretPlaceholderValue,
+	secretUpdateValue,
+} from "@dokploy/server/utils/security/redaction";
 import {
 	createSecurityMiddleware,
 	removeSecurityMiddleware,
@@ -27,6 +32,12 @@ export const createSecurity = async (
 	data: z.infer<typeof apiCreateSecurity>,
 ) => {
 	try {
+		if (isSecretPlaceholderValue(data.password)) {
+			throw new TRPCError({
+				code: "BAD_REQUEST",
+				message: "Invalid basic auth password",
+			});
+		}
 		return await db.transaction(async (tx) => {
 			const application = await findApplicationById(data.applicationId);
 
@@ -48,6 +59,9 @@ export const createSecurity = async (
 			return true;
 		});
 	} catch (error) {
+		if (error instanceof TRPCError) {
+			throw error;
+		}
 		throw new TRPCError({
 			code: "BAD_REQUEST",
 			message:
@@ -77,6 +91,9 @@ export const deleteSecurityById = async (securityId: string) => {
 		await removeSecurityMiddleware(application, result);
 		return result;
 	} catch (error) {
+		if (error instanceof TRPCError) {
+			throw error;
+		}
 		const message =
 			error instanceof Error ? error.message : "Error removing this security";
 		throw new TRPCError({
@@ -98,13 +115,26 @@ export const updateSecurityById = async (
 				securityResponse.applicationId,
 			);
 
+			const { password: rawPassword, securityId: _securityId, ...rest } = data;
+			const password = secretUpdateValue(rawPassword);
+			if (password === undefined) {
+				assertDecrypted(securityResponse.password, "Basic auth password");
+			}
+			const updateData = Object.fromEntries(
+				Object.entries({
+					...rest,
+					...(password !== undefined && { password }),
+				}).filter(([, value]) => value !== undefined),
+			) as Partial<Security>;
+			if (Object.keys(updateData).length === 0) {
+				return securityResponse;
+			}
+
 			await removeSecurityMiddleware(application, securityResponse);
 
 			const response = await tx
 				.update(security)
-				.set({
-					...data,
-				})
+				.set(updateData)
 				.where(eq(security.securityId, securityId))
 				.returning()
 				.then((res) => res[0]);
@@ -121,6 +151,9 @@ export const updateSecurityById = async (
 			return response;
 		});
 	} catch (error) {
+		if (error instanceof TRPCError) {
+			throw error;
+		}
 		const message =
 			error instanceof Error ? error.message : "Error updating this security";
 		throw new TRPCError({

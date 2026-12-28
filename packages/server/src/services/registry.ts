@@ -1,5 +1,6 @@
 import { db } from "@dokploy/server/db";
 import { type apiCreateRegistry, registry } from "@dokploy/server/db/schema";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { ExecError } from "@dokploy/server/utils/process/ExecError";
 import {
 	execAsync,
@@ -33,6 +34,7 @@ export async function dockerLogin(
 	serverId?: string | null,
 	timeoutMs?: number,
 ): Promise<void> {
+	const resolvedPassword = assertDecrypted(password, "Registry password");
 	const args = [
 		"login",
 		registryUrl ?? "",
@@ -44,18 +46,18 @@ export async function dockerLogin(
 		if (serverId && serverId !== "none") {
 			const command = `docker login ${shEscape(registryUrl)} --username ${shEscape(username)} --password-stdin`;
 			await execAsyncRemote(serverId, command, undefined, {
-				input: password ?? "",
+				input: resolvedPassword ?? "",
 				...(timeoutMs !== undefined && { timeoutMs }),
 			});
 		} else {
 			await execFileAsync("docker", args, {
-				input: password ?? "",
+				input: resolvedPassword ?? "",
 				...(timeoutMs !== undefined && { timeoutMs }),
 			});
 		}
 	} catch (error) {
 		// Do not retain an execution error that may contain echoed credentials.
-		throw new Error(sanitizeRegistryError(error, password));
+		throw new Error(sanitizeRegistryError(error, resolvedPassword));
 	}
 }
 
@@ -103,19 +105,24 @@ export const loginDockerSourceRegistry = async (
 	) {
 		return;
 	}
+	const password = assertDecrypted(
+		application.password,
+		"Application registry password",
+	);
 	const timeoutMs = resolveLoginTimeoutMs(maxTimeoutMs);
 	try {
 		await dockerLogin(
 			application.registryUrl || "",
 			application.username,
-			application.password,
+			password,
 			serverId,
 			timeoutMs,
 		);
 	} catch (error) {
-		throw new Error(
-			formatBuildLoginError(error, application.password, timeoutMs),
-		);
+		if (error instanceof TRPCError) {
+			throw error;
+		}
+		throw new Error(formatBuildLoginError(error, password, timeoutMs));
 	}
 };
 
@@ -126,17 +133,21 @@ export const loginRegistryById = async (
 	maxTimeoutMs?: number,
 ): Promise<Registry> => {
 	const reg = await findRegistryByIdWithCredentials(registryId);
+	const password = assertDecrypted(reg.password, "Registry password");
 	const timeoutMs = resolveLoginTimeoutMs(maxTimeoutMs);
 	try {
 		await dockerLogin(
 			reg.registryUrl,
 			reg.username,
-			reg.password,
+			password,
 			serverId,
 			timeoutMs,
 		);
 	} catch (error) {
-		throw new Error(formatBuildLoginError(error, reg.password, timeoutMs));
+		if (error instanceof TRPCError) {
+			throw error;
+		}
+		throw new Error(formatBuildLoginError(error, password, timeoutMs));
 	}
 	return reg;
 };
@@ -232,6 +243,9 @@ export const createRegistry = async (
 				);
 			}
 		} catch (error) {
+			if (error instanceof TRPCError) {
+				throw error;
+			}
 			const sanitized = sanitizeRegistryError(error, input.password);
 			throw new TRPCError({ code: "BAD_REQUEST", message: sanitized });
 		}
@@ -276,8 +290,9 @@ export const updateRegistry = async (
 	try {
 		assertCloudRegistryServer(registryData.serverId);
 		const password = secretUpdateValue(registryData.password);
+		let current: Registry | undefined;
 		if (password === undefined) {
-			const current = await findRegistryById(registryId);
+			current = await findRegistryByIdWithCredentials(registryId);
 			assertStoredSecretTargetUnchanged("registry password", {
 				registryUrl: [
 					registryData.registryUrl ?? current.registryUrl,
@@ -285,6 +300,16 @@ export const updateRegistry = async (
 				],
 				username: [registryData.username ?? current.username, current.username],
 			});
+		}
+		const nextRegistryType = registryData.registryType ?? current?.registryType;
+		const willLogin =
+			(registryData.serverId && registryData.serverId !== "none") ||
+			nextRegistryType === "cloud";
+		if (willLogin || password !== undefined) {
+			assertDecrypted(
+				password !== undefined ? password : current?.password,
+				"Registry password",
+			);
 		}
 		const rows = await db
 			.update(registry)
@@ -309,11 +334,17 @@ export const updateRegistry = async (
 				);
 			}
 		} catch (execError) {
+			if (execError instanceof TRPCError) {
+				throw execError;
+			}
 			throw new Error(sanitizeRegistryError(execError, response?.password));
 		}
 
 		return response;
 	} catch (error) {
+		if (error instanceof TRPCError && error.code === "PRECONDITION_FAILED") {
+			throw error;
+		}
 		const message =
 			error instanceof TRPCError
 				? error.message

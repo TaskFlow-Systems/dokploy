@@ -65,6 +65,7 @@ import {
 	BUILD_TOKEN_REGEX,
 	encryptedText,
 	generateAppName,
+	isNotEncryptedPrefix,
 	isSafeBuildPath,
 	optionalShmSizeSchema,
 } from "./utils";
@@ -236,7 +237,7 @@ export const applications = pgTable("application", {
 	azureDevopsBuildPath: text("azureDevopsBuildPath").default("/"),
 	// Docker
 	username: text("username"),
-	password: text("password"),
+	password: encryptedText("password"),
 	dockerImage: text("dockerImage"),
 	registryUrl: text("registryUrl"),
 	// Git
@@ -422,7 +423,11 @@ const createSchema = createInsertSchema(applications, {
 	dockerImage: z.string().nullable().optional(),
 	username: z.string().nullable().optional(),
 	isPreviewDeploymentsActive: z.boolean().nullable().optional(),
-	password: z.string().nullable().optional(),
+	password: z
+		.string()
+		.refine(isNotEncryptedPrefix, "Invalid application registry password")
+		.nullable()
+		.optional(),
 	args: z.array(z.string()).nullable().optional(),
 	registryUrl: z.string().nullable().optional(),
 	customGitSSHKeyId: z.string().nullable().optional(),

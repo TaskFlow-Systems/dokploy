@@ -1,3 +1,4 @@
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { guardedFetch } from "@dokploy/server/services/logs-and-metrics/provider-fetch";
 import {
 	assertCloudHostResolvesPublic,
@@ -146,12 +147,13 @@ export async function selectAIProvider(config: {
 	apiKey: string;
 }): Promise<(modelId: string) => LanguageModel> {
 	const apiUrl = normalizeAIProviderApiUrl(config.apiUrl);
+	const apiKey = assertDecrypted(config.apiKey, "AI API key");
 	const providerName = getProviderName(apiUrl);
 
 	switch (providerName) {
 		case "openai":
 			return (await import("@ai-sdk/openai")).createOpenAI({
-				apiKey: config.apiKey,
+				apiKey,
 				baseURL: apiUrl,
 				fetch: aiProviderFetch,
 			});
@@ -166,26 +168,26 @@ export async function selectAIProvider(config: {
 					baseURL: apiUrl,
 					fetch: aiProviderFetch,
 					headers: {
-						"api-key": config.apiKey,
-						Authorization: `Bearer ${config.apiKey}`,
+						"api-key": apiKey,
+						Authorization: `Bearer ${apiKey}`,
 					},
 				});
 			}
 			return (await import("@ai-sdk/azure")).createAzure({
-				apiKey: config.apiKey,
+				apiKey,
 				baseURL: apiUrl,
 				fetch: aiProviderFetch,
 			});
 		case "anthropic":
 			return (await import("@ai-sdk/anthropic")).createAnthropic({
-				apiKey: config.apiKey,
+				apiKey,
 				baseURL: apiUrl,
 				fetch: aiProviderFetch,
 			});
 		case "cohere":
 			return (await import("@ai-sdk/cohere")).createCohere({
 				baseURL: apiUrl,
-				apiKey: config.apiKey,
+				apiKey,
 				fetch: aiProviderFetch,
 			});
 		case "perplexity":
@@ -195,7 +197,7 @@ export async function selectAIProvider(config: {
 					baseURL: apiUrl,
 					fetch: aiProviderFetch,
 					headers: {
-						Authorization: `Bearer ${config.apiKey}`,
+						Authorization: `Bearer ${apiKey}`,
 						"X-Pplx-Integration": "dokploy",
 					},
 				},
@@ -203,21 +205,19 @@ export async function selectAIProvider(config: {
 		case "mistral":
 			return (await import("@ai-sdk/mistral")).createMistral({
 				baseURL: apiUrl,
-				apiKey: config.apiKey,
+				apiKey,
 				fetch: aiProviderFetch,
 			});
 		case "ollama":
 			return (await import("ai-sdk-ollama")).createOllama({
 				baseURL: apiUrl,
 				fetch: aiProviderFetch,
-				headers: config.apiKey
-					? { Authorization: `Bearer ${config.apiKey}` }
-					: undefined,
+				headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
 			});
 		case "deepinfra":
 			return (await import("@ai-sdk/deepinfra")).createDeepInfra({
 				baseURL: apiUrl,
-				apiKey: config.apiKey,
+				apiKey,
 				fetch: aiProviderFetch,
 			});
 		case "gemini":
@@ -227,7 +227,7 @@ export async function selectAIProvider(config: {
 					baseURL: apiUrl,
 					fetch: aiProviderFetch,
 					headers: {
-						Authorization: `Bearer ${config.apiKey}`,
+						Authorization: `Bearer ${apiKey}`,
 					},
 				},
 			);
@@ -238,7 +238,7 @@ export async function selectAIProvider(config: {
 					baseURL: apiUrl,
 					fetch: aiProviderFetch,
 					headers: {
-						Authorization: `Bearer ${config.apiKey}`,
+						Authorization: `Bearer ${apiKey}`,
 					},
 				},
 			);
@@ -249,7 +249,7 @@ export async function selectAIProvider(config: {
 					baseURL: apiUrl,
 					fetch: aiProviderFetch,
 					headers: {
-						Authorization: `Bearer ${config.apiKey}`,
+						Authorization: `Bearer ${apiKey}`,
 					},
 				},
 			);
@@ -260,7 +260,7 @@ export async function selectAIProvider(config: {
 					baseURL: apiUrl,
 					fetch: aiProviderFetch,
 					headers: {
-						Authorization: `Bearer ${config.apiKey}`,
+						Authorization: `Bearer ${apiKey}`,
 					},
 				},
 			);
@@ -271,7 +271,7 @@ export async function selectAIProvider(config: {
 					baseURL: apiUrl,
 					fetch: aiProviderFetch,
 					headers: {
-						Authorization: `Bearer ${config.apiKey}`,
+						Authorization: `Bearer ${apiKey}`,
 					},
 				},
 			);
@@ -284,19 +284,20 @@ export const getProviderHeaders = (
 	apiUrl: string,
 	apiKey: string,
 ): Record<string, string> => {
+	const resolvedApiKey = assertDecrypted(apiKey, "AI API key");
 	switch (getProviderName(apiUrl)) {
 		case "anthropic":
 			return {
-				"x-api-key": apiKey,
+				"x-api-key": resolvedApiKey,
 				"anthropic-version": "2023-06-01",
 			};
 		case "mistral":
 			return {
-				Authorization: `Bearer ${apiKey}`,
+				Authorization: `Bearer ${resolvedApiKey}`,
 			};
 		default:
 			return {
-				Authorization: `Bearer ${apiKey}`,
+				Authorization: `Bearer ${resolvedApiKey}`,
 			};
 	}
 };

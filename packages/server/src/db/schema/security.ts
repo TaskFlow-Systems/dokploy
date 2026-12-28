@@ -4,6 +4,7 @@ import { createInsertSchema } from "drizzle-zod";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { applications } from "./application";
+import { encryptedText, isNotEncryptedPrefix } from "./utils";
 
 export const security = pgTable(
 	"security",
@@ -13,7 +14,7 @@ export const security = pgTable(
 			.primaryKey()
 			.$defaultFn(() => nanoid()),
 		username: text("username").notNull(),
-		password: text("password").notNull(),
+		password: encryptedText("password").notNull(),
 		createdAt: text("createdAt")
 			.notNull()
 			.$defaultFn(() => new Date().toISOString()),
@@ -35,7 +36,10 @@ export const securityRelations = relations(security, ({ one }) => ({
 const createSchema = createInsertSchema(security, {
 	securityId: z.string().min(1).optional(),
 	username: z.string().min(1),
-	password: z.string().min(1),
+	password: z
+		.string()
+		.min(1)
+		.refine(isNotEncryptedPrefix, "Invalid basic auth password"),
 });
 
 export const apiFindOneSecurity = z.object({

@@ -112,15 +112,18 @@ import { PgDialect } from "drizzle-orm/pg-core/dialect";
 import { WebServer } from "@/components/dashboard/settings/web-server";
 
 const EXPECTED_ENCRYPTED_COLUMNS = [
+	"ai.apiKey",
 	"apikey_secret.key",
 	"application.buildArgs",
 	"application.buildSecrets",
 	"application.env",
+	"application.password",
 	"application.previewBuildArgs",
 	"application.previewBuildSecrets",
 	"application.previewEnv",
 	"application.webhookSecret",
 	"azure_devops.personalAccessToken",
+	"certificate.privateKey",
 	"compose.env",
 	"compose.webhookSecret",
 	"custom.endpoint",
@@ -144,8 +147,10 @@ const EXPECTED_ENCRYPTED_COLUMNS = [
 	"pushover.apiToken",
 	"pushover.userKey",
 	"redis.env",
+	"registry.password",
 	"resend.apiKey",
 	"sandbox.envVars",
+	"security.password",
 	"slack.webhookUrl",
 	"ssh-key.privateKey",
 	"teams.webhookUrl",
@@ -216,13 +221,13 @@ const createMockDatabase = (
 };
 
 describe("getEncryptedColumns", () => {
-	it("discovers all 41 encryptedText columns across 29 tables in Drizzle schema", () => {
+	it("discovers all 46 encryptedText columns across 33 tables in Drizzle schema", () => {
 		const columns = getEncryptedColumns();
 		const fullNames = columns.map((c) => `${c.tableName}.${c.columnName}`);
 		const uniqueTables = new Set(columns.map((c) => c.tableName));
 
-		expect(columns).toHaveLength(41);
-		expect(uniqueTables.size).toBe(29);
+		expect(columns).toHaveLength(46);
+		expect(uniqueTables.size).toBe(33);
 		expect(fullNames).toEqual(EXPECTED_ENCRYPTED_COLUMNS);
 	});
 
@@ -308,7 +313,7 @@ describe("runEncryptionCheck", () => {
 			"SET LOCAL lock_timeout = '2s'",
 			"SET LOCAL statement_timeout = '5s'",
 		]);
-		expect(queries).toHaveLength(41);
+		expect(queries).toHaveLength(46);
 		for (const q of queries) {
 			expect(q.whereSql).toContain("LIKE $1");
 			expect(q.whereParams).toEqual(["enc:v1:%"]);
@@ -316,7 +321,7 @@ describe("runEncryptionCheck", () => {
 		}
 
 		expect(summary).toEqual({
-			checkedColumns: 41,
+			checkedColumns: 46,
 			unreadable: [
 				{ table: "application", column: "env", count: 2 },
 				{ table: "ssh-key", column: "privateKey", count: 1 },
@@ -348,12 +353,12 @@ describe("runEncryptionCheck", () => {
 
 		const summary = await runEncryptionCheck(dbMock);
 
-		expect(summary.checkedColumns).toBe(41);
+		expect(summary.checkedColumns).toBe(46);
 		expect(summary.unreadable).toEqual([]);
 		expect(summary.fallbackKeyCount).toBe(0);
 		expect(warnSpy).not.toHaveBeenCalled();
 		expect(logSpy).toHaveBeenCalledWith(
-			expect.stringContaining("Checked 41 encrypted columns"),
+			expect.stringContaining("Checked 46 encrypted columns"),
 		);
 	});
 

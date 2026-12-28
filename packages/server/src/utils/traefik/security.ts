@@ -1,3 +1,4 @@
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import type { Security } from "@dokploy/server/services/security";
 import * as bcrypt from "bcrypt";
 import type { ApplicationNested } from "../builders";
@@ -23,7 +24,8 @@ export const createSecurityMiddleware = async (
 ) => {
 	const { appName, serverId } = application;
 	const middlewareName = `auth-${appName}`;
-	const user = `${data.username}:${await bcrypt.hash(data.password, 10)}`;
+	const password = assertDecrypted(data.password, "Basic auth password");
+	const user = `${data.username}:${await bcrypt.hash(password, 10)}`;
 
 	await withTraefikConfigLock(appName, serverId, async () => {
 		// Always acquire app lock before middlewares lock to prevent deadlocks.

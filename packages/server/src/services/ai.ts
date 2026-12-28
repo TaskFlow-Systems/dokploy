@@ -1,6 +1,7 @@
 import { db } from "@dokploy/server/db";
 import { ai, organization } from "@dokploy/server/db/schema";
 import { aiCustomProviderSchema } from "@dokploy/server/db/schema/ai";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	assertAIProviderApiUrlAllowed,
 	selectAIProvider,
@@ -135,7 +136,7 @@ export const resolveAiApiKey = async (opts: {
 	assertStoredSecretTargetUnchanged("API key", {
 		apiUrl: [normalizeApiUrl(opts.apiUrl), normalizeApiUrl(stored.apiUrl)],
 	});
-	return stored.apiKey;
+	return assertDecrypted(stored.apiKey, "AI API key");
 };
 
 export const saveAiSettings = async (organizationId: string, settings: any) => {

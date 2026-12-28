@@ -6,6 +6,7 @@ import {
 	type apiCreateCertificate,
 	certificates,
 } from "@dokploy/server/db/schema";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { removeDirectoryIfExistsContent } from "@dokploy/server/utils/filesystem/directory";
 import { quoteShellArg } from "@dokploy/server/utils/filesystem/safe-path";
 import {
@@ -129,6 +130,10 @@ export const removeCertificateById = async (certificateId: string) => {
 };
 
 const createCertificateFiles = async (certificate: Certificate) => {
+	const privateKey = assertDecrypted(
+		certificate.privateKey,
+		"Certificate private key",
+	);
 	const certDir = resolveCertificateDir(certificate);
 	const crtPath = path.join(certDir, "chain.crt");
 	const keyPath = path.join(certDir, "privkey.key");
@@ -154,7 +159,7 @@ const createCertificateFiles = async (certificate: Certificate) => {
 		const command = [
 			`mkdir -p ${quoteShellArg(certDir)}`,
 			`printf %s ${quoteShellArg(certificateData)} | base64 -d > ${quoteShellArg(crtPath)}`,
-			buildSecretFileWriteCommand(keyPath, certificate.privateKey),
+			buildSecretFileWriteCommand(keyPath, privateKey),
 			`printf %s ${quoteShellArg(yamlConfig)} > ${quoteShellArg(configFile)}`,
 			getRemoteTraefikReloadCommand(DYNAMIC_TRAEFIK_PATH),
 		].join(" && ");
@@ -166,7 +171,7 @@ const createCertificateFiles = async (certificate: Certificate) => {
 		}
 
 		fs.writeFileSync(crtPath, certificate.certificateData);
-		writeSecretFileSync(keyPath, certificate.privateKey);
+		writeSecretFileSync(keyPath, privateKey);
 
 		fs.writeFileSync(configFile, yamlConfig);
 
@@ -182,6 +187,15 @@ export const updateCertificate = async (
 		privateKey?: string;
 	},
 ) => {
+	const current = await findCertificateById(certificateId);
+	if (updates.certificateData || updates.privateKey) {
+		assertDecrypted(
+			updates.privateKey !== undefined
+				? updates.privateKey
+				: current.privateKey,
+			"Certificate private key",
+		);
+	}
 	const updated = await db
 		.update(certificates)
 		.set({

@@ -1,5 +1,6 @@
 import { IS_CLOUD } from "@dokploy/server/constants";
 import {
+	aiApiKeySchema,
 	apiCreateAi,
 	apiSaveAiCustomProviders,
 	apiUpdateAi,
@@ -85,7 +86,7 @@ export const aiRouter = createTRPCRouter({
 		.input(
 			z.object({
 				apiUrl: z.string().min(1),
-				apiKey: z.string(),
+				apiKey: aiApiKeySchema,
 				aiId: z.string().optional(),
 			}),
 		)
@@ -378,6 +379,9 @@ ${logs}`,
 
 				return { analysis: result.text };
 			} catch (error) {
+				if (error instanceof TRPCError) {
+					throw error;
+				}
 				throw new TRPCError({
 					code: "BAD_REQUEST",
 					message:
@@ -392,7 +396,7 @@ ${logs}`,
 		.input(
 			z.object({
 				apiUrl: z.string().min(1),
-				apiKey: z.string(),
+				apiKey: aiApiKeySchema,
 				model: z.string().min(1),
 				aiId: z.string().optional(),
 			}),
@@ -416,6 +420,9 @@ ${logs}`,
 				}
 				return { success: true, message: "Connection successful" };
 			} catch (error) {
+				if (error instanceof TRPCError) {
+					throw error;
+				}
 				throw new TRPCError({
 					code: "BAD_REQUEST",
 					message:

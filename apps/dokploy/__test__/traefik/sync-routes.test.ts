@@ -939,6 +939,54 @@ describe("syncApplicationRoutes (I/O, locking, middlewares, remote servers)", ()
 		expect(logged).not.toContain("alice:");
 	});
 
+	it("returns error and writes no files when basic-auth password cannot be decrypted", async () => {
+		const unreadable = "enc:v1:dW5yZWFkYWJsZS1jaXBoZXJ0ZXh0LXRlc3Q=";
+		const domain = makeDomain({
+			host: "protected.example.com",
+			https: true,
+			certificateType: "letsencrypt",
+			uniqueConfigKey: 1,
+		});
+		mocks.findApplicationFirst.mockResolvedValue(
+			makeApp({
+				domains: [domain],
+				security: [
+					{
+						securityId: "sec-1",
+						username: "alice",
+						password: unreadable,
+						createdAt: "",
+						applicationId: "app-1",
+					},
+				],
+			}),
+		);
+
+		const result = await syncApplicationRoutes({
+			applicationId: "app-1",
+			appName: APP_NAME,
+			traefikServerId: null,
+			logServerId: null,
+			logPath: "/tmp/deploy.log",
+		});
+
+		expect(result.status).toBe("error");
+		expect(result.addedRouters).toEqual([]);
+		expect(result.addedMiddlewares).toEqual([]);
+		expect(result.warnings).toHaveLength(1);
+		expect(result.warnings[0]).toContain("not be decrypted");
+		expect(result.warnings[0]).toContain(
+			"BETTER_AUTH_SECRET or ENCRYPTION_KEY",
+		);
+		expect(result.warnings[0]).not.toContain(unreadable);
+		expect(fs.existsSync(path.join(dynamicPath, "middlewares.yml"))).toBe(
+			false,
+		);
+		expect(fs.existsSync(path.join(dynamicPath, `${APP_NAME}.yml`))).toBe(
+			false,
+		);
+	});
+
 	it("does not write the route when forward-auth cannot be restored", async () => {
 		const domain = makeDomain({
 			host: "protected.example.com",
