@@ -134,6 +134,12 @@ export const giteaRouter = createTRPCRouter({
 					(repo) => repo.id,
 				);
 			} catch (error) {
+				if (
+					error instanceof TRPCError &&
+					error.code === "PRECONDITION_FAILED"
+				) {
+					throw error;
+				}
 				console.error("Error fetching Gitea repositories:", error);
 				throw new TRPCError({
 					code: "BAD_REQUEST",
@@ -165,6 +171,12 @@ export const giteaRouter = createTRPCRouter({
 					repo: repositoryName,
 				});
 			} catch (error) {
+				if (
+					error instanceof TRPCError &&
+					error.code === "PRECONDITION_FAILED"
+				) {
+					throw error;
+				}
 				console.error("Error fetching Gitea branches:", error);
 				throw new TRPCError({
 					code: "BAD_REQUEST",
@@ -190,6 +202,12 @@ export const giteaRouter = createTRPCRouter({
 
 				return `Found ${result} repositories`;
 			} catch (error) {
+				if (
+					error instanceof TRPCError &&
+					error.code === "PRECONDITION_FAILED"
+				) {
+					throw error;
+				}
 				console.error("Gitea connection test error:", error);
 				throw new TRPCError({
 					code: "BAD_REQUEST",

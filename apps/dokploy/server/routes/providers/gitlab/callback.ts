@@ -1,12 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { findGitlabById, updateGitlab } from "@dokploy/server";
 import { validateRequest } from "@dokploy/server/lib/auth";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	canManageGitProviderOAuth,
 	verifyGitProviderOAuthState,
 } from "@dokploy/server/utils/providers/oauth-state";
 import { assertGitProviderBaseUrlAllowed } from "@dokploy/server/utils/providers/url";
 import { fetchWithPublicEgress } from "@dokploy/server/utils/url/network";
+import { TRPCError } from "@trpc/server";
 import { getQueryParam, redirect, sendJson } from "../../../http";
 
 export default async function handler(
@@ -94,6 +96,16 @@ export default async function handler(
 		return sendJson(res, 400, { error: "Invalid GitLab provider URL" });
 	}
 
+	let clientSecret: string | null;
+	try {
+		clientSecret = assertDecrypted(gitlab.secret, "GitLab application secret");
+	} catch (error) {
+		if (error instanceof TRPCError && error.code === "PRECONDITION_FAILED") {
+			return sendJson(res, 412, { error: error.message });
+		}
+		throw error;
+	}
+
 	const response = await fetchWithPublicEgress(
 		new URL("oauth/token", `${url}/`),
 		{
@@ -101,7 +113,7 @@ export default async function handler(
 			headers,
 			body: new URLSearchParams({
 				client_id: gitlab.applicationId as string,
-				client_secret: gitlab.secret as string,
+				client_secret: clientSecret as string,
 				code,
 				grant_type: "authorization_code",
 				redirect_uri: redirectUri,

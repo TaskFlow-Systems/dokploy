@@ -4,6 +4,7 @@ import type {
 	apiFindGithubBranches,
 	apiFindGithubComposeFiles,
 } from "@dokploy/server/db/schema";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { findGithubById, type Github } from "@dokploy/server/services/github";
 import type { InferResultType } from "@dokploy/server/types/with";
 import { createAppAuth } from "@octokit/auth-app";
@@ -89,11 +90,16 @@ export const authGithub = (githubProvider: Github): Octokit => {
 		});
 	}
 
+	const privateKey = assertDecrypted(
+		githubProvider.githubPrivateKey,
+		"GitHub private key",
+	);
+
 	const octokit: Octokit = new Octokit({
 		authStrategy: createAppAuth,
 		auth: {
 			appId: githubProvider?.githubAppId || 0,
-			privateKey: githubProvider?.githubPrivateKey || "",
+			privateKey: privateKey || "",
 			installationId: githubProvider?.githubInstallationId,
 		},
 		baseUrl: deriveGithubApiUrl(githubProvider?.githubUrl),
@@ -145,6 +151,9 @@ export const checkUserRepositoryPermissions = async (
 			permission: permission.permission,
 		};
 	} catch (error) {
+		if (error instanceof TRPCError && error.code === "PRECONDITION_FAILED") {
+			throw error;
+		}
 		// If user is not a collaborator, GitHub API returns 404
 		console.warn(
 			`User ${username} is not a collaborator of ${owner}/${repo}:`,
@@ -283,12 +292,16 @@ export const getGithubRepositories = async (githubId?: string) => {
 	}
 
 	const githubProvider = await findGithubById(githubId);
+	const privateKey = assertDecrypted(
+		githubProvider.githubPrivateKey,
+		"GitHub private key",
+	);
 
 	const octokit = new Octokit({
 		authStrategy: createAppAuth,
 		auth: {
 			appId: githubProvider.githubAppId,
-			privateKey: githubProvider.githubPrivateKey,
+			privateKey,
 			installationId: githubProvider.githubInstallationId,
 		},
 		baseUrl: deriveGithubApiUrl(githubProvider.githubUrl),
@@ -310,12 +323,16 @@ export const getGithubBranches = async (
 		return [];
 	}
 	const githubProvider = await findGithubById(input.githubId);
+	const privateKey = assertDecrypted(
+		githubProvider.githubPrivateKey,
+		"GitHub private key",
+	);
 
 	const octokit = new Octokit({
 		authStrategy: createAppAuth,
 		auth: {
 			appId: githubProvider.githubAppId,
-			privateKey: githubProvider.githubPrivateKey,
+			privateKey,
 			installationId: githubProvider.githubInstallationId,
 		},
 		baseUrl: deriveGithubApiUrl(githubProvider.githubUrl),

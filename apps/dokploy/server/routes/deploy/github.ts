@@ -12,6 +12,7 @@ import {
 	shouldDeploy,
 } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	getEffectiveDeploymentFreeze,
 	recordSkippedEffectiveDeploymentFreeze,
@@ -144,8 +145,22 @@ export default async function handler(
 		sendJson(res, 400, { message: "Github Webhook Secret not set" });
 		return;
 	}
+	let webhookSecret: string;
+	try {
+		webhookSecret = assertDecrypted(
+			githubResult.githubWebhookSecret,
+			"GitHub webhook secret",
+		);
+	} catch (error) {
+		if (error instanceof TRPCError && error.code === "PRECONDITION_FAILED") {
+			logWebhookError("Webhook secret could not be decrypted:", error);
+			sendJson(res, 412, { message: error.message });
+			return;
+		}
+		throw error;
+	}
 	const webhooks = new Webhooks({
-		secret: githubResult.githubWebhookSecret,
+		secret: webhookSecret,
 	});
 
 	const verified = await webhooks.verify(

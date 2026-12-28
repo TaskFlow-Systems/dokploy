@@ -2,12 +2,16 @@ import { db } from "@dokploy/server/db";
 import {
 	ai,
 	applications,
+	bitbucket,
 	certificates,
+	gitea,
+	github,
+	gitlab,
 	registry,
 	security,
 } from "@dokploy/server/db/schema";
 import { isEncrypted } from "@dokploy/server/lib/encryption";
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, isNotNull, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 
 const encryptedServiceSecretColumns: [PgTable, PgColumn, PgColumn][] = [
@@ -18,12 +22,43 @@ const encryptedServiceSecretColumns: [PgTable, PgColumn, PgColumn][] = [
 	[security, security.securityId, security.password],
 ];
 
+const encryptedGitProviderSecretColumns: [PgTable, PgColumn, PgColumn][] = [
+	[github, github.githubId, github.githubClientSecret],
+	[github, github.githubId, github.githubPrivateKey],
+	[github, github.githubId, github.githubWebhookSecret],
+	[gitlab, gitlab.gitlabId, gitlab.secret],
+	[gitlab, gitlab.gitlabId, gitlab.webhookSecret],
+	[gitlab, gitlab.gitlabId, gitlab.accessToken],
+	[gitlab, gitlab.gitlabId, gitlab.refreshToken],
+	[gitea, gitea.giteaId, gitea.clientSecret],
+	[gitea, gitea.giteaId, gitea.webhookSecret],
+	[gitea, gitea.giteaId, gitea.accessToken],
+	[gitea, gitea.giteaId, gitea.refreshToken],
+	[bitbucket, bitbucket.bitbucketId, bitbucket.appPassword],
+	[bitbucket, bitbucket.bitbucketId, bitbucket.apiToken],
+];
+
+// Drizzle's `.set()` keys off the TypeScript schema property name, not the
+// SQL column name (e.g. `webhookSecret` vs `webhook_secret`).
+const getTableColumnKey = (table: PgTable, column: PgColumn): string => {
+	const entry = Object.entries(getTableColumns(table)).find(
+		([, col]) => col === column || col.name === column.name,
+	);
+	if (!entry) {
+		throw new Error(`Column "${column.name}" not found in table definition`);
+	}
+	return entry[0];
+};
+
 // The columns read plain text through, so rows saved before they were
 // encrypted stay readable; this writes each of them once more, encrypted.
 // The compare-and-swap predicate avoids overwriting a concurrent update.
-export const encryptStoredServiceSecrets = async () => {
+const encryptStoredColumns = async (
+	entries: [PgTable, PgColumn, PgColumn][],
+) => {
 	let encrypted = 0;
-	for (const [table, id, column] of encryptedServiceSecretColumns) {
+	for (const [table, id, column] of entries) {
+		const columnKey = getTableColumnKey(table, column);
 		const rows = await db
 			.select({ id: sql<string>`${id}`, value: sql<string>`${column}` })
 			.from(table)
@@ -34,7 +69,7 @@ export const encryptStoredServiceSecrets = async () => {
 			}
 			const updated = await db
 				.update(table)
-				.set({ [column.name]: row.value } as never)
+				.set({ [columnKey]: row.value } as never)
 				.where(and(eq(id, row.id), sql`${column} = ${row.value}`))
 				.returning({ id });
 			if (updated.length > 0) {
@@ -44,3 +79,9 @@ export const encryptStoredServiceSecrets = async () => {
 	}
 	return encrypted;
 };
+
+export const encryptStoredServiceSecrets = () =>
+	encryptStoredColumns(encryptedServiceSecretColumns);
+
+export const encryptStoredGitProviderSecrets = () =>
+	encryptStoredColumns(encryptedGitProviderSecretColumns);

@@ -123,6 +123,8 @@ const EXPECTED_ENCRYPTED_COLUMNS = [
 	"application.previewEnv",
 	"application.webhookSecret",
 	"azure_devops.personalAccessToken",
+	"bitbucket.apiToken",
+	"bitbucket.appPassword",
 	"certificate.privateKey",
 	"compose.env",
 	"compose.webhookSecret",
@@ -133,6 +135,17 @@ const EXPECTED_ENCRYPTED_COLUMNS = [
 	"discord.webhookUrl",
 	"email.password",
 	"environment.env",
+	"gitea.access_token",
+	"gitea.client_secret",
+	"gitea.refresh_token",
+	"gitea.webhook_secret",
+	"github.githubClientSecret",
+	"github.githubPrivateKey",
+	"github.githubWebhookSecret",
+	"gitlab.access_token",
+	"gitlab.refresh_token",
+	"gitlab.secret",
+	"gitlab.webhook_secret",
 	"gotify.appToken",
 	"lark.webhookUrl",
 	"libsql.env",
@@ -221,13 +234,13 @@ const createMockDatabase = (
 };
 
 describe("getEncryptedColumns", () => {
-	it("discovers all 46 encryptedText columns across 33 tables in Drizzle schema", () => {
+	it("discovers all 59 encryptedText columns across 37 tables in Drizzle schema", () => {
 		const columns = getEncryptedColumns();
 		const fullNames = columns.map((c) => `${c.tableName}.${c.columnName}`);
 		const uniqueTables = new Set(columns.map((c) => c.tableName));
 
-		expect(columns).toHaveLength(46);
-		expect(uniqueTables.size).toBe(33);
+		expect(columns).toHaveLength(59);
+		expect(uniqueTables.size).toBe(37);
 		expect(fullNames).toEqual(EXPECTED_ENCRYPTED_COLUMNS);
 	});
 
@@ -313,7 +326,7 @@ describe("runEncryptionCheck", () => {
 			"SET LOCAL lock_timeout = '2s'",
 			"SET LOCAL statement_timeout = '5s'",
 		]);
-		expect(queries).toHaveLength(46);
+		expect(queries).toHaveLength(59);
 		for (const q of queries) {
 			expect(q.whereSql).toContain("LIKE $1");
 			expect(q.whereParams).toEqual(["enc:v1:%"]);
@@ -321,7 +334,7 @@ describe("runEncryptionCheck", () => {
 		}
 
 		expect(summary).toEqual({
-			checkedColumns: 46,
+			checkedColumns: 59,
 			unreadable: [
 				{ table: "application", column: "env", count: 2 },
 				{ table: "ssh-key", column: "privateKey", count: 1 },
@@ -353,12 +366,12 @@ describe("runEncryptionCheck", () => {
 
 		const summary = await runEncryptionCheck(dbMock);
 
-		expect(summary.checkedColumns).toBe(46);
+		expect(summary.checkedColumns).toBe(59);
 		expect(summary.unreadable).toEqual([]);
 		expect(summary.fallbackKeyCount).toBe(0);
 		expect(warnSpy).not.toHaveBeenCalled();
 		expect(logSpy).toHaveBeenCalledWith(
-			expect.stringContaining("Checked 46 encrypted columns"),
+			expect.stringContaining("Checked 59 encrypted columns"),
 		);
 	});
 

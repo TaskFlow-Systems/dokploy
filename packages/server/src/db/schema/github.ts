@@ -4,6 +4,7 @@ import { integer, pgTable, text } from "drizzle-orm/pg-core";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { gitProvider } from "./git-provider";
+import { encryptedText, isNotEncryptedPrefix } from "./utils";
 
 export const github = pgTable("github", {
 	githubId: text("githubId")
@@ -13,10 +14,10 @@ export const github = pgTable("github", {
 	githubAppName: text("githubAppName"),
 	githubAppId: integer("githubAppId"),
 	githubClientId: text("githubClientId"),
-	githubClientSecret: text("githubClientSecret"),
+	githubClientSecret: encryptedText("githubClientSecret"),
 	githubInstallationId: text("githubInstallationId"),
-	githubPrivateKey: text("githubPrivateKey"),
-	githubWebhookSecret: text("githubWebhookSecret"),
+	githubPrivateKey: encryptedText("githubPrivateKey"),
+	githubWebhookSecret: encryptedText("githubWebhookSecret"),
 	githubUrl: text("githubUrl").default("https://github.com").notNull(),
 	gitProviderId: text("gitProviderId")
 		.notNull()
@@ -30,14 +31,18 @@ export const githubProviderRelations = relations(github, ({ one }) => ({
 	}),
 }));
 
+const githubSecretSchema = z
+	.string()
+	.refine(isNotEncryptedPrefix, "Invalid GitHub secret");
+
 export const apiCreateGithub = z.object({
 	githubAppName: z.string().optional(),
 	githubAppId: z.number().optional(),
 	githubClientId: z.string().optional(),
-	githubClientSecret: z.string().optional(),
+	githubClientSecret: githubSecretSchema.optional(),
 	githubInstallationId: z.string().optional(),
-	githubPrivateKey: z.string().optional(),
-	githubWebhookSecret: z.string().nullable(),
+	githubPrivateKey: githubSecretSchema.optional(),
+	githubWebhookSecret: githubSecretSchema.nullable(),
 	githubUrl: z
 		.url()
 		.startsWith("https://", "Only https is supported for GitHub instances")

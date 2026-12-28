@@ -4,6 +4,7 @@ import type {
 	apiBitbucketTestConnection,
 	apiFindBitbucketBranches,
 } from "@dokploy/server/db/schema";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	type Bitbucket,
 	findBitbucketById,
@@ -43,9 +44,13 @@ export const getBitbucketCloneCredentials = (
 	}
 
 	if (bitbucketProvider.apiToken) {
+		const apiToken = assertDecrypted(
+			bitbucketProvider.apiToken,
+			"Bitbucket API token",
+		);
 		return {
 			username: "x-bitbucket-api-token-auth",
-			password: bitbucketProvider.apiToken,
+			password: apiToken,
 		};
 	}
 
@@ -55,9 +60,13 @@ export const getBitbucketCloneCredentials = (
 			"Username and app password are required when not using API token",
 		);
 	}
+	const appPassword = assertDecrypted(
+		bitbucketProvider.appPassword,
+		"Bitbucket app password",
+	);
 	return {
 		username: bitbucketProvider.bitbucketUsername,
-		password: bitbucketProvider.appPassword,
+		password: appPassword,
 	};
 };
 
@@ -72,9 +81,13 @@ export const getBitbucketHeaders = (bitbucketProvider: Bitbucket) => {
 				"Atlassian account email is required when using API token for API calls",
 			);
 		}
+		const apiToken = assertDecrypted(
+			bitbucketProvider.apiToken,
+			"Bitbucket API token",
+		);
 
 		return {
-			Authorization: `Basic ${Buffer.from(`${bitbucketProvider.bitbucketEmail}:${bitbucketProvider.apiToken}`).toString("base64")}`,
+			Authorization: `Basic ${Buffer.from(`${bitbucketProvider.bitbucketEmail}:${apiToken}`).toString("base64")}`,
 		};
 	}
 
@@ -84,8 +97,12 @@ export const getBitbucketHeaders = (bitbucketProvider: Bitbucket) => {
 			"Username and app password are required when not using API token",
 		);
 	}
+	const appPassword = assertDecrypted(
+		bitbucketProvider.appPassword,
+		"Bitbucket app password",
+	);
 	return {
-		Authorization: `Basic ${Buffer.from(`${bitbucketProvider.bitbucketUsername}:${bitbucketProvider.appPassword}`).toString("base64")}`,
+		Authorization: `Basic ${Buffer.from(`${bitbucketProvider.bitbucketUsername}:${appPassword}`).toString("base64")}`,
 	};
 };
 

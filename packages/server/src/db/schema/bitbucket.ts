@@ -4,6 +4,7 @@ import { createInsertSchema } from "drizzle-zod";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { gitProvider } from "./git-provider";
+import { encryptedText, isNotEncryptedPrefix } from "./utils";
 
 export const bitbucket = pgTable("bitbucket", {
 	bitbucketId: text("bitbucketId")
@@ -12,8 +13,8 @@ export const bitbucket = pgTable("bitbucket", {
 		.$defaultFn(() => nanoid()),
 	bitbucketUsername: text("bitbucketUsername"),
 	bitbucketEmail: text("bitbucketEmail"),
-	appPassword: text("appPassword"),
-	apiToken: text("apiToken"),
+	appPassword: encryptedText("appPassword"),
+	apiToken: encryptedText("apiToken"),
 	bitbucketWorkspaceName: text("bitbucketWorkspaceName"),
 	gitProviderId: text("gitProviderId")
 		.notNull()
@@ -27,13 +28,20 @@ export const bitbucketProviderRelations = relations(bitbucket, ({ one }) => ({
 	}),
 }));
 
-const createSchema = createInsertSchema(bitbucket);
+const bitbucketSecretSchema = z
+	.string()
+	.refine(isNotEncryptedPrefix, "Invalid Bitbucket secret");
+
+const createSchema = createInsertSchema(bitbucket, {
+	appPassword: bitbucketSecretSchema.nullable().optional(),
+	apiToken: bitbucketSecretSchema.nullable().optional(),
+});
 
 export const apiCreateBitbucket = createSchema.extend({
 	bitbucketUsername: z.string().optional(),
 	bitbucketEmail: z.string().email().optional(),
-	appPassword: z.string().optional(),
-	apiToken: z.string().optional(),
+	appPassword: bitbucketSecretSchema.optional(),
+	apiToken: bitbucketSecretSchema.optional(),
 	bitbucketWorkspaceName: z.string().optional(),
 	gitProviderId: z.string().optional(),
 	authId: z.string().min(1),
@@ -52,8 +60,8 @@ export const apiBitbucketTestConnection = createSchema
 		bitbucketUsername: z.string().optional(),
 		bitbucketEmail: z.string().email().optional(),
 		workspaceName: z.string().optional(),
-		apiToken: z.string().optional(),
-		appPassword: z.string().optional(),
+		apiToken: bitbucketSecretSchema.optional(),
+		appPassword: bitbucketSecretSchema.optional(),
 	})
 	.pick({
 		bitbucketId: true,
@@ -75,8 +83,8 @@ export const apiUpdateBitbucket = createSchema.extend({
 	name: z.string().min(1),
 	bitbucketUsername: z.string().optional(),
 	bitbucketEmail: z.string().email().optional(),
-	appPassword: z.string().optional(),
-	apiToken: z.string().optional(),
+	appPassword: bitbucketSecretSchema.optional(),
+	apiToken: bitbucketSecretSchema.optional(),
 	bitbucketWorkspaceName: z.string().optional(),
 	organizationId: z.string().optional(),
 });

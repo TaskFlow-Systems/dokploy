@@ -4,6 +4,7 @@ import { createInsertSchema } from "drizzle-zod";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { gitProvider } from "./git-provider";
+import { encryptedText, isNotEncryptedPrefix } from "./utils";
 
 export const gitea = pgTable("gitea", {
 	giteaId: text("giteaId")
@@ -14,14 +15,14 @@ export const gitea = pgTable("gitea", {
 	giteaInternalUrl: text("giteaInternalUrl"),
 	redirectUri: text("redirect_uri"),
 	clientId: text("client_id"),
-	clientSecret: text("client_secret"),
-	webhookSecret: text("webhook_secret"),
+	clientSecret: encryptedText("client_secret"),
+	webhookSecret: encryptedText("webhook_secret"),
 	organizationName: text("organization_name"),
 	gitProviderId: text("gitProviderId")
 		.notNull()
 		.references(() => gitProvider.gitProviderId, { onDelete: "cascade" }),
-	accessToken: text("access_token"),
-	refreshToken: text("refresh_token"),
+	accessToken: encryptedText("access_token"),
+	refreshToken: encryptedText("refresh_token"),
 	expiresAt: integer("expires_at"),
 	scopes: text("scopes").default("repo,repo:status,read:user,read:org"),
 	// legacy-v032-drop-in-pr2c
@@ -35,20 +36,29 @@ export const giteaProviderRelations = relations(gitea, ({ one }) => ({
 	}),
 }));
 
-const createSchema = createInsertSchema(gitea);
+const giteaSecretSchema = z
+	.string()
+	.refine(isNotEncryptedPrefix, "Invalid Gitea secret");
+
+const createSchema = createInsertSchema(gitea, {
+	clientSecret: giteaSecretSchema.nullable().optional(),
+	webhookSecret: giteaSecretSchema.nullable().optional(),
+	accessToken: giteaSecretSchema.nullable().optional(),
+	refreshToken: giteaSecretSchema.nullable().optional(),
+});
 
 export const apiCreateGitea = createSchema.extend({
 	clientId: z.string().optional(),
-	clientSecret: z.string().optional(),
-	webhookSecret: z.string().optional(),
+	clientSecret: giteaSecretSchema.optional(),
+	webhookSecret: giteaSecretSchema.optional(),
 	gitProviderId: z.string().optional(),
 	redirectUri: z.string().optional(),
 	name: z.string().min(1),
 	giteaUrl: z.string().min(1),
 	giteaInternalUrl: z.string().optional().nullable(),
 	giteaUsername: z.string().optional(),
-	accessToken: z.string().optional(),
-	refreshToken: z.string().optional(),
+	accessToken: giteaSecretSchema.optional(),
+	refreshToken: giteaSecretSchema.optional(),
 	expiresAt: z.number().optional(),
 	organizationName: z.string().optional(),
 	scopes: z.string().optional(),
@@ -76,16 +86,16 @@ export const apiFindGiteaBranches = z.object({
 
 export const apiUpdateGitea = createSchema.extend({
 	clientId: z.string().optional(),
-	clientSecret: z.string().optional(),
-	webhookSecret: z.string().optional(),
+	clientSecret: giteaSecretSchema.optional(),
+	webhookSecret: giteaSecretSchema.optional(),
 	redirectUri: z.string().optional(),
 	name: z.string().min(1),
 	giteaId: z.string().min(1),
 	giteaUrl: z.string().min(1),
 	giteaInternalUrl: z.string().optional().nullable(),
 	giteaUsername: z.string().optional(),
-	accessToken: z.string().optional(),
-	refreshToken: z.string().optional(),
+	accessToken: giteaSecretSchema.optional(),
+	refreshToken: giteaSecretSchema.optional(),
 	expiresAt: z.number().optional(),
 	organizationName: z.string().optional(),
 	scopes: z.string().optional(),

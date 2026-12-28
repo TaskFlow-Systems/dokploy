@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { paths } from "@dokploy/server/constants";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
 	findGiteaById,
 	type Gitea,
@@ -64,7 +65,10 @@ export const refreshGiteaToken = async (giteaProviderId: string) => {
 		!giteaProvider?.clientSecret ||
 		!giteaProvider?.refreshToken
 	) {
-		return giteaProvider?.accessToken || null;
+		return assertDecrypted(
+			giteaProvider?.accessToken || null,
+			"Gitea access token",
+		);
 	}
 
 	// Check if token is still valid (add some buffer time, e.g., 5 minutes)
@@ -77,19 +81,27 @@ export const refreshGiteaToken = async (giteaProviderId: string) => {
 		giteaProvider.accessToken
 	) {
 		// Token is still valid, no need to refresh
-		return giteaProvider.accessToken;
+		return assertDecrypted(giteaProvider.accessToken, "Gitea access token");
 	}
 
 	// Token is expired or about to expire, refresh it
 	// Use internal URL when Gitea is on same instance as Dokploy
+	const refreshToken = assertDecrypted(
+		giteaProvider.refreshToken,
+		"Gitea refresh token",
+	);
+	const clientSecret = assertDecrypted(
+		giteaProvider.clientSecret,
+		"Gitea client secret",
+	);
 	const baseUrl = await getGiteaProviderBaseUrl(giteaProvider);
 
 	try {
 		const params = new URLSearchParams({
 			grant_type: "refresh_token",
-			refresh_token: giteaProvider.refreshToken,
+			refresh_token: refreshToken,
 			client_id: giteaProvider.clientId,
-			client_secret: giteaProvider.clientSecret,
+			client_secret: clientSecret,
 		});
 
 		const response = await fetchWithPublicEgress(
@@ -106,14 +118,20 @@ export const refreshGiteaToken = async (giteaProviderId: string) => {
 		);
 
 		if (!response.ok) {
-			return giteaProvider?.accessToken || null;
+			return assertDecrypted(
+				giteaProvider?.accessToken || null,
+				"Gitea access token",
+			);
 		}
 
 		const data = await response.json();
 		const { access_token, refresh_token, expires_in } = data;
 
 		if (!access_token) {
-			return giteaProvider?.accessToken || null;
+			return assertDecrypted(
+				giteaProvider?.accessToken || null,
+				"Gitea access token",
+			);
 		}
 
 		const expiresAt = Date.now() + (expires_in || 3600) * 1000;
@@ -121,15 +139,21 @@ export const refreshGiteaToken = async (giteaProviderId: string) => {
 
 		await updateGitea(giteaProviderId, {
 			accessToken: access_token,
-			refreshToken: refresh_token || giteaProvider.refreshToken,
+			refreshToken: refresh_token || refreshToken,
 			expiresAt: expiresAtSeconds,
 		});
 
 		return access_token;
 	} catch (error) {
+		if (error instanceof TRPCError && error.code === "PRECONDITION_FAILED") {
+			throw error;
+		}
 		console.error("Error refreshing Gitea token:", error);
 		const giteaProvider = await findGiteaById(giteaProviderId);
-		return giteaProvider?.accessToken || null;
+		return assertDecrypted(
+			giteaProvider?.accessToken || null,
+			"Gitea access token",
+		);
 	}
 };
 
@@ -213,13 +237,17 @@ export const cloneGiteaRepository = async ({
 	command += buildProviderEchoCommand(
 		`Cloning Repo ${repoClone} to ${outputPath}: ✅`,
 	);
+	const accessToken = assertDecrypted(
+		giteaProvider.accessToken,
+		"Gitea access token",
+	);
 	command += `${buildGitCloneCommand({
 		branch: giteaBranch!,
 		checkoutRevision,
 		cloneUrl,
 		credentials: {
 			username: "oauth2",
-			password: giteaProvider.accessToken ?? "",
+			password: accessToken ?? "",
 		},
 		enableSubmodules,
 		outputPath,
@@ -250,7 +278,11 @@ export const testGiteaConnection = async (input: { giteaId: string }) => {
 		await refreshGiteaToken(giteaId);
 
 		const provider = await findGiteaById(giteaId);
-		if (!provider?.accessToken) {
+		const accessToken = assertDecrypted(
+			provider?.accessToken,
+			"Gitea access token",
+		);
+		if (!accessToken) {
 			throw new TRPCError({
 				code: "UNAUTHORIZED",
 				message: "No access token available. Please authorize with Gitea.",
@@ -270,7 +302,7 @@ export const testGiteaConnection = async (input: { giteaId: string }) => {
 				{
 					headers: {
 						Accept: "application/json",
-						Authorization: `token ${provider.accessToken}`,
+						Authorization: `token ${accessToken}`,
 					},
 				},
 				{ fieldName: "Gitea provider URL" },
@@ -310,6 +342,10 @@ export const getGiteaRepositories = async (giteaId?: string) => {
 
 	await refreshGiteaToken(giteaId);
 	const giteaProvider = await findGiteaById(giteaId);
+	const accessToken = assertDecrypted(
+		giteaProvider.accessToken,
+		"Gitea access token",
+	);
 
 	const baseUrl = await getGiteaProviderBaseUrl(giteaProvider);
 
@@ -324,7 +360,7 @@ export const getGiteaRepositories = async (giteaId?: string) => {
 			{
 				headers: {
 					Accept: "application/json",
-					Authorization: `token ${giteaProvider.accessToken}`,
+					Authorization: `token ${accessToken}`,
 				},
 			},
 			{ fieldName: "Gitea provider URL" },
@@ -376,6 +412,10 @@ export const getGiteaBranches = async (input: {
 	await refreshGiteaToken(input.giteaId);
 
 	const giteaProvider = await findGiteaById(input.giteaId);
+	const accessToken = assertDecrypted(
+		giteaProvider.accessToken,
+		"Gitea access token",
+	);
 	assertGiteaRepositoryScope(giteaProvider, input.owner);
 
 	const baseUrl = await getGiteaProviderBaseUrl(giteaProvider);
@@ -394,7 +434,7 @@ export const getGiteaBranches = async (input: {
 			{
 				headers: {
 					Accept: "application/json",
-					Authorization: `token ${giteaProvider.accessToken}`,
+					Authorization: `token ${accessToken}`,
 				},
 			},
 			{ fieldName: "Gitea provider URL" },

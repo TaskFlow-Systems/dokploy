@@ -3,6 +3,7 @@ import {
 	type ExcludedRepository,
 	gitProvider,
 } from "@dokploy/server/db/schema";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { findBitbucketById } from "@dokploy/server/services/bitbucket";
 import { findGiteaById } from "@dokploy/server/services/gitea";
 import { findGithubById } from "@dokploy/server/services/github";
@@ -80,6 +81,9 @@ const assertNotExcluded = async (
 	try {
 		ids = await resolveIds();
 	} catch (error) {
+		if (error instanceof TRPCError && error.code === "PRECONDITION_FAILED") {
+			throw error;
+		}
 		throw new RepositoryLookupError(error);
 	}
 	assertIds(ids);
@@ -124,9 +128,13 @@ export const assertGitlabRepositoryAllowed = async (
 			const baseUrl = (
 				refreshed.gitlabInternalUrl || refreshed.gitlabUrl
 			).replace(/\/+$/, "");
+			const accessToken = assertDecrypted(
+				refreshed.accessToken,
+				"GitLab access token",
+			);
 			const data = await fetchRepositoryJson(
 				`${baseUrl}/api/v4/projects/${encodeURIComponent(pathNamespace)}`,
-				{ Authorization: `Bearer ${refreshed.accessToken}` },
+				{ Authorization: `Bearer ${accessToken}` },
 			);
 			return [data.id];
 		},
@@ -147,11 +155,15 @@ export const assertGiteaRepositoryAllowed = async (
 			/\/+$/,
 			"",
 		);
+		const accessToken = assertDecrypted(
+			refreshed.accessToken,
+			"Gitea access token",
+		);
 		const data = await fetchRepositoryJson(
 			`${baseUrl}/api/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
 			{
 				Accept: "application/json",
-				Authorization: `token ${refreshed.accessToken}`,
+				Authorization: `token ${accessToken}`,
 			},
 		);
 		return [data.id];
