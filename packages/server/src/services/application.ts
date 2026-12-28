@@ -172,6 +172,12 @@ export const updateApplication = async (
 	applicationData: Partial<Application>,
 ) => {
 	const { appName, ...rest } = applicationData;
+	const hasValues = Object.values(rest).some((value) => value !== undefined);
+	if (!hasValues) {
+		return db.query.applications.findFirst({
+			where: eq(applications.applicationId, applicationId),
+		});
+	}
 	const application = await db
 		.update(applications)
 		.set({

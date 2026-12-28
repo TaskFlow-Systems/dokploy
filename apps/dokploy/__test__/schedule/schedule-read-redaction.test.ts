@@ -87,9 +87,13 @@ const remoteServer = {
 	name: "remote",
 	organizationId: "org-1",
 	command: "echo server-command-secret",
-	metricsConfig: {
-		server: { token: "metrics-token", port: 4500 },
-		containers: { refreshRate: 60 },
+	agentConfig: {
+		url: "https://agent.example.com",
+		token: "agent-token",
+		interval: 60,
+		headers: "",
+		retentionDays: 30,
+		thresholds: { cpu: 0, memory: 0 },
 	},
 };
 
@@ -103,7 +107,7 @@ const expectNoSecrets = (value: unknown) => {
 		"environment-secret",
 		"project-secret",
 		"server-command-secret",
-		"metrics-token",
+		"agent-token",
 	]) {
 		expect(serialized).not.toContain(secret);
 	}
@@ -184,7 +188,7 @@ describe("schedule read redaction", () => {
 		expect(schedule.server).toMatchObject({
 			name: "remote",
 			command: REDACTED_SECRET_VALUE,
-			metricsConfig: { server: { token: REDACTED_SECRET_VALUE } },
+			agentConfig: { token: REDACTED_SECRET_VALUE },
 			organization: { id: "org-1" },
 		});
 		expectNoSecrets(schedule);
@@ -216,7 +220,7 @@ describe("schedule read redaction", () => {
 			server: {
 				name: "remote",
 				command: REDACTED_SECRET_VALUE,
-				metricsConfig: { server: { token: REDACTED_SECRET_VALUE, port: 4500 } },
+				agentConfig: { token: REDACTED_SECRET_VALUE, interval: 60 },
 			},
 		});
 		expectNoSecrets(schedules);

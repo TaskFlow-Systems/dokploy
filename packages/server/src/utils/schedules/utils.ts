@@ -22,6 +22,7 @@ import { getComposeContainer, getServiceContainer } from "../docker/utils";
 import { quoteShellArg } from "../filesystem/safe-path";
 import { execAsyncRemote } from "../process/execAsync";
 import { spawnAsync } from "../process/spawnAsync";
+import { redactSensitiveText } from "../security/redaction";
 import { runBestEffort } from "../servers/best-effort";
 import { quoteShellArgs } from "../shell";
 import { buildServerScheduleCommand } from "./run-process";
@@ -62,6 +63,12 @@ export const removeScheduleJobsByOwner = async (owner: {
 	applicationId?: string;
 	composeId?: string;
 	serverId?: string;
+	postgresId?: string;
+	mysqlId?: string;
+	mariadbId?: string;
+	mongoId?: string;
+	redisId?: string;
+	libsqlId?: string;
 }) => {
 	const ownedSchedules = await findSchedulesByOwner(owner);
 	for (const ownedSchedule of ownedSchedules) {
@@ -127,7 +134,9 @@ export const runCommand = async (scheduleId: string) => {
 					: scheduleType === "compose"
 						? `service '${serviceName}' of compose '${compose?.name}'`
 						: `application '${application?.appName}'`;
-				const message = `Container not found for ${target}, make sure the service is running`;
+				const message = redactSensitiveText(
+					`Container not found for ${target}, make sure the service is running`,
+				);
 				if (serverId) {
 					await execAsyncRemote(
 						serverId,
@@ -144,31 +153,78 @@ export const runCommand = async (scheduleId: string) => {
 			}
 
 			if (serverId) {
+				const dockerExecCommand = quoteShellArgs([
+					"docker",
+					"exec",
+					containerId,
+					shellType,
+					"-c",
+					command,
+				]);
+				const quotedLogPath = quoteShellArg(deployment.logPath);
+				const header = redactSensitiveText(
+					`Running schedule command for ${scheduleType} container ${containerId}`,
+				);
 				try {
-					const dockerExecCommand = quoteShellArgs([
-						"docker",
-						"exec",
-						containerId,
-						shellType,
-						"-c",
-						command,
-					]);
-					const quotedLogPath = quoteShellArg(deployment.logPath);
-					await execAsyncRemote(
+					const result = await execAsyncRemote(
 						serverId,
 						`
 					set -e
-					echo ${quoteShellArg(
-						`Running schedule command for ${scheduleType} container ${containerId}`,
-					)} >> ${quotedLogPath};
-					${dockerExecCommand} >> ${quotedLogPath} 2>> ${quotedLogPath} || { 
-						echo "❌ Command failed" >> ${quotedLogPath};
-						exit 1;
-					}
-					echo "✅ Command executed successfully" >> ${quotedLogPath};
+					echo ${quoteShellArg(header)} >> ${quotedLogPath};
+					${dockerExecCommand} 2>&1;
 					`,
 					);
+					const rawOutput = [result?.stdout, result?.stderr]
+						.filter(Boolean)
+						.join("\n");
+					const redactedOutput = redactSensitiveText(rawOutput);
+					const outputWithNewline = redactedOutput
+						? redactedOutput.endsWith("\n")
+							? redactedOutput
+							: `${redactedOutput}\n`
+						: "";
+					const statusLines = `${outputWithNewline}✅ Command executed successfully\n`;
+					await execAsyncRemote(
+						serverId,
+						`cat >> ${quotedLogPath}`,
+						undefined,
+						{ input: statusLines },
+					);
 				} catch (error) {
+					const rawOutput =
+						error && typeof error === "object"
+							? [
+									"stdout" in error && typeof error.stdout === "string"
+										? error.stdout
+										: "",
+									"stderr" in error && typeof error.stderr === "string"
+										? error.stderr
+										: "",
+								]
+									.filter(Boolean)
+									.join("\n")
+							: "";
+					const errorMessage = redactSensitiveText(
+						rawOutput ||
+							(error instanceof Error ? error.message : "Unknown error"),
+					);
+					const errorWithNewline = errorMessage
+						? errorMessage.endsWith("\n")
+							? errorMessage
+							: `${errorMessage}\n`
+						: "";
+					const failureLines = `${errorWithNewline}❌ Command failed\n`;
+					await execAsyncRemote(
+						serverId,
+						`cat >> ${quotedLogPath}`,
+						undefined,
+						{ input: failureLines },
+					).catch((logError) => {
+						console.error(
+							`Failed to write schedule failure log for ${deployment.deploymentId}:`,
+							logError,
+						);
+					});
 					await updateDeploymentStatus(deployment.deploymentId, "error");
 					throw error;
 				}
@@ -187,14 +243,14 @@ export const runCommand = async (scheduleId: string) => {
 						return { ...deployment, status: "error" as const };
 					}
 					writeStream.write(
-						`docker exec ${containerId} ${shellType} -c ${command}\n`,
+						`docker exec ${containerId} ${shellType} -c ${redactSensitiveText(command)}\n`,
 					);
 					await spawnAsync(
 						"docker",
 						["exec", containerId, shellType, "-c", command],
 						(data) => {
 							if (writeStream.writable) {
-								writeStream.write(data);
+								writeStream.write(redactSensitiveText(data));
 							}
 						},
 					);
@@ -204,7 +260,9 @@ export const runCommand = async (scheduleId: string) => {
 				} catch (error) {
 					writeStream.write("❌ Command failed\n");
 					writeStream.write(
-						error instanceof Error ? error.message : "Unknown error",
+						redactSensitiveText(
+							error instanceof Error ? error.message : "Unknown error",
+						),
 					);
 					writeStream.end();
 					throw error;

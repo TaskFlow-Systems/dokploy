@@ -9,13 +9,11 @@ import {
 	findComposeById,
 	findComposeDeploymentOperation,
 	findDeploymentById,
-	findDeploymentOwnerById,
 	findLastDeploymentsByEnvironment,
 	findPreviewDeploymentById,
 	findScheduleById,
 	findVolumeBackupById,
 	getAccessibleServerIds,
-	getScheduleServerId,
 	getScheduleServiceId,
 	IS_CLOUD,
 	markDeploymentOperationDispatched,
@@ -186,12 +184,7 @@ const assertScheduleRunCancelAccess = async (
 		return;
 	}
 
-	const serviceId =
-		schedule.scheduleType === "application"
-			? schedule.applicationId
-			: schedule.scheduleType === "compose"
-				? schedule.composeId
-				: null;
+	const serviceId = getScheduleServiceId(schedule);
 	if (serviceId) {
 		await checkServicePermissionAndAccess(ctx, serviceId, {
 			deployment: ["cancel"],
@@ -235,6 +228,18 @@ const getScheduleRunServerId = (schedule: ScheduleRunOwner) => {
 			return schedule.application?.serverId;
 		case "compose":
 			return schedule.compose?.serverId;
+		case "postgres":
+			return schedule.postgres?.serverId;
+		case "mysql":
+			return schedule.mysql?.serverId;
+		case "mariadb":
+			return schedule.mariadb?.serverId;
+		case "mongo":
+			return schedule.mongo?.serverId;
+		case "redis":
+			return schedule.redis?.serverId;
+		case "libsql":
+			return schedule.libsql?.serverId;
 		case "server":
 			return schedule.serverId;
 		case "dokploy-server":
@@ -454,6 +459,9 @@ export const deploymentRouter = createTRPCRouter({
 				ctx.user.role !== "owner" && ctx.user.role !== "admin"
 					? (await findMemberByUserId(ctx.user.id, orgId)).accessedServices
 					: null;
+			if (accessedServices !== null && accessedServices.length === 0) {
+				return [];
+			}
 			return findLastDeploymentsByEnvironment(
 				orgId,
 				input.environmentId,

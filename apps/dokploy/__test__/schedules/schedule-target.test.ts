@@ -4,6 +4,10 @@ const state = vi.hoisted(() => ({
 	schedule: {} as Record<string, unknown>,
 	isCloud: false,
 	removeJob: vi.fn(),
+	removeSignedJob: vi.fn(),
+	signScheduledQueueJob: vi.fn(() =>
+		Promise.resolve({ signed: "removal-job" }),
+	),
 	checkedServices: [] as string[],
 	created: [] as Record<string, unknown>[],
 	updated: [] as Record<string, unknown>[],
@@ -52,8 +56,12 @@ vi.mock("@/server/api/utils/audit", () => ({ audit: vi.fn() }));
 vi.mock("@/server/api/utils/plan-limits", () => ({
 	assertScheduledJobLimit: vi.fn(),
 }));
+vi.mock("@dokploy/server/utils/schedules/signed-job", () => ({
+	signScheduledQueueJob: state.signScheduledQueueJob,
+}));
 vi.mock("@/server/utils/backup", () => ({
 	removeJob: state.removeJob,
+	removeSignedJob: state.removeSignedJob,
 	schedule: vi.fn(),
 	updateJob: vi.fn(),
 }));
@@ -62,8 +70,21 @@ const { scheduleRouter } = await import("@/server/api/routers/schedule");
 
 const caller = scheduleRouter.createCaller({
 	user: { id: "user-1", email: "member@example.com", role: "member" },
-	session: { activeOrganizationId: "org-a" },
+	session: { id: "sess-1", activeOrganizationId: "org-a" },
 } as never);
+
+const createNonBrowserCaller = (authMethod: "api-key" | "oauth") =>
+	scheduleRouter.createCaller({
+		user: { id: "user-1", email: "member@example.com", role: "member" },
+		session: {
+			id: "sess-1",
+			activeOrganizationId: "org-a",
+			authMethod,
+			...(authMethod === "api-key"
+				? { apiKeyId: "key-1" }
+				: { oauthClientId: "oauth-1" }),
+		},
+	} as never);
 
 const base = {
 	name: "job",
@@ -187,9 +208,58 @@ describe.each(databaseTypes)("%s schedules", (type) => {
 				scheduleType: type,
 				[idKey]: "victim-db",
 			}),
-		).rejects.toThrow("cannot be changed");
+		).rejects.toThrow("Changing schedule service or server binding");
 		expect(state.updated).toHaveLength(0);
 	});
+
+	it.each(["api-key", "oauth"] as const)(
+		"refuses create, update, and runManually for %s sessions",
+		async (authMethod) => {
+			const nonBrowser = createNonBrowserCaller(authMethod);
+			await expect(
+				nonBrowser.create({ ...base, scheduleType: type, [idKey]: "own-db" }),
+			).rejects.toMatchObject({ code: "FORBIDDEN" });
+			expect(state.created).toHaveLength(0);
+
+			state.schedule = {
+				...state.schedule,
+				scheduleType: type,
+				applicationId: null,
+				[idKey]: "own-db",
+			};
+			await expect(
+				nonBrowser.update({
+					...base,
+					scheduleId: "schedule-1",
+					scheduleType: type,
+					[idKey]: "own-db",
+					command: "echo hi",
+				}),
+			).rejects.toMatchObject({ code: "FORBIDDEN" });
+			expect(state.updated).toHaveLength(0);
+
+			await expect(
+				nonBrowser.runManually({ scheduleId: "schedule-1" }),
+			).rejects.toMatchObject({ code: "FORBIDDEN" });
+		},
+	);
+
+	it.each(["api-key", "oauth"] as const)(
+		"refuses updating an application schedule into a database schedule for %s sessions",
+		async (authMethod) => {
+			const nonBrowser = createNonBrowserCaller(authMethod);
+			await expect(
+				nonBrowser.update({
+					...base,
+					scheduleId: "schedule-1",
+					scheduleType: type,
+					applicationId: null,
+					[idKey]: "own-db",
+				}),
+			).rejects.toMatchObject({ code: "FORBIDDEN" });
+			expect(state.updated).toHaveLength(0);
+		},
+	);
 });
 
 describe("schedule.update target", () => {
@@ -245,7 +315,9 @@ describe("schedule.update target", () => {
 describe("disabling a schedule in the cloud", () => {
 	it("removes the job under the cron and timezone it was registered with", async () => {
 		state.isCloud = true;
-		state.schedule = { ...state.schedule, timezone: "UTC" };
+		state.schedule = { ...state.schedule, enabled: true, timezone: "UTC" };
+		state.signScheduledQueueJob.mockClear();
+		state.removeSignedJob.mockClear();
 		await caller.update({
 			...base,
 			scheduleId: "schedule-1",
@@ -253,11 +325,21 @@ describe("disabling a schedule in the cloud", () => {
 			timezone: "Asia/Kolkata",
 			enabled: false,
 		});
-		expect(state.removeJob).toHaveBeenCalledWith({
-			type: "schedule",
-			scheduleId: "schedule-1",
-			cronSchedule: "* * * * *",
-			timezone: "UTC",
+		expect(state.signScheduledQueueJob).toHaveBeenCalledWith(
+			{
+				type: "schedule",
+				scheduleId: "schedule-1",
+				cronSchedule: "* * * * *",
+				timezone: "UTC",
+			},
+			{
+				operation: "remove",
+				requireEnabled: false,
+				requireActiveServer: false,
+			},
+		);
+		expect(state.removeSignedJob).toHaveBeenCalledWith({
+			signed: "removal-job",
 		});
 	});
 });

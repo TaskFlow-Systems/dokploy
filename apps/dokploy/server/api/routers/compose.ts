@@ -226,6 +226,7 @@ const composeSourceUpdateFields = [
 	"owner",
 	"repository",
 	"sourceType",
+	"triggerTags",
 	"triggerType",
 	"watchPaths",
 ] as const;

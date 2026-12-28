@@ -427,6 +427,12 @@ export const findDeploymentById = async (deploymentId: string) => {
 				with: {
 					application: { columns: { serverId: true } },
 					compose: true,
+					postgres: { columns: { serverId: true } },
+					mysql: { columns: { serverId: true } },
+					mariadb: { columns: { serverId: true } },
+					mongo: { columns: { serverId: true } },
+					redis: { columns: { serverId: true } },
+					libsql: { columns: { serverId: true } },
 				},
 			},
 			volumeBackup: {

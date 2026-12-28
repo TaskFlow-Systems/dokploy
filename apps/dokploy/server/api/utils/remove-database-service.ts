@@ -6,7 +6,10 @@ import {
 } from "@dokploy/server/utils/servers/action-error";
 import { TRPCError } from "@trpc/server";
 import { audit } from "@/server/api/utils/audit";
-import { cancelVolumeBackupJobsByOwner } from "@/server/utils/schedule-jobs";
+import {
+	cancelScheduleJobsByOwner,
+	cancelVolumeBackupJobsByOwner,
+} from "@/server/utils/schedule-jobs";
 
 type RemovableDatabaseService = {
 	appName: string;
@@ -80,6 +83,7 @@ export const removeDatabaseService = async <
 		}
 	}
 
+	await cancelScheduleJobsByOwner({ [`${serviceType}Id`]: serviceId });
 	await cancelVolumeBackupJobsByOwner({ [`${serviceType}Id`]: serviceId });
 
 	await removeRecord();
