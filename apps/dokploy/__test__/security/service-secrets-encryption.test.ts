@@ -109,7 +109,7 @@ vi.mock("@dokploy/server/db", async () => {
 				returning: async () => mocks.deleteReturning(),
 			}),
 		}),
-		select: (fields: {
+		select: (fields?: {
 			id?: unknown;
 			value?: unknown;
 			password?: unknown;
@@ -118,7 +118,7 @@ vi.mock("@dokploy/server/db", async () => {
 				const tableName = getTableName(table);
 				const rows = mocks.tableRows.get(tableName) ?? [];
 				const execute = async () => {
-					if (fields.id !== undefined && fields.value !== undefined) {
+					if (fields?.id !== undefined && fields?.value !== undefined) {
 						const idCol = extractColumnName(fields.id);
 						const valCol = extractColumnName(fields.value);
 						return rows
@@ -130,12 +130,28 @@ vi.mock("@dokploy/server/db", async () => {
 								value: row[valCol] as string,
 							}));
 					}
+					if (!fields && tableName === "security") {
+						const row = await mocks.findSecurityFirst();
+						return row ? [row] : [];
+					}
 					return rows;
 				};
-				const promise = execute();
-				return Object.assign(promise, {
-					where: () => execute(),
+				const makeThenable = () => ({
+					// biome-ignore lint/suspicious/noThenProperty: Drizzle query builders are lazy thenables
+					then: (
+						onFulfilled?: (v: unknown) => unknown,
+						onRejected?: (e: unknown) => unknown,
+					) => execute().then(onFulfilled, onRejected),
+					for: () => execute(),
 				});
+				return {
+					// biome-ignore lint/suspicious/noThenProperty: Drizzle query builders are lazy thenables
+					then: (
+						onFulfilled?: (v: unknown) => unknown,
+						onRejected?: (e: unknown) => unknown,
+					) => execute().then(onFulfilled, onRejected),
+					where: () => makeThenable(),
+				};
 			},
 		}),
 		update: (table: Parameters<typeof getTableName>[0]) => {
@@ -1123,7 +1139,7 @@ describe("core service secrets encryption", () => {
 					certificateId: "cert-1",
 					name: "cert",
 					certificateData: values.certificateData ?? "OLD_CERT",
-					privateKey: "STORED_REAL_KEY",
+					privateKey: values.privateKey ?? "STORED_REAL_KEY",
 					certificatePath: "certificate-abc123",
 					organizationId: "org-1",
 					serverId: null,
@@ -1142,6 +1158,11 @@ describe("core service secrets encryption", () => {
 				certificateData: "NEW_CERT",
 			});
 			expect(mocks.updateCalls[0]?.values).not.toHaveProperty("privateKey");
+			expect(mocks.writeFileSync).toHaveBeenCalledWith(42, "STORED_REAL_KEY");
+			expect(mocks.renameSync).toHaveBeenCalledWith(
+				expect.stringContaining(".privkey.key.tmp."),
+				`${CERTIFICATES_PATH}/certificate-abc123/privkey.key`,
+			);
 
 			// Placeholder alone is a no-op
 			mocks.updateCalls = [];

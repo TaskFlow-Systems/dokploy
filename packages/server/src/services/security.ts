@@ -110,7 +110,20 @@ export const updateSecurityById = async (
 ) => {
 	try {
 		await db.transaction(async (tx) => {
-			const securityResponse = await findSecurityById(securityId);
+			// Lock the row before Traefik config locks so concurrent edits serialize
+			// and read the committed username and password.
+			const [securityResponse] = await tx
+				.select()
+				.from(security)
+				.where(eq(security.securityId, securityId))
+				.for("update");
+
+			if (!securityResponse) {
+				throw new TRPCError({
+					code: "NOT_FOUND",
+					message: "Security not found",
+				});
+			}
 
 			const application = await findApplicationById(
 				securityResponse.applicationId,
