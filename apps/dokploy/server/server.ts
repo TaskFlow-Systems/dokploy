@@ -14,6 +14,7 @@ import {
 	encryptStoredNotificationSecrets,
 	encryptStoredRollbackContexts,
 	encryptStoredServiceSecrets,
+	encryptStoredVaultProviderConfigs,
 	getFailedStartupSteps,
 	getMcpOAuthMetadata,
 	getMcpResourceMetadata,
@@ -490,6 +491,9 @@ const main = async () => {
 		);
 		await runStartupStep("encryptStoredRollbackContexts", () =>
 			encryptStoredRollbackContexts(),
+		);
+		await runStartupStep("encryptStoredVaultProviderConfigs", () =>
+			encryptStoredVaultProviderConfigs(),
 		);
 		await runStartupStep("encryptionCheck", () => runEncryptionCheck());
 		void runStartupStep("cleanupOldDokployImages", () =>

@@ -3,6 +3,13 @@ import { createInsertSchema } from "drizzle-zod";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { organization } from "./account";
+import { encryptedJsonb, isNotEncryptedPrefix } from "./utils";
+
+const plainSecretField = (label: string) =>
+	z
+		.string()
+		.min(1)
+		.refine(isNotEncryptedPrefix, `Invalid ${label}`);
 
 export const vaultProviderType = pgEnum("VaultProviderType", [
 	"hashicorp",
@@ -18,7 +25,7 @@ export const vaultProviderType = pgEnum("VaultProviderType", [
 export const hashicorpVaultConfigSchema = z.object({
 	providerType: z.literal("hashicorp"),
 	url: z.string().url(),
-	token: z.string().min(1),
+	token: plainSecretField("token"),
 	namespace: z.string().optional(),
 	mount: z.string().min(1).default("secret"),
 });
@@ -27,7 +34,7 @@ export const infisicalVaultConfigSchema = z.object({
 	providerType: z.literal("infisical"),
 	siteUrl: z.string().url().default("https://app.infisical.com"),
 	clientId: z.string().min(1),
-	clientSecret: z.string().min(1),
+	clientSecret: plainSecretField("client secret"),
 	projectId: z.string().min(1),
 	environmentSlug: z.string().min(1),
 	secretPath: z.string().default("/"),
@@ -36,16 +43,16 @@ export const infisicalVaultConfigSchema = z.object({
 export const awsVaultConfigSchema = z.object({
 	providerType: z.literal("aws"),
 	region: z.string().min(1),
-	accessKeyId: z.string().min(1),
-	secretAccessKey: z.string().min(1),
+	accessKeyId: plainSecretField("access key ID"),
+	secretAccessKey: plainSecretField("secret access key"),
 	endpoint: z.string().url().optional(),
 });
 
 export const awsParameterStoreVaultConfigSchema = z.object({
 	providerType: z.literal("aws-parameter-store"),
 	region: z.string().min(1),
-	accessKeyId: z.string().min(1),
-	secretAccessKey: z.string().min(1),
+	accessKeyId: plainSecretField("access key ID"),
+	secretAccessKey: plainSecretField("secret access key"),
 	endpoint: z.string().url().optional(),
 	parameterPath: z
 		.string()
@@ -58,7 +65,7 @@ export const awsParameterStoreVaultConfigSchema = z.object({
 
 export const dopplerVaultConfigSchema = z.object({
 	providerType: z.literal("doppler"),
-	serviceToken: z.string().min(1),
+	serviceToken: plainSecretField("service token"),
 	project: z.string().optional(),
 	config: z.string().optional(),
 });
@@ -68,20 +75,20 @@ export const azureVaultConfigSchema = z.object({
 	vaultUri: z.string().url(),
 	tenantId: z.string().min(1),
 	clientId: z.string().min(1),
-	clientSecret: z.string().min(1),
+	clientSecret: plainSecretField("client secret"),
 });
 
 export const scalewayVaultConfigSchema = z.object({
 	providerType: z.literal("scaleway"),
 	region: z.string().min(1).default("fr-par"),
 	projectId: z.string().min(1),
-	secretKey: z.string().min(1),
+	secretKey: plainSecretField("secret key"),
 	apiUrl: z.string().url().default("https://api.scaleway.com"),
 });
 
 export const phaseVaultConfigSchema = z.object({
 	providerType: z.literal("phase"),
-	token: z.string().min(1),
+	token: plainSecretField("token"),
 	appId: z.string().min(1),
 	env: z.string().min(1),
 	path: z.string().default("/"),
@@ -119,7 +126,7 @@ export const vaultProvider = pgTable(
 			.$defaultFn(() => nanoid()),
 		name: text("name").notNull(),
 		providerType: vaultProviderType("providerType").notNull(),
-		config: jsonb("config").$type<VaultProviderConfig>().notNull(),
+		config: encryptedJsonb("config").$type<VaultProviderConfig>().notNull(),
 		assignments: jsonb("assignments")
 			.$type<VaultProviderAssignment[]>()
 			.notNull()
