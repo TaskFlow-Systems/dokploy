@@ -1,7 +1,18 @@
+import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
+import {
+	chmodSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { appendForcedFreezeNote } from "@dokploy/server/utils/deployments/deploy-freeze-shared";
 import { getDeploymentLogServerId } from "@dokploy/server/utils/deployments/log-server";
-import { REDACTED_SECRET_VALUE } from "@dokploy/server/utils/security/redaction";
+import { quoteShellArg } from "@dokploy/server/utils/filesystem/safe-path";
+import { quoteShellArgs } from "@dokploy/server/utils/shell";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -15,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 	deploymentFindFirst: vi.fn(),
 	execAsyncRemote: vi.fn(),
 	findScheduleById: vi.fn(),
+	getComposeContainer: vi.fn(),
 	getServiceContainer: vi.fn(),
 	removeServiceStrict: vi.fn(),
 	spawnAsync: vi.fn(),
@@ -98,7 +110,7 @@ vi.mock("@dokploy/server/utils/docker/utils", async (importOriginal) => {
 		await importOriginal<typeof import("@dokploy/server/utils/docker/utils")>();
 	return {
 		...actual,
-		getComposeContainer: vi.fn(),
+		getComposeContainer: mocks.getComposeContainer,
 		getServiceContainer: mocks.getServiceContainer,
 		removeServiceStrict: mocks.removeServiceStrict,
 	};
@@ -160,17 +172,18 @@ describe("database schedule security & lifecycle", () => {
 			logPath: "/tmp/schedule-1.log",
 		});
 		mocks.getServiceContainer.mockResolvedValue({ Id: "ctr-1" });
+		mocks.getComposeContainer.mockResolvedValue({ Id: "ctr-cmp-1" });
 		mocks.execAsyncRemote.mockResolvedValue({ stdout: "", stderr: "" });
 		mocks.spawnAsync.mockResolvedValue(undefined);
 		mocks.checkServicePermissionAndAccess.mockResolvedValue(undefined);
 	});
 
-	it("redacts local database command, stdout, and error output", async () => {
+	it("writes local schedule command and output directly without redacting on write", async () => {
 		mocks.findScheduleById.mockResolvedValue({
 			appName: "schedule-pg",
 			postgresId: "pg-1",
 			postgres: { name: "main-pg", appName: "pg-app", serverId: null },
-			command: "echo POSTGRES_PASSWORD=super-secret-value",
+			command: "echo TOKEN=raw-owner-value",
 			shellType: "sh",
 			scheduleType: "postgres",
 		});
@@ -180,73 +193,171 @@ describe("database schedule security & lifecycle", () => {
 				_args: string[],
 				onData: (chunk: string) => void,
 			) => {
-				onData("POSTGRES_PASSWORD=super-secret-value\n");
-				throw new Error("Authorization: Bearer secret-bearer-token");
+				onData("TOKEN=raw-owner-value\n");
 			},
 		);
 
 		const result = await runCommand("schedule-1");
-		expect(result.status).toBe("error");
+		expect(result.status).toBe("done");
 
 		const log = mocks.writeStreamChunks.join("");
-		expect(log).not.toContain("super-secret-value");
-		expect(log).not.toContain("secret-bearer-token");
-		expect(log).toContain(REDACTED_SECRET_VALUE);
+		expect(log).toContain("docker exec ctr-1 sh -c echo TOKEN=raw-owner-value");
+		expect(log).toContain("TOKEN=raw-owner-value\n");
+		expect(log).toContain("✅ Command executed successfully");
 	});
 
-	it("redacts remote database stdout/stderr before writing deployment log", async () => {
-		mocks.findScheduleById.mockResolvedValue({
-			appName: "schedule-pg",
-			postgresId: "pg-1",
-			postgres: { name: "main-pg", appName: "pg-app", serverId: "srv-1" },
-			command: "env",
-			shellType: "sh",
-			scheduleType: "postgres",
-		});
-		mocks.execAsyncRemote
-			.mockResolvedValueOnce({
-				stdout: "POSTGRES_PASSWORD=remote-db-secret\n",
-				stderr: "mysql://root:url-secret@db/app\n",
-			})
-			.mockResolvedValueOnce({ stdout: "", stderr: "" });
+	it.each([
+		{
+			type: "application" as const,
+			containerId: "ctr-1",
+			row: {
+				appName: "schedule-app",
+				applicationId: "app-1",
+				application: { appName: "my-app", serverId: "srv-1" },
+				command: "echo hello",
+				shellType: "sh" as const,
+				scheduleType: "application" as const,
+			},
+		},
+		{
+			type: "compose" as const,
+			containerId: "ctr-cmp-1",
+			row: {
+				appName: "schedule-cmp",
+				composeId: "cmp-1",
+				compose: { name: "my-stack", appName: "my-stack", serverId: "srv-1" },
+				serviceName: "web",
+				command: "echo hello",
+				shellType: "bash" as const,
+				scheduleType: "compose" as const,
+			},
+		},
+	])(
+		"sends the exact aa74f8810 remote script for $type schedules",
+		async ({ type, containerId, row }) => {
+			mocks.findScheduleById.mockResolvedValue(row);
 
-		const result = await runCommand("schedule-1");
-		expect(result.status).toBe("done");
-		expect(mocks.execAsyncRemote).toHaveBeenCalledTimes(2);
-		const appendCall = mocks.execAsyncRemote.mock.calls[1];
-		expect(appendCall?.[1]).toBe("cat >> /tmp/schedule-1.log");
-		const written = (appendCall?.[3] as { input: string }).input;
-		expect(written).not.toContain("remote-db-secret");
-		expect(written).not.toContain("url-secret");
-		expect(written).toContain(REDACTED_SECRET_VALUE);
-		expect(written).toContain("✅ Command executed successfully");
-	});
+			const result = await runCommand("schedule-1");
+			expect(result.status).toBe("done");
+			expect(mocks.execAsyncRemote).toHaveBeenCalledTimes(1);
 
-	it("redacts remote database failure output before writing deployment log", async () => {
-		mocks.findScheduleById.mockResolvedValue({
-			appName: "schedule-redis",
-			redisId: "redis-1",
-			redis: { name: "cache", appName: "redis-app", serverId: "srv-1" },
-			command: "bad",
-			shellType: "sh",
-			scheduleType: "redis",
-		});
-		const err = Object.assign(new Error("exit 1"), {
-			stdout: "",
-			stderr: "REDIS_PASSWORD=fail-secret",
-		});
-		mocks.execAsyncRemote
-			.mockRejectedValueOnce(err)
-			.mockResolvedValueOnce({ stdout: "", stderr: "" });
+			const expectedDockerExec = quoteShellArgs([
+				"docker",
+				"exec",
+				containerId,
+				row.shellType,
+				"-c",
+				row.command,
+			]);
+			const expectedQuotedLogPath = quoteShellArg("/tmp/schedule-1.log");
+			const expectedScript = `
+					set -e
+					echo ${quoteShellArg(
+						`Running schedule command for ${type} container ${containerId}`,
+					)} >> ${expectedQuotedLogPath};
+					${expectedDockerExec} >> ${expectedQuotedLogPath} 2>> ${expectedQuotedLogPath} || { 
+						echo "❌ Command failed" >> ${expectedQuotedLogPath};
+						exit 1;
+					}
+					echo "✅ Command executed successfully" >> ${expectedQuotedLogPath};
+					`;
 
-		const result = await runCommand("schedule-1");
-		expect(result.status).toBe("error");
-		const written = (
-			mocks.execAsyncRemote.mock.calls[1]?.[3] as { input: string }
-		).input;
-		expect(written).not.toContain("fail-secret");
-		expect(written).toContain(REDACTED_SECRET_VALUE);
-		expect(written).toContain("❌ Command failed");
+			expect(mocks.execAsyncRemote).toHaveBeenCalledWith(
+				"srv-1",
+				expectedScript,
+			);
+		},
+	);
+
+	it("streams remote database schedule output to the log file while the job is still running", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "dokploy-sched-stream-"));
+		const logPath = join(dir, "schedule.log");
+		const releaseFile = join(dir, "release");
+		const fakeDocker = join(dir, "docker");
+
+		writeFileSync(
+			fakeDocker,
+			`#!/bin/sh
+echo "LIVE_CHUNK_WHILE_RUNNING"
+while [ ! -f ${quoteShellArg(releaseFile)} ]; do
+  sleep 0.05
+done
+echo "FINAL_CHUNK_AFTER_RELEASE"
+`,
+		);
+		chmodSync(fakeDocker, 0o755);
+
+		try {
+			mocks.createDeploymentSchedule.mockResolvedValue({
+				deploymentId: "dep-live",
+				logPath,
+			});
+			mocks.findScheduleById.mockResolvedValue({
+				appName: "schedule-pg",
+				postgresId: "pg-1",
+				postgres: { name: "main-pg", appName: "pg-app", serverId: "srv-1" },
+				command: "pg_isready",
+				shellType: "sh",
+				scheduleType: "postgres",
+			});
+
+			let sawLiveOutputBeforeExit = false;
+			mocks.execAsyncRemote.mockImplementationOnce(
+				async (_serverId: string, script: string) => {
+					await new Promise<void>((resolve, reject) => {
+						const child = spawn("/bin/sh", ["-c", script], {
+							env: {
+								...process.env,
+								PATH: `${dir}:${process.env.PATH ?? ""}`,
+							},
+						});
+						const poll = setInterval(() => {
+							try {
+								const content = readFileSync(logPath, "utf8");
+								if (
+									content.includes("LIVE_CHUNK_WHILE_RUNNING") &&
+									child.exitCode === null
+								) {
+									sawLiveOutputBeforeExit = true;
+									writeFileSync(releaseFile, "go");
+									clearInterval(poll);
+								}
+							} catch {
+								// log file not created yet
+							}
+						}, 30);
+						child.on("error", (err) => {
+							clearInterval(poll);
+							reject(err);
+						});
+						child.on("close", (code) => {
+							clearInterval(poll);
+							if (code === 0) {
+								resolve();
+							} else {
+								reject(new Error(`script exited with ${code}`));
+							}
+						});
+					});
+					return { stdout: "", stderr: "" };
+				},
+			);
+
+			const result = await runCommand("schedule-1");
+			expect(result.status).toBe("done");
+			expect(mocks.execAsyncRemote).toHaveBeenCalledTimes(1);
+			expect(sawLiveOutputBeforeExit).toBe(true);
+
+			const finalLog = readFileSync(logPath, "utf8");
+			expect(finalLog).toContain(
+				"Running schedule command for postgres container ctr-1",
+			);
+			expect(finalLog).toContain("LIVE_CHUNK_WHILE_RUNNING");
+			expect(finalLog).toContain("FINAL_CHUNK_AFTER_RELEASE");
+			expect(finalLog).toContain("✅ Command executed successfully");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	it.each(databaseTypes)(
