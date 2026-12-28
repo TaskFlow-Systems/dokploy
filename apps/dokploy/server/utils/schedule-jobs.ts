@@ -1,7 +1,12 @@
 import { IS_CLOUD } from "@dokploy/server/constants";
 import { findSchedulesByOwner } from "@dokploy/server/services/schedule";
+import {
+	findVolumeBackupsByOwner,
+	type VolumeBackupOwner,
+} from "@dokploy/server/services/volume-backups";
 import { removeScheduleJobsByOwner } from "@dokploy/server/utils/schedules/utils";
 import { runBestEffort } from "@dokploy/server/utils/servers/best-effort";
+import { removeVolumeBackupJob } from "@dokploy/server/utils/volume-backups/utils";
 import { removeJob } from "@/server/utils/backup";
 
 // Schedule rows are deleted by cascade with their owner, so the jobs have to
@@ -27,6 +32,29 @@ export const cancelScheduleJobsByOwner = async (owner: {
 						type: "schedule",
 						timezone: ownedSchedule.timezone,
 					}),
+			);
+		}
+	});
+};
+
+export const cancelVolumeBackupJobsByOwner = async (
+	owner: VolumeBackupOwner,
+) => {
+	await runBestEffort("cancel volume backup jobs", async () => {
+		for (const vb of await findVolumeBackupsByOwner(owner)) {
+			await runBestEffort(
+				`cancel volume backup job ${vb.volumeBackupId}`,
+				async () => {
+					if (IS_CLOUD) {
+						await removeJob({
+							cronSchedule: vb.cronExpression,
+							volumeBackupId: vb.volumeBackupId,
+							type: "volume-backup",
+						});
+					} else {
+						await removeVolumeBackupJob(vb.volumeBackupId);
+					}
+				},
 			);
 		}
 	});

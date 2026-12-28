@@ -45,6 +45,7 @@ import {
 import { audit } from "@/server/api/utils/audit";
 import { assertTargetEnvironmentAccess } from "@/server/api/utils/placement-access";
 import { removeDatabaseService } from "@/server/api/utils/remove-database-service";
+import { assertAppNameUpdateAllowed } from "@/server/api/utils/reserved-app-name";
 import {
 	assertServiceEnvironmentReadAccess,
 	getSharedEnvReadAccess,
@@ -382,6 +383,7 @@ export const redisRouter = createTRPCRouter({
 				ctx,
 				service: redis,
 				serviceId: redis.redisId,
+				serviceType: "redis",
 				label: "Redis",
 				panelOnly: input.panelOnly,
 				removeRecord: () => removeRedisById(input.redisId),
@@ -430,6 +432,7 @@ export const redisRouter = createTRPCRouter({
 				findRedisById(redisId),
 			);
 			const currentRedis = await findRedisById(redisId);
+			assertAppNameUpdateAllowed(rest.appName, currentRedis.appName);
 			await assertResourceLimitsWrite(ctx, "redis", currentRedis, rest);
 			const redis = await updateRedisById(
 				redisId,

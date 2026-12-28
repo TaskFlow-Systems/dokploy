@@ -19,6 +19,8 @@ import {
 } from "@dokploy/server/db/schema";
 import {
 	buildAppName,
+	isReservedTraefikAppName,
+	RESERVED_TRAEFIK_APP_NAME_MESSAGE,
 	VOLUME_NAME_REGEX,
 } from "@dokploy/server/db/schema/utils";
 import { findApplicationById } from "@dokploy/server/services/application";
@@ -467,6 +469,13 @@ export const importBundle = async (
 	payload: BundlePayload,
 	options: ImportOptions,
 ): Promise<ImportResult> => {
+	for (const service of payload.services) {
+		if (isReservedTraefikAppName(service.appName)) {
+			throw new BundleFormatError(
+				`${RESERVED_TRAEFIK_APP_NAME_MESSAGE}: ${service.appName}`,
+			);
+		}
+	}
 	// Backups live under <appName>/ in S3, so keeping the name lets the target find them.
 	const taken = await existingAppNames(
 		db,

@@ -2,11 +2,12 @@ import { CLEANUP_CRON_JOB, IS_CLOUD } from "@dokploy/server/constants";
 import { member } from "@dokploy/server/db/schema";
 import type { BackupSchedule } from "@dokploy/server/services/backup";
 import { findDestinationById } from "@dokploy/server/services/destination";
-import { getAllServers } from "@dokploy/server/services/server";
+import { findServerById, getAllServers } from "@dokploy/server/services/server";
 import { getWebServerSettings } from "@dokploy/server/services/web-server-settings";
 import { notifyInBackground } from "@dokploy/server/utils/notifications/background";
+import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
-import { scheduleJob } from "node-schedule";
+import { scheduledJobs, scheduleJob } from "node-schedule";
 import { db } from "../../db/index";
 import { startLogCleanup } from "../access-log/handler";
 import { guardScheduledRun } from "../crons/guard";
@@ -61,22 +62,36 @@ export const initServerDockerCleanupCrons = async () => {
 	const errors: unknown[] = [];
 
 	for (const server of enabledServers) {
-		const { serverId, name, organizationId } = server;
+		const { serverId } = server;
 		try {
 			scheduleJob(
 				serverId,
 				CLEANUP_CRON_JOB,
 				guardScheduledRun(serverId, async () => {
+					let currentServer: Awaited<ReturnType<typeof findServerById>>;
+					try {
+						currentServer = await findServerById(serverId);
+					} catch (error) {
+						if (error instanceof TRPCError && error.code === "NOT_FOUND") {
+							scheduledJobs[serverId]?.cancel();
+							return;
+						}
+						throw error;
+					}
+					if (!currentServer.enableDockerCleanup) {
+						scheduledJobs[serverId]?.cancel();
+						return;
+					}
 					console.log(
-						`SERVER-BACKUP[${new Date().toLocaleString()}] Running Cleanup ${name}`,
+						`SERVER-BACKUP[${new Date().toLocaleString()}] Running Cleanup ${currentServer.name}`,
 					);
 
 					await cleanupAll(serverId);
 
 					notifyInBackground("docker cleanup", () =>
 						sendDockerCleanupNotifications(
-							organizationId,
-							`Docker cleanup for Server ${name} (${serverId})`,
+							currentServer.organizationId,
+							`Docker cleanup for Server ${currentServer.name} (${serverId})`,
 						),
 					);
 				}),

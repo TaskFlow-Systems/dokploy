@@ -80,6 +80,7 @@ import {
 	SERVER_ACTION_TIMEOUT_MS,
 	toServerActionError,
 } from "@dokploy/server/utils/servers/action-error";
+import { runBestEffort } from "@dokploy/server/utils/servers/best-effort";
 import {
 	removeTraefikConfigStrict,
 	withTraefikConfigLock,
@@ -106,6 +107,7 @@ import {
 } from "@/server/api/utils/deploy-freeze-audit";
 import { assertDeploySourceCredentialAccess } from "@/server/api/utils/deploy-source-access";
 import { assertTargetEnvironmentAccess } from "@/server/api/utils/placement-access";
+import { assertAppNameUpdateAllowed } from "@/server/api/utils/reserved-app-name";
 import {
 	assertServiceEnvironmentReadAccess,
 	getSharedEnvReadAccess,
@@ -144,7 +146,10 @@ import {
 	myQueue,
 } from "@/server/queues/queueSetup";
 import { cancelDeployment, deploy } from "@/server/utils/deploy";
-import { cancelScheduleJobsByOwner } from "@/server/utils/schedule-jobs";
+import {
+	cancelScheduleJobsByOwner,
+	cancelVolumeBackupJobsByOwner,
+} from "@/server/utils/schedule-jobs";
 
 const applicationRegistryFields = [
 	"registryId",
@@ -671,6 +676,14 @@ export const applicationRouter = createTRPCRouter({
 				await findPreviewDeploymentsByApplicationId(input.applicationId);
 
 			if (!input.panelOnly) {
+				await runBestEffort(`kill build for ${application.appName}`, () =>
+					killDockerBuild(
+						"application",
+						application.buildServerId || application.serverId,
+						application.appName,
+						{ timeoutMs: SERVER_ACTION_TIMEOUT_MS },
+					),
+				);
 				for (const previewDeployment of previewDeploymentsList) {
 					try {
 						await removeServiceStrict(
@@ -711,6 +724,9 @@ export const applicationRouter = createTRPCRouter({
 			}
 
 			await cancelScheduleJobsByOwner({
+				applicationId: input.applicationId,
+			});
+			await cancelVolumeBackupJobsByOwner({
 				applicationId: input.applicationId,
 			});
 			await deleteDeploymentFreezesForScope("application", input.applicationId);
@@ -1406,6 +1422,7 @@ export const applicationRouter = createTRPCRouter({
 
 			const { applicationId, ...rest } = input;
 			const currentApplication = await findApplicationById(applicationId);
+			assertAppNameUpdateAllowed(input.appName, currentApplication.appName);
 			const updateApp = await updateApplication(
 				applicationId,
 				preserveSecretPlaceholderFields(rest, currentApplication, [

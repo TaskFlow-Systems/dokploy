@@ -52,6 +52,7 @@ import { audit } from "@/server/api/utils/audit";
 import { buildMongoPasswordChangeCommand } from "@/server/api/utils/database-password";
 import { assertTargetEnvironmentAccess } from "@/server/api/utils/placement-access";
 import { removeDatabaseService } from "@/server/api/utils/remove-database-service";
+import { assertAppNameUpdateAllowed } from "@/server/api/utils/reserved-app-name";
 import {
 	assertServiceEnvironmentReadAccess,
 	getSharedEnvReadAccess,
@@ -398,6 +399,7 @@ export const mongoRouter = createTRPCRouter({
 				ctx,
 				service: mongo,
 				serviceId: mongo.mongoId,
+				serviceType: "mongo",
 				label: "mongo",
 				panelOnly: input.panelOnly,
 				cancelBackups: async () => {
@@ -450,6 +452,7 @@ export const mongoRouter = createTRPCRouter({
 				findMongoById(mongoId),
 			);
 			const currentMongo = await findMongoById(mongoId);
+			assertAppNameUpdateAllowed(rest.appName, currentMongo.appName);
 			await assertResourceLimitsWrite(ctx, "mongo", currentMongo, rest);
 			const service = await updateMongoById(
 				mongoId,

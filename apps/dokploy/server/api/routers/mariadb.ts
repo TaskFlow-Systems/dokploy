@@ -55,6 +55,7 @@ import { audit } from "@/server/api/utils/audit";
 import { buildMysqlPasswordChangeCommand } from "@/server/api/utils/database-password";
 import { assertTargetEnvironmentAccess } from "@/server/api/utils/placement-access";
 import { removeDatabaseService } from "@/server/api/utils/remove-database-service";
+import { assertAppNameUpdateAllowed } from "@/server/api/utils/reserved-app-name";
 import {
 	assertServiceEnvironmentReadAccess,
 	getSharedEnvReadAccess,
@@ -351,6 +352,7 @@ export const mariadbRouter = createTRPCRouter({
 				ctx,
 				service: mariadb,
 				serviceId: mariadb.mariadbId,
+				serviceType: "mariadb",
 				label: "Mariadb",
 				panelOnly: input.panelOnly,
 				cancelBackups: async () => {
@@ -435,6 +437,7 @@ export const mariadbRouter = createTRPCRouter({
 				findMariadbById(mariadbId),
 			);
 			const currentMariadb = await findMariadbById(mariadbId);
+			assertAppNameUpdateAllowed(rest.appName, currentMariadb.appName);
 			await assertResourceLimitsWrite(ctx, "mariadb", currentMariadb, rest);
 			const service = await updateMariadbById(
 				mariadbId,

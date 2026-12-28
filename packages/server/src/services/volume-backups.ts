@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import type { z } from "zod";
 import { db } from "../db";
 import {
@@ -11,6 +11,44 @@ import { mounts } from "../db/schema/mount";
 import { getComposeContainer } from "../utils/docker/utils";
 import { findApplicationById } from "./application";
 import { findComposeById } from "./compose";
+
+export type VolumeBackupOwner = {
+	applicationId?: string;
+	composeId?: string;
+	postgresId?: string;
+	mysqlId?: string;
+	mariadbId?: string;
+	mongoId?: string;
+	redisId?: string;
+	libsqlId?: string;
+};
+
+export const findVolumeBackupsByOwner = async (owner: VolumeBackupOwner) => {
+	const conditions = [
+		owner.applicationId
+			? eq(volumeBackups.applicationId, owner.applicationId)
+			: undefined,
+		owner.composeId ? eq(volumeBackups.composeId, owner.composeId) : undefined,
+		owner.postgresId
+			? eq(volumeBackups.postgresId, owner.postgresId)
+			: undefined,
+		owner.mysqlId ? eq(volumeBackups.mysqlId, owner.mysqlId) : undefined,
+		owner.mariadbId ? eq(volumeBackups.mariadbId, owner.mariadbId) : undefined,
+		owner.mongoId ? eq(volumeBackups.mongoId, owner.mongoId) : undefined,
+		owner.redisId ? eq(volumeBackups.redisId, owner.redisId) : undefined,
+		owner.libsqlId ? eq(volumeBackups.libsqlId, owner.libsqlId) : undefined,
+	].filter((condition) => condition !== undefined);
+	if (conditions.length === 0) {
+		return [];
+	}
+	return await db.query.volumeBackups.findMany({
+		where: or(...conditions),
+		columns: {
+			volumeBackupId: true,
+			cronExpression: true,
+		},
+	});
+};
 
 export const findVolumeBackupById = async (volumeBackupId: string) => {
 	const volumeBackup = await db.query.volumeBackups.findFirst({

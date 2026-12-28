@@ -1,5 +1,9 @@
 import { serviceType } from "@dokploy/server/db/schema";
-import { APP_NAME_REGEX } from "@dokploy/server/db/schema/utils";
+import {
+	APP_NAME_REGEX,
+	isReservedTraefikAppName,
+	RESERVED_TRAEFIK_APP_NAME_MESSAGE,
+} from "@dokploy/server/db/schema/utils";
 import { z } from "zod";
 
 export const BUNDLE_FORMAT = "dokploy-project-export" as const;
@@ -31,7 +35,11 @@ export const bundlePayloadSchema = z.object({
 					.string()
 					.min(1)
 					.regex(APP_NAME_REGEX)
-					.refine((name) => name !== "." && name !== ".."),
+					.refine((name) => name !== "." && name !== "..")
+					.refine(
+						(name) => !isReservedTraefikAppName(name),
+						RESERVED_TRAEFIK_APP_NAME_MESSAGE,
+					),
 				name: z.string(),
 			})
 			.catchall(z.unknown()),

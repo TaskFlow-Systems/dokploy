@@ -7,6 +7,8 @@ import {
 	buildAppName,
 	cleanAppName,
 	compose,
+	isReservedTraefikAppName,
+	RESERVED_TRAEFIK_APP_NAME_MESSAGE,
 } from "@dokploy/server/db/schema";
 import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import {
@@ -150,6 +152,12 @@ export const createComposeByTemplate = async (
 	input: typeof compose.$inferInsert,
 ) => {
 	const appName = cleanAppName(input.appName);
+	if (appName && isReservedTraefikAppName(appName)) {
+		throw new TRPCError({
+			code: "BAD_REQUEST",
+			message: RESERVED_TRAEFIK_APP_NAME_MESSAGE,
+		});
+	}
 	if (appName) {
 		const valid = await validUniqueServerAppName(appName);
 
@@ -484,6 +492,14 @@ const rollOutCompose = async (
 	);
 };
 
+const composeStillExists = async (composeId: string) =>
+	Boolean(
+		await db.query.compose.findFirst({
+			columns: { composeId: true },
+			where: eq(compose.composeId, composeId),
+		}),
+	);
+
 const runWithComposeLimits = async (
 	compose: Parameters<typeof enforceComposeResourceLimits>[0],
 	run: () => Promise<unknown>,
@@ -647,6 +663,7 @@ export const deployCompose = async ({
 		}
 
 		if (freshVolumes && compose.composeType === "docker-compose") {
+			if (!(await composeStillExists(composeId))) return;
 			const downCommand = `set -e; env -i PATH="$PATH" docker compose -p ${compose.appName} down --volumes 2>&1 || true;`;
 			const downWithLog = `(${downCommand}) >> ${deployment.logPath} 2>&1`;
 			await runBuildCommand(downWithLog);
@@ -658,6 +675,7 @@ export const deployCompose = async ({
 			deployment.logPath,
 		);
 		await assertComposeCommandAllowed(compose);
+		if (!(await composeStillExists(composeId))) return;
 		command = "set -e;";
 		if (operation) {
 			const currentCompose = await findComposeById(composeId);
@@ -799,6 +817,7 @@ export const rebuildCompose = async ({
 		}
 
 		if (freshVolumes && compose.composeType === "docker-compose") {
+			if (!(await composeStillExists(composeId))) return true;
 			const downCommand = `set -e; env -i PATH="$PATH" docker compose -p ${compose.appName} down --volumes 2>&1 || true;`;
 			const downWithLog = `(${downCommand}) >> ${deployment.logPath} 2>&1`;
 			await runBuildCommand(downWithLog);
@@ -810,6 +829,7 @@ export const rebuildCompose = async ({
 			deployment.logPath,
 		);
 		await assertComposeCommandAllowed(compose);
+		if (!(await composeStillExists(composeId))) return true;
 		command = "set -e;";
 		command += await getBuildComposeCommand(compose);
 		commandWithLog = `(${command}) >> ${deployment.logPath} 2>&1`;
