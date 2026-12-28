@@ -36,8 +36,18 @@ const singleQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const buildMarkerPattern = (appName: string) =>
 	`[:] dokploy-build:${escapePkillPattern(appName)};`;
 
-const runOnBuildServer = (serverId: string | null, command: string) =>
-	serverId ? execAsyncRemote(serverId, command) : execAsync(command);
+const runOnBuildServer = (
+	serverId: string | null,
+	command: string,
+	options?: { timeoutMs?: number },
+) =>
+	serverId
+		? options
+			? execAsyncRemote(serverId, command, undefined, options)
+			: execAsyncRemote(serverId, command)
+		: options
+			? execAsync(command, options)
+			: execAsync(command);
 
 // The interpreter a plain command gets on each path: the login shell over ssh,
 // /bin/sh from child_process.
@@ -114,6 +124,7 @@ export const killDockerBuild = async (
 	type: "application" | "compose",
 	serverId: string | null,
 	appName: string,
+	options?: { timeoutMs?: number },
 ) => {
 	try {
 		const escapedAppName = escapePkillPattern(appName);
@@ -125,8 +136,13 @@ export const killDockerBuild = async (
 		await runOnBuildServer(
 			serverId,
 			`pkill -2 -f ${quoteShellArgument(pattern)}`,
+			options,
 		);
 	} catch (error) {
+		// pkill exits 1 when no matching process exists, which is normal on delete.
+		if (error instanceof ExecError && error.exitCode === 1) {
+			return;
+		}
 		console.error(error);
 	}
 };

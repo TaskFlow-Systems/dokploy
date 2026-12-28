@@ -54,6 +54,7 @@ import { audit } from "@/server/api/utils/audit";
 import { buildMysqlPasswordChangeCommand } from "@/server/api/utils/database-password";
 import { assertTargetEnvironmentAccess } from "@/server/api/utils/placement-access";
 import { removeDatabaseService } from "@/server/api/utils/remove-database-service";
+import { assertAppNameUpdateAllowed } from "@/server/api/utils/reserved-app-name";
 import {
 	assertServiceEnvironmentReadAccess,
 	getSharedEnvReadAccess,
@@ -399,6 +400,7 @@ export const mysqlRouter = createTRPCRouter({
 				ctx,
 				service: mysql,
 				serviceId: mysql.mysqlId,
+				serviceType: "mysql",
 				label: "MySQL",
 				panelOnly: input.panelOnly,
 				cancelBackups: async () => {
@@ -451,6 +453,7 @@ export const mysqlRouter = createTRPCRouter({
 				findMySqlById(mysqlId),
 			);
 			const currentMysql = await findMySqlById(mysqlId);
+			assertAppNameUpdateAllowed(rest.appName, currentMysql.appName);
 			await assertResourceLimitsWrite(ctx, "mysql", currentMysql, rest);
 			const service = await updateMySqlById(
 				mysqlId,

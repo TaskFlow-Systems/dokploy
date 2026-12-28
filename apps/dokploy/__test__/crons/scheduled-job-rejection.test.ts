@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 	loggerError: vi.fn(),
 	cleanupAll: vi.fn(),
 	sendDockerCleanupNotifications: vi.fn(),
+	findServerById: vi.fn(),
 	getAllServers: vi.fn(),
 	findMany: vi.fn(),
 	findFirst: vi.fn(),
@@ -39,6 +40,7 @@ vi.mock("@dokploy/server/services/web-server-settings", () => ({
 	updateWebServerSettings: vi.fn(),
 }));
 vi.mock("@dokploy/server/services/server", () => ({
+	findServerById: mocks.findServerById,
 	getAllServers: mocks.getAllServers,
 }));
 vi.mock("@dokploy/server/utils/access-log/handler", () => ({
@@ -117,14 +119,14 @@ describe("scheduled jobs never reject", () => {
 	});
 
 	it("a remote server's docker cleanup", async () => {
-		mocks.getAllServers.mockResolvedValue([
-			{
-				serverId: "srv-1",
-				enableDockerCleanup: true,
-				name: "s",
-				organizationId: "org",
-			},
-		]);
+		const srv = {
+			serverId: "srv-1",
+			enableDockerCleanup: true,
+			name: "s",
+			organizationId: "org",
+		};
+		mocks.getAllServers.mockResolvedValue([srv]);
+		mocks.findServerById.mockResolvedValue(srv);
 		mocks.cleanupAll.mockRejectedValue(new Error("docker is gone"));
 		await initServerDockerCleanupCrons();
 
@@ -132,14 +134,14 @@ describe("scheduled jobs never reject", () => {
 	});
 
 	it("a remote server's docker cleanup finishes when its notification fails", async () => {
-		mocks.getAllServers.mockResolvedValue([
-			{
-				serverId: "srv-1",
-				enableDockerCleanup: true,
-				name: "s",
-				organizationId: "org",
-			},
-		]);
+		const srv = {
+			serverId: "srv-1",
+			enableDockerCleanup: true,
+			name: "s",
+			organizationId: "org",
+		};
+		mocks.getAllServers.mockResolvedValue([srv]);
+		mocks.findServerById.mockResolvedValue(srv);
 		mocks.cleanupAll.mockResolvedValue(undefined);
 		mocks.sendDockerCleanupNotifications.mockRejectedValue(
 			new Error("channel down"),

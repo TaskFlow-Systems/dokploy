@@ -89,6 +89,21 @@ export const APP_NAME_REGEX = /^[a-zA-Z0-9._-]+$/;
 export const APP_NAME_MESSAGE =
 	"App name can only contain letters, numbers, dots, underscores and hyphens";
 
+// Basenames of panel-owned config files in Traefik's dynamic directory; using
+// one as a service appName shares the file and its non-reentrant lock key.
+export const RESERVED_TRAEFIK_APP_NAMES = new Set([
+	"middlewares",
+	"dokploy",
+	"probe-shield",
+	"forward-auth-domain",
+]);
+
+export const isReservedTraefikAppName = (appName: string) =>
+	RESERVED_TRAEFIK_APP_NAMES.has(appName.trim().toLowerCase());
+
+export const RESERVED_TRAEFIK_APP_NAME_MESSAGE =
+	"App name is reserved for Traefik configuration";
+
 export const DATABASE_IDENTIFIER_REGEX = /^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/;
 
 export const DATABASE_IDENTIFIER_MESSAGE =

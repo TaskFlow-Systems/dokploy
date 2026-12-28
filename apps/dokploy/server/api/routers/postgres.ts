@@ -53,6 +53,7 @@ import { audit } from "@/server/api/utils/audit";
 import { buildPostgresPasswordChangeCommand } from "@/server/api/utils/database-password";
 import { assertTargetEnvironmentAccess } from "@/server/api/utils/placement-access";
 import { removeDatabaseService } from "@/server/api/utils/remove-database-service";
+import { assertAppNameUpdateAllowed } from "@/server/api/utils/reserved-app-name";
 import {
 	assertServiceEnvironmentReadAccess,
 	getSharedEnvReadAccess,
@@ -374,6 +375,7 @@ export const postgresRouter = createTRPCRouter({
 				ctx,
 				service: postgres,
 				serviceId: postgres.postgresId,
+				serviceType: "postgres",
 				label: "Postgres",
 				panelOnly: input.panelOnly,
 				cancelBackups: async () => {
@@ -465,6 +467,7 @@ export const postgresRouter = createTRPCRouter({
 			);
 
 			const currentPostgres = await findPostgresById(postgresId);
+			assertAppNameUpdateAllowed(rest.appName, currentPostgres.appName);
 			const service = await updatePostgresById(
 				postgresId,
 				preserveSecretPlaceholderFields(rest, currentPostgres, [

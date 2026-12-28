@@ -47,6 +47,7 @@ import {
 import { audit } from "@/server/api/utils/audit";
 import { assertTargetEnvironmentAccess } from "@/server/api/utils/placement-access";
 import { removeDatabaseService } from "@/server/api/utils/remove-database-service";
+import { assertAppNameUpdateAllowed } from "@/server/api/utils/reserved-app-name";
 import {
 	assertServiceEnvironmentReadAccess,
 	getSharedEnvReadAccess,
@@ -406,6 +407,7 @@ export const libsqlRouter = createTRPCRouter({
 				ctx,
 				service: libsql,
 				serviceId: libsql.libsqlId,
+				serviceType: "libsql",
 				label: "Libsql",
 				panelOnly: input.panelOnly,
 				cancelBackups: async () => {
@@ -490,6 +492,7 @@ export const libsqlRouter = createTRPCRouter({
 				findLibsqlById(libsqlId),
 			);
 			const currentLibsql = await findLibsqlById(libsqlId);
+			assertAppNameUpdateAllowed(rest.appName, currentLibsql.appName);
 			await assertResourceLimitsWrite(ctx, "libsql", currentLibsql, rest);
 			const sqldPrimaryUrl = keepStoredUrlPassword(
 				rest.sqldPrimaryUrl,

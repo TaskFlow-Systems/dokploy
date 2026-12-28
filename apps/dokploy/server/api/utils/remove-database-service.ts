@@ -6,6 +6,7 @@ import {
 } from "@dokploy/server/utils/servers/action-error";
 import { TRPCError } from "@trpc/server";
 import { audit } from "@/server/api/utils/audit";
+import { cancelVolumeBackupJobsByOwner } from "@/server/utils/schedule-jobs";
 
 type RemovableDatabaseService = {
 	appName: string;
@@ -17,12 +18,21 @@ type RemovableDatabaseService = {
 	};
 };
 
+type RemovableDatabaseType =
+	| "postgres"
+	| "mysql"
+	| "mariadb"
+	| "mongo"
+	| "redis"
+	| "libsql";
+
 export const removeDatabaseService = async <
 	T extends RemovableDatabaseService,
 >(params: {
 	ctx: Parameters<typeof audit>[0];
 	service: T;
 	serviceId: string;
+	serviceType: RemovableDatabaseType;
 	label: string;
 	panelOnly?: boolean;
 	cancelBackups?: () => Promise<unknown>;
@@ -32,6 +42,7 @@ export const removeDatabaseService = async <
 		ctx,
 		service,
 		serviceId,
+		serviceType,
 		label,
 		panelOnly,
 		cancelBackups,
@@ -68,6 +79,8 @@ export const removeDatabaseService = async <
 			);
 		}
 	}
+
+	await cancelVolumeBackupJobsByOwner({ [`${serviceType}Id`]: serviceId });
 
 	await removeRecord();
 

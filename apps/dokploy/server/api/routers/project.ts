@@ -33,6 +33,7 @@ import {
 	updateUser,
 } from "@dokploy/server";
 import { db } from "@dokploy/server/db";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { reassignResources } from "@dokploy/server/services/assignment";
 import {
 	addNewEnvironment,
@@ -908,9 +909,11 @@ export const projectRouter = createTRPCRouter({
 						service: ["read"],
 					});
 					if (service.type === "application") {
-						await assertServiceRepositoryAllowed(
-							await findApplicationById(service.id),
-						);
+						const app = await findApplicationById(service.id);
+						await assertServiceRepositoryAllowed(app);
+						for (const secure of app.security ?? []) {
+							assertDecrypted(secure.password, "Basic auth password");
+						}
 					} else if (service.type === "compose") {
 						await assertServiceRepositoryAllowed(
 							await findComposeById(service.id),

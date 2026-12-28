@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 	audit: vi.fn(),
 	cancelJobs: vi.fn(),
 	cancelScheduleJobsByOwner: vi.fn(),
+	cancelVolumeBackupJobsByOwner: vi.fn(),
 	checkServiceAccess: vi.fn(),
 	cleanQueuesByApplication: vi.fn(),
 	cleanQueuesByCompose: vi.fn(),
@@ -34,6 +35,7 @@ const mocks = vi.hoisted(() => ({
 	deleteAllMiddlewares: vi.fn(),
 	deleteDeploymentFreezesForScope: vi.fn(),
 	findApplicationById: vi.fn(),
+	findBackupsByComposeId: vi.fn(),
 	findBackupsByDbId: vi.fn(),
 	findComposeById: vi.fn(),
 	findLibsqlById: vi.fn(),
@@ -43,6 +45,7 @@ const mocks = vi.hoisted(() => ({
 	findPostgresById: vi.fn(),
 	findPreviewDeploymentsByApplicationId: vi.fn(),
 	findRedisById: vi.fn(),
+	killDockerBuild: vi.fn(),
 	removeComposeDirectory: vi.fn(),
 	removeDeployments: vi.fn(),
 	removeDeploymentsByComposeId: vi.fn(),
@@ -103,6 +106,7 @@ vi.mock("@dokploy/server", () => ({
 	execAsync: vi.fn(),
 	execAsyncRemote: vi.fn(),
 	findApplicationById: mocks.findApplicationById,
+	findBackupsByComposeId: mocks.findBackupsByComposeId,
 	findBackupsByDbId: mocks.findBackupsByDbId,
 	findComposeById: mocks.findComposeById,
 	findComposeDeploymentOperation: vi.fn(),
@@ -281,7 +285,7 @@ vi.mock("@/server/api/utils/audit", () => ({
 vi.mock("@/server/queues/queueSetup", () => ({
 	cleanQueuesByApplication: mocks.cleanQueuesByApplication,
 	cleanQueuesByCompose: mocks.cleanQueuesByCompose,
-	killDockerBuild: vi.fn(),
+	killDockerBuild: mocks.killDockerBuild,
 	myQueue: {
 		add: vi.fn(),
 		getJob: vi.fn(),
@@ -300,6 +304,7 @@ vi.mock("@/server/utils/deploy", () => ({
 
 vi.mock("@/server/utils/schedule-jobs", () => ({
 	cancelScheduleJobsByOwner: mocks.cancelScheduleJobsByOwner,
+	cancelVolumeBackupJobsByOwner: mocks.cancelVolumeBackupJobsByOwner,
 }));
 
 const { applicationRouter } = await import("@/server/api/routers/application");
@@ -369,6 +374,7 @@ beforeEach(() => {
 		order.push("db.delete");
 		return [{ id: "deleted" }];
 	});
+	mocks.findBackupsByComposeId.mockResolvedValue([]);
 	mocks.cancelScheduleJobsByOwner.mockImplementation(async () => {
 		order.push("cancelSchedules");
 	});
@@ -1167,5 +1173,143 @@ describe("panelOnly: true authorization and organization boundary", () => {
 			code: "INTERNAL_SERVER_ERROR",
 			message: "Error reloading application: boom",
 		});
+	});
+
+	it("kills running build before removing application and survives a failed kill", async () => {
+		mocks.findApplicationById.mockResolvedValue(baseApplication());
+		mocks.findPreviewDeploymentsByApplicationId.mockResolvedValue([]);
+		mocks.killDockerBuild.mockImplementationOnce(async () => {
+			order.push("killDockerBuild:application");
+			throw new Error("ssh timeout");
+		});
+		mocks.cancelVolumeBackupJobsByOwner.mockImplementationOnce(async () => {
+			order.push("cancelVolumeBackups");
+		});
+		const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		await applicationRouter
+			.createCaller(createContext())
+			.delete({ applicationId: "app-1", panelOnly: false });
+
+		expect(mocks.killDockerBuild).toHaveBeenCalledWith(
+			"application",
+			"build-server-1",
+			"web-abc123",
+			{ timeoutMs: SERVER_ACTION_TIMEOUT_MS },
+		);
+		expect(mocks.cancelVolumeBackupJobsByOwner).toHaveBeenCalledWith({
+			applicationId: "app-1",
+		});
+		expect(order.indexOf("killDockerBuild:application")).toBeLessThan(
+			order.indexOf("removeServiceStrict:web-abc123"),
+		);
+		expect(order.indexOf("cancelVolumeBackups")).toBeLessThan(
+			order.indexOf("db.delete"),
+		);
+		expect(log).toHaveBeenCalled();
+		log.mockRestore();
+	});
+
+	it("bounds killDockerBuild with SERVER_ACTION_TIMEOUT_MS and still returns PRECONDITION_FAILED on a silent server", async () => {
+		mocks.findApplicationById.mockResolvedValue(baseApplication());
+		mocks.findPreviewDeploymentsByApplicationId.mockResolvedValue([]);
+		mocks.killDockerBuild.mockImplementationOnce(
+			async (
+				_type: string,
+				_serverId: string | null,
+				_appName: string,
+				options?: { timeoutMs?: number },
+			) => {
+				expect(options).toEqual({ timeoutMs: SERVER_ACTION_TIMEOUT_MS });
+				order.push("killDockerBuild:timed-out");
+			},
+		);
+		mocks.removeServiceStrict.mockRejectedValueOnce(
+			new Error("Remote command timed out"),
+		);
+
+		await expect(
+			applicationRouter
+				.createCaller(createContext())
+				.delete({ applicationId: "app-1", panelOnly: false }),
+		).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+		expect(order[0]).toBe("killDockerBuild:timed-out");
+	});
+
+	it("skips killing build on panelOnly delete but still cancels volume backups and compose backups", async () => {
+		mocks.findApplicationById.mockResolvedValue(baseApplication());
+		mocks.findPreviewDeploymentsByApplicationId.mockResolvedValue([]);
+		await applicationRouter
+			.createCaller(createContext())
+			.delete({ applicationId: "app-1", panelOnly: true });
+		expect(mocks.killDockerBuild).not.toHaveBeenCalled();
+		expect(mocks.cancelVolumeBackupJobsByOwner).toHaveBeenCalledWith({
+			applicationId: "app-1",
+		});
+
+		vi.clearAllMocks();
+		order.length = 0;
+		mocks.findComposeById.mockResolvedValue(baseCompose());
+		mocks.findBackupsByComposeId.mockResolvedValue([
+			{ backupId: "cb-1", enabled: true, schedule: "0 1 * * *" },
+		]);
+		mocks.cancelVolumeBackupJobsByOwner.mockImplementationOnce(async () => {
+			order.push("cancelVolumeBackups");
+		});
+		mocks.cancelJobs.mockImplementationOnce(async () => {
+			order.push("cancelComposeBackups");
+		});
+
+		await composeRouter.createCaller(createContext()).delete({
+			composeId: "compose-1",
+			deleteVolumes: false,
+			panelOnly: true,
+		});
+
+		expect(mocks.killDockerBuild).not.toHaveBeenCalled();
+		expect(mocks.cancelVolumeBackupJobsByOwner).toHaveBeenCalledWith({
+			composeId: "compose-1",
+		});
+		expect(mocks.findBackupsByComposeId).toHaveBeenCalledWith("compose-1");
+		expect(mocks.cancelJobs).toHaveBeenCalledWith([
+			{ backupId: "cb-1", enabled: true, schedule: "0 1 * * *" },
+		]);
+		expect(order.indexOf("cancelVolumeBackups")).toBeLessThan(
+			order.indexOf("db.delete"),
+		);
+		expect(order.indexOf("cancelComposeBackups")).toBeLessThan(
+			order.indexOf("db.delete"),
+		);
+	});
+
+	it("kills running build before stopping compose and survives a failed kill", async () => {
+		mocks.findComposeById.mockResolvedValue(baseCompose());
+		mocks.findBackupsByComposeId.mockResolvedValue([]);
+		mocks.killDockerBuild.mockImplementationOnce(async () => {
+			order.push("killDockerBuild:compose");
+			throw new Error("pkill failed");
+		});
+		mocks.stopComposeStrict.mockImplementationOnce(async () => {
+			order.push("stopComposeStrict");
+		});
+		const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		await composeRouter.createCaller(createContext()).delete({
+			composeId: "compose-1",
+			deleteVolumes: false,
+			panelOnly: false,
+		});
+
+		expect(mocks.killDockerBuild).toHaveBeenCalledWith(
+			"compose",
+			"server-1",
+			"stack-abc123",
+			{ timeoutMs: SERVER_ACTION_TIMEOUT_MS },
+		);
+		expect(order.indexOf("killDockerBuild:compose")).toBeLessThan(
+			order.indexOf("stopComposeStrict"),
+		);
+		expect(log).toHaveBeenCalled();
+		log.mockRestore();
 	});
 });

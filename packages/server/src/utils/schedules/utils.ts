@@ -200,6 +200,7 @@ export const runCommand = async (scheduleId: string) => {
 			}
 		} else if (scheduleType === "dokploy-server") {
 			const writeStream = createWriteStream(deployment.logPath, { flags: "a" });
+			const pendingUpdates: Promise<unknown>[] = [];
 			try {
 				const { SCHEDULES_PATH } = paths();
 				const fullPath = getScheduleDirectory(SCHEDULES_PATH, appName);
@@ -207,17 +208,27 @@ export const runCommand = async (scheduleId: string) => {
 				await spawnAsync(
 					"bash",
 					["-c", "./script.sh"],
-					async (data) => {
+					(data) => {
+						// Write synchronously so chunk order stays intact and no write
+						// runs after finally ends the stream while a PID update awaits.
 						if (writeStream.writable) {
-							// we need to extract the PID and Schedule ID from the data
-							const pid = data?.match(/PID: (\d+)/)?.[1];
-
-							if (pid) {
-								await updateDeployment(deployment.deploymentId, {
-									pid,
-								});
-							}
 							writeStream.write(data);
+						}
+						// we need to extract the PID and Schedule ID from the data
+						const pid = data?.match(/PID: (\d+)/)?.[1];
+
+						if (pid) {
+							pendingUpdates.push(
+								updateDeployment(deployment.deploymentId, {
+									pid,
+								}).catch((error) => {
+									// Recording the PID is secondary to the schedule run itself.
+									console.error(
+										`Failed to record PID for schedule deployment ${deployment.deploymentId}:`,
+										error,
+									);
+								}),
+							);
 						}
 					},
 					{
@@ -225,6 +236,7 @@ export const runCommand = async (scheduleId: string) => {
 					},
 				);
 			} finally {
+				await Promise.allSettled(pendingUpdates);
 				writeStream.end();
 			}
 		} else if (scheduleType === "server") {

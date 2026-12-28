@@ -58,6 +58,7 @@ import {
 	isRedactedSecretValue,
 	redactSecretFields,
 } from "@dokploy/server/utils/security/redaction";
+import { runBestEffort } from "@dokploy/server/utils/servers/best-effort";
 import { assertServerDestinationAllowed } from "@dokploy/server/utils/servers/destination";
 import { TRPCError } from "@trpc/server";
 import { observable } from "@trpc/server/observable";
@@ -832,6 +833,13 @@ export const serverRouter = createTRPCRouter({
 				});
 				await removeDeploymentsByServerId(currentServer);
 				await cancelScheduleJobsByOwner({ serverId: input.serverId });
+				await runBestEffort("cancel server docker cleanup job", () =>
+					applyDockerCleanupSchedule(
+						input.serverId,
+						currentServer.organizationId,
+						false,
+					),
+				);
 				await deleteServer(input.serverId);
 
 				if (IS_CLOUD) {

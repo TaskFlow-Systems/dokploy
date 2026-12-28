@@ -101,3 +101,25 @@ export const findBackupsByDbId = async (
 	});
 	return result || [];
 };
+
+export const findBackupsByComposeId = async (composeId: string) => {
+	const result = await db.query.backups.findMany({
+		where: eq(backups.composeId, composeId),
+		with: {
+			postgres: true,
+			mysql: true,
+			mariadb: true,
+			mongo: true,
+			libsql: true,
+			compose: true,
+			destination: {
+				columns: {
+					accessKey: false,
+					secretAccessKey: false,
+					encryptionKey: false,
+				},
+			},
+		},
+	});
+	return result || [];
+};

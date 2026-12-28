@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
 	findOwner: vi.fn(),
 	findBackups: vi.fn(),
+	findServerById: vi.fn(),
 	getAllServers: vi.fn(),
+	scheduledJobs: {} as Record<string, { cancel: ReturnType<typeof vi.fn> }>,
 	scheduleJob: vi.fn(),
 	scheduleBackup: vi.fn(),
 	startLogCleanup: vi.fn(),
@@ -11,7 +13,10 @@ const mocks = vi.hoisted(() => ({
 	sendDockerCleanupNotifications: vi.fn(),
 }));
 
-vi.mock("node-schedule", () => ({ scheduleJob: mocks.scheduleJob }));
+vi.mock("node-schedule", () => ({
+	scheduledJobs: mocks.scheduledJobs,
+	scheduleJob: mocks.scheduleJob,
+}));
 
 vi.mock("@dokploy/server/db", () => ({
 	db: {
@@ -30,6 +35,7 @@ vi.mock("@dokploy/server/services/web-server-settings", () => ({
 }));
 
 vi.mock("@dokploy/server/services/server", () => ({
+	findServerById: mocks.findServerById,
 	getAllServers: mocks.getAllServers,
 }));
 

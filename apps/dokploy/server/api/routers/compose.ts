@@ -14,6 +14,7 @@ import {
 	deleteMount,
 	execAsync,
 	execAsyncRemote,
+	findBackupsByComposeId,
 	findComposeById,
 	findComposeDeploymentOperation,
 	findDomainsByComposeId,
@@ -88,7 +89,10 @@ import {
 	redactSecretValue,
 	type SharedEnvReadAccess,
 } from "@dokploy/server/utils/security/redaction";
-import { toServerActionError } from "@dokploy/server/utils/servers/action-error";
+import {
+	SERVER_ACTION_TIMEOUT_MS,
+	toServerActionError,
+} from "@dokploy/server/utils/servers/action-error";
 import { runBestEffort } from "@dokploy/server/utils/servers/best-effort";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
@@ -133,8 +137,12 @@ import {
 	killDockerBuild,
 	myQueue,
 } from "@/server/queues/queueSetup";
+import { cancelJobs } from "@/server/utils/backup";
 import { cancelDeployment, deploy } from "@/server/utils/deploy";
-import { cancelScheduleJobsByOwner } from "@/server/utils/schedule-jobs";
+import {
+	cancelScheduleJobsByOwner,
+	cancelVolumeBackupJobsByOwner,
+} from "@/server/utils/schedule-jobs";
 import { generatePassword } from "@/templates/utils";
 import {
 	createTRPCRouter,
@@ -145,6 +153,7 @@ import { restoreApiKeyText } from "../utils/api-key-output-guard";
 import { audit } from "../utils/audit";
 import { assertDeploySourceCredentialAccess } from "../utils/deploy-source-access";
 import { assertTargetEnvironmentAccess } from "../utils/placement-access";
+import { assertAppNameUpdateAllowed } from "../utils/reserved-app-name";
 import {
 	assertServiceEnvironmentReadAccess,
 	getSharedEnvReadAccess,
@@ -519,6 +528,7 @@ export const composeRouter = createTRPCRouter({
 				requireSshKeyRead: true,
 			});
 			const currentCompose = await findComposeById(input.composeId);
+			assertAppNameUpdateAllowed(input.appName, currentCompose.appName);
 			await assertRepositorySourceAllowed(input, currentCompose);
 			const updateData = preserveSecretPlaceholderFields(
 				{
@@ -597,6 +607,14 @@ export const composeRouter = createTRPCRouter({
 			}
 
 			if (!input.panelOnly) {
+				await runBestEffort(`kill build for ${composeResult.appName}`, () =>
+					killDockerBuild(
+						"compose",
+						composeResult.serverId,
+						composeResult.appName,
+						{ timeoutMs: SERVER_ACTION_TIMEOUT_MS },
+					),
+				);
 				try {
 					await stopComposeStrict(composeResult, input.deleteVolumes);
 				} catch (error) {
@@ -605,6 +623,11 @@ export const composeRouter = createTRPCRouter({
 			}
 
 			await cancelScheduleJobsByOwner({ composeId: input.composeId });
+			await cancelVolumeBackupJobsByOwner({ composeId: input.composeId });
+			await runBestEffort("cancel compose backup jobs", async () => {
+				const composeBackups = await findBackupsByComposeId(input.composeId);
+				await cancelJobs(composeBackups);
+			});
 			await deleteDeploymentFreezesForScope("compose", input.composeId);
 
 			await db

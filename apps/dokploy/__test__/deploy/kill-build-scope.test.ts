@@ -15,6 +15,7 @@ vi.mock("../../../../packages/server/src/utils/process/execAsync", () => ({
 	execAsyncRemote: mocks.execAsyncRemote,
 }));
 
+import { ExecError } from "@dokploy/server/utils/process/ExecError";
 import { killDockerBuild } from "@/server/queues/queueSetup";
 
 const signalledBy = (command: string, processCommandLine: string) => {
@@ -93,5 +94,65 @@ describe("killDockerBuild", () => {
 				"docker compose --project-name=my-stack-a1b2c3 up --build",
 			),
 		).toBe(true);
+	});
+
+	it("passes timeoutMs when provided and omits it for default callers", async () => {
+		mocks.execAsyncRemote.mockResolvedValue({
+			stdout: "",
+			stderr: "",
+		} as never);
+
+		await killDockerBuild("application", "srv-1", "my-app-a1b2c3", {
+			timeoutMs: 20_000,
+		});
+		expect(mocks.execAsyncRemote).toHaveBeenLastCalledWith(
+			"srv-1",
+			expect.stringContaining("pkill -2 -f"),
+			undefined,
+			{ timeoutMs: 20_000 },
+		);
+
+		await killDockerBuild("application", "srv-1", "my-app-a1b2c3");
+		expect(mocks.execAsyncRemote).toHaveBeenLastCalledWith(
+			"srv-1",
+			expect.stringContaining("pkill -2 -f"),
+		);
+	});
+
+	it("does not log an error when pkill exits 1 (no running build), locally or over SSH", async () => {
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		mocks.execAsync.mockRejectedValueOnce(
+			new ExecError("Command execution failed: exit code 1", {
+				command: "pkill",
+				exitCode: 1,
+			}),
+		);
+		mocks.execAsyncRemote.mockRejectedValueOnce(
+			new ExecError("Remote command failed with exit code 1", {
+				command: "pkill",
+				exitCode: 1,
+				serverId: "srv-1",
+			}),
+		);
+
+		await killDockerBuild("application", null, "my-app-a1b2c3");
+		await killDockerBuild("compose", "srv-1", "my-stack-a1b2c3", {
+			timeoutMs: 20_000,
+		});
+
+		expect(errorSpy).not.toHaveBeenCalled();
+
+		mocks.execAsyncRemote.mockRejectedValueOnce(
+			new ExecError("Remote command failed with exit code 2", {
+				command: "pkill",
+				exitCode: 2,
+				serverId: "srv-1",
+			}),
+		);
+		await killDockerBuild("compose", "srv-1", "my-stack-a1b2c3", {
+			timeoutMs: 20_000,
+		});
+		expect(errorSpy).toHaveBeenCalledTimes(1);
+		errorSpy.mockRestore();
 	});
 });
