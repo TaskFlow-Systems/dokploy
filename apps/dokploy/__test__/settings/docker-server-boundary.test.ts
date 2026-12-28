@@ -176,6 +176,7 @@ vi.mock("@dokploy/server/services/sensitive-action", () => ({
 
 vi.mock("@dokploy/server/services/permission", () => ({
 	checkPermission: mocks.checkPermission,
+	hasPermission: vi.fn(async () => true),
 }));
 
 vi.mock("@dokploy/server/services/known-secrets", async () => {

@@ -319,30 +319,23 @@ export const getScheduleDatabase = (schedule: ScheduleExtended) =>
 
 export const getScheduleServerId = (schedule: ScheduleExtended) =>
 	schedule.serverId ||
+	schedule.server?.serverId ||
 	schedule.application?.serverId ||
 	schedule.compose?.serverId ||
-	getScheduleDatabase(schedule)?.serverId;
+	getScheduleDatabase(schedule)?.serverId ||
+	null;
+
+export const getScheduleOrganizationId = (schedule: ScheduleExtended) =>
+	schedule.application?.environment?.project?.organizationId ||
+	schedule.compose?.environment?.project?.organizationId ||
+	getScheduleDatabase(schedule)?.environment?.project?.organizationId ||
+	schedule.server?.organization?.id ||
+	schedule.organizationId ||
+	null;
 
 export const findScheduleOrganizationId = async (scheduleId: string) => {
 	const schedule = await findScheduleById(scheduleId);
-
-	if (schedule?.application) {
-		return schedule?.application?.environment?.project?.organizationId;
-	}
-	if (schedule?.compose) {
-		return schedule?.compose?.environment?.project?.organizationId;
-	}
-	const database = getScheduleDatabase(schedule);
-	if (database) {
-		return database.environment.project.organizationId;
-	}
-	if (schedule?.server) {
-		return schedule?.server?.organization?.id;
-	}
-	if (schedule?.organizationId) {
-		return schedule.organizationId;
-	}
-	return null;
+	return getScheduleOrganizationId(schedule);
 };
 
 export const deleteSchedule = async (scheduleId: string) => {

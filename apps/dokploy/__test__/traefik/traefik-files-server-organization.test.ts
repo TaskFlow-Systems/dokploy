@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@dokploy/server/services/permission", () => ({
 	checkPermission: vi.fn(async () => undefined),
+	hasPermission: vi.fn(async () => true),
 	// The fork keeps the panel host's Traefik files to owners and admins.
 	findMemberByUserId: vi.fn(async () => ({ role: "admin" })),
 }));

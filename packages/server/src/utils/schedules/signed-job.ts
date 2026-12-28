@@ -2,7 +2,11 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { CLEANUP_CRON_JOB } from "@dokploy/server/constants";
 import { readSecret } from "@dokploy/server/db/constants";
 import { findBackupById } from "@dokploy/server/services/backup";
-import { findScheduleById } from "@dokploy/server/services/schedule";
+import {
+	findScheduleById,
+	getScheduleOrganizationId,
+	getScheduleServerId,
+} from "@dokploy/server/services/schedule";
 import { findServerById } from "@dokploy/server/services/server";
 import { findVolumeBackupById } from "@dokploy/server/services/volume-backups";
 import { isBackupScheduleTargetBound } from "@dokploy/server/utils/backups/invariant";
@@ -129,23 +133,6 @@ const getVolumeBackupService = (
 	volumeBackup.redis ||
 	volumeBackup.libsql ||
 	volumeBackup.compose ||
-	null;
-
-const getScheduleServerId = (
-	schedule: Awaited<ReturnType<typeof findScheduleById>>,
-) =>
-	schedule.server?.serverId ||
-	schedule.application?.serverId ||
-	schedule.compose?.serverId ||
-	null;
-
-const getScheduleOrganizationId = (
-	schedule: Awaited<ReturnType<typeof findScheduleById>>,
-) =>
-	schedule.organizationId ||
-	schedule.server?.organization?.id ||
-	schedule.application?.environment?.project?.organizationId ||
-	schedule.compose?.environment?.project?.organizationId ||
 	null;
 
 const buildScope = async (

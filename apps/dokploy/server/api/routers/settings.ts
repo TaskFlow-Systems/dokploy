@@ -102,7 +102,10 @@ import {
 import { db } from "@dokploy/server/db";
 import { cronExpressionSchema } from "@dokploy/server/db/validations/cron";
 import { assertNoTraefikDeletion } from "@dokploy/server/services/domain-overview";
-import { checkPermission } from "@dokploy/server/services/permission";
+import {
+	checkPermission,
+	hasPermission,
+} from "@dokploy/server/services/permission";
 import {
 	acquireTraefikOperation,
 	runningTraefikOperation,
@@ -189,8 +192,34 @@ const assertNotCloudPanelHost = (serverId?: string | null) => {
 const traefikUpdateLocks = new Map<string, symbol>();
 const traefikUpdateErrors = new Map<string, string>();
 
+const WEB_SERVER_SETTINGS_PERMISSIONS: Parameters<typeof hasPermission>[1][] = [
+	{ organization: ["update"] },
+	{ server: ["read"] },
+	{ docker: ["read"] },
+	{ traefikFiles: ["read"] },
+	{ sandbox: ["read"] },
+	{ service: ["create"] },
+	{ destination: ["read"] },
+	{ destination: ["create"] },
+];
+
+const assertCanReadWebServerSettings = async (
+	ctx: Parameters<typeof hasPermission>[0],
+) => {
+	for (const permission of WEB_SERVER_SETTINGS_PERMISSIONS) {
+		if (await hasPermission(ctx, permission)) {
+			return;
+		}
+	}
+	throw new TRPCError({
+		code: "UNAUTHORIZED",
+		message: "You are not authorized to access web server settings",
+	});
+};
+
 export const settingsRouter = createTRPCRouter({
-	getWebServerSettings: protectedProcedure.query(async () => {
+	getWebServerSettings: protectedProcedure.query(async ({ ctx }) => {
+		await assertCanReadWebServerSettings(ctx);
 		if (IS_CLOUD) {
 			return null;
 		}
