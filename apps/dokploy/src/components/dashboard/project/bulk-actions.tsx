@@ -1,6 +1,7 @@
 import { ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { PanelOnlyDeleteSection } from "~/components/shared/panel-only-delete";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
@@ -28,6 +29,10 @@ import {
 import { VERIFICATION_CANCELLED_MESSAGE } from "~/lib/sensitive-action";
 import { api } from "~/utils/api";
 import { useServiceActions } from "~/utils/hooks/use-service-actions";
+import {
+	getDeleteErrorMessage,
+	isServerPreconditionError,
+} from "~/utils/panel-only-delete";
 import type { CanvasService } from "./services";
 
 const ACTIONS = {
@@ -72,6 +77,10 @@ type BulkAction = keyof typeof ACTIONS;
 const countServices = (count: number) =>
 	`${count} ${count === 1 ? "service" : "services"}`;
 
+const isDeployableFrozen = (service: CanvasService) =>
+	(service.type === "application" || service.type === "compose") &&
+	Boolean(service.deployFreeze);
+
 interface Props {
 	services: CanvasService[];
 	environmentId: string;
@@ -87,6 +96,13 @@ export const BulkActions = ({ services, environmentId, onDone }: Props) => {
 	const [open, setOpen] = useState(false);
 	const [targetId, setTargetId] = useState("");
 	const [deleteVolumes, setDeleteVolumes] = useState(false);
+	const [forceFrozen, setForceFrozen] = useState(false);
+	const [panelOnlyRetry, setPanelOnlyRetry] = useState<{
+		services: CanvasService[];
+		otherFailedIds: string[];
+		message: string;
+	} | null>(null);
+	const [panelOnlyChecked, setPanelOnlyChecked] = useState(false);
 	const [pending, setPending] = useState(false);
 
 	const relocating = action === "move" || action === "duplicate";
@@ -97,20 +113,65 @@ export const BulkActions = ({ services, environmentId, onDone }: Props) => {
 	const { label, done, description } = ACTIONS[action];
 	const destructive = action === "stop" || action === "delete";
 	const deploying =
-		action === "delete" ? services.filter((s) => s.status === "running") : [];
+		action === "delete" && !panelOnlyRetry
+			? services.filter((s) => s.status === "running")
+			: [];
+	const frozenServices =
+		action === "deploy" ? services.filter(isDeployableFrozen) : [];
+	const hasFrozen = frozenServices.length > 0;
+	const allFrozen = hasFrozen && frozenServices.length === services.length;
+
+	const resetDialogState = () => {
+		setTargetId("");
+		setDeleteVolumes(false);
+		setForceFrozen(false);
+		setPanelOnlyRetry(null);
+		setPanelOnlyChecked(false);
+	};
 
 	const openDialog = (next: BulkAction) => {
 		setAction(next);
-		setTargetId("");
-		setDeleteVolumes(false);
+		resetDialogState();
 		setOpen(true);
 	};
 
-	const runAction = (service: CanvasService) => {
+	const closeDialog = () => {
+		if (panelOnlyRetry) {
+			const remainingIds = [
+				...panelOnlyRetry.otherFailedIds,
+				...panelOnlyRetry.services.map((s) => s.id),
+			];
+			resetDialogState();
+			setOpen(false);
+			onDone(remainingIds);
+			return;
+		}
+		resetDialogState();
+		setOpen(false);
+	};
+
+	const invalidateAll = async (affectedServices: CanvasService[]) => {
+		await Promise.all([
+			utils.environment.one.invalidate(),
+			utils.environment.byProjectId.invalidate(),
+			utils.project.all.invalidate(),
+			utils.project.one.invalidate(),
+			...[...new Set(affectedServices.map((s) => s.type))].map((type) =>
+				utils[type].one.invalidate(),
+			),
+		]);
+	};
+
+	const runAction = (
+		service: CanvasService,
+		options?: { force?: boolean; panelOnly?: boolean },
+	) => {
 		if (action !== "duplicate") {
 			return runServiceAction(action, service, {
-				deleteVolumes,
+				deleteVolumes: options?.panelOnly ? false : deleteVolumes,
+				panelOnly: options?.panelOnly,
 				targetEnvironmentId: targetId,
+				force: options?.force,
 			});
 		}
 		// With duplicateInSameProject, sourceEnvironmentId is where the copy is created.
@@ -123,40 +184,100 @@ export const BulkActions = ({ services, environmentId, onDone }: Props) => {
 		});
 	};
 
-	const runAll = async () => {
+	const onConfirm = async () => {
+		setPending(true);
+		if (action === "delete" && panelOnlyRetry) {
+			const failedIds: string[] = [];
+			let succeeded = 0;
+			for (const [index, service] of panelOnlyRetry.services.entries()) {
+				try {
+					await runAction(service, { panelOnly: true });
+					succeeded++;
+				} catch (error) {
+					const message = getDeleteErrorMessage(error, "Unknown error");
+					if (message === VERIFICATION_CANCELLED_MESSAGE) {
+						toast.error(message);
+						failedIds.push(
+							...panelOnlyRetry.services.slice(index).map((s) => s.id),
+						);
+						break;
+					}
+					toast.error(`${service.name}: ${message}`);
+					failedIds.push(service.id);
+				}
+			}
+			if (succeeded > 0) {
+				toast.success(`${countServices(succeeded)} removed from panel`);
+			}
+			await invalidateAll(panelOnlyRetry.services);
+			const remainingIds = [...panelOnlyRetry.otherFailedIds, ...failedIds];
+			setPending(false);
+			resetDialogState();
+			setOpen(false);
+			onDone(remainingIds);
+			return;
+		}
+
 		const failedIds: string[] = [];
+		const preconditionFailed: Array<{
+			service: CanvasService;
+			message: string;
+		}> = [];
+		let succeeded = 0;
+		let skippedFrozenCount = 0;
+
 		for (const [index, service] of services.entries()) {
+			const isFrozen = action === "deploy" && isDeployableFrozen(service);
+			if (isFrozen && !forceFrozen) {
+				skippedFrozenCount++;
+				continue;
+			}
 			try {
-				await runAction(service);
+				await runAction(service, isFrozen ? { force: true } : undefined);
+				succeeded++;
 			} catch (error) {
-				const { message } = error as Error;
+				const message =
+					action === "delete"
+						? getDeleteErrorMessage(error, "Unknown error")
+						: (error as Error).message;
 				if (message === VERIFICATION_CANCELLED_MESSAGE) {
 					toast.error(message);
 					failedIds.push(...services.slice(index).map((s) => s.id));
 					break;
 				}
-				toast.error(`${service.name}: ${message}`);
-				failedIds.push(service.id);
+				if (action === "delete" && isServerPreconditionError(error)) {
+					preconditionFailed.push({ service, message });
+				} else {
+					toast.error(`${service.name}: ${message}`);
+					failedIds.push(service.id);
+				}
 			}
 		}
-		return failedIds;
-	};
 
-	const onConfirm = async () => {
-		setPending(true);
-		const failedIds = await runAll();
-		const succeeded = services.length - failedIds.length;
 		if (succeeded > 0) toast.success(`${countServices(succeeded)} ${done}`);
-		await Promise.all([
-			utils.environment.one.invalidate(),
-			utils.environment.byProjectId.invalidate(),
-			utils.project.all.invalidate(),
-			utils.project.one.invalidate(),
-			...[...new Set(services.map((s) => s.type))].map((type) =>
-				utils[type].one.invalidate(),
-			),
-		]);
+		if (skippedFrozenCount > 0) {
+			toast.info(`${countServices(skippedFrozenCount)} skipped (frozen)`);
+		}
+		await invalidateAll(services);
 		setPending(false);
+
+		if (action === "delete" && preconditionFailed.length > 0) {
+			const firstFailure = preconditionFailed[0];
+			const retryMessage =
+				preconditionFailed.length === 1 && firstFailure
+					? `${firstFailure.service.name}: ${firstFailure.message}`
+					: `${countServices(preconditionFailed.length)} could not be removed from the server: ${preconditionFailed.map((f) => `${f.service.name}: ${f.message}`).join("; ")}`;
+			toast.error(retryMessage);
+			setPanelOnlyChecked(false);
+			setPanelOnlyRetry({
+				services: preconditionFailed.map((f) => f.service),
+				otherFailedIds: failedIds,
+				message: retryMessage,
+			});
+			return;
+		}
+
+		resetDialogState();
 		setOpen(false);
 		onDone(failedIds);
 	};
@@ -220,16 +341,27 @@ export const BulkActions = ({ services, environmentId, onDone }: Props) => {
 					)}
 				</DropdownMenuContent>
 			</DropdownMenu>
-			<Dialog open={open} onOpenChange={(next) => !pending && setOpen(next)}>
+			<Dialog
+				open={open}
+				onOpenChange={(next) => {
+					if (!next && !pending) closeDialog();
+				}}
+			>
 				<DialogContent className="sm:max-w-md">
 					<DialogHeader>
 						<DialogTitle>
-							{label} {countServices(services.length)}?
+							{panelOnlyRetry
+								? `Remove ${countServices(panelOnlyRetry.services.length)} from panel?`
+								: `${label} ${countServices(services.length)}?`}
 						</DialogTitle>
-						<DialogDescription>{description}</DialogDescription>
+						<DialogDescription>
+							{panelOnlyRetry
+								? "Some services could not be removed from the server. You can remove them from the panel only."
+								: description}
+						</DialogDescription>
 					</DialogHeader>
 					<ul className="max-h-48 overflow-y-auto rounded-md border px-3 py-2 text-sm">
-						{services.map((service) => (
+						{(panelOnlyRetry?.services ?? services).map((service) => (
 							<li key={service.id} className="truncate py-0.5">
 								{service.name}
 							</li>
@@ -269,7 +401,29 @@ export const BulkActions = ({ services, environmentId, onDone }: Props) => {
 							</Select>
 						</div>
 					)}
+					{action === "deploy" && hasFrozen && (
+						<div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3">
+							<label
+								htmlFor="bulk-force-frozen"
+								className="flex cursor-pointer items-center gap-2 text-sm font-medium"
+							>
+								<Checkbox
+									id="bulk-force-frozen"
+									checked={forceFrozen}
+									onCheckedChange={(checked) =>
+										setForceFrozen(checked === true)
+									}
+								/>
+								Force deploy frozen services ({frozenServices.length})
+							</label>
+							<p className="text-xs text-muted-foreground">
+								Frozen: {frozenServices.map((s) => s.name).join(", ")}. When
+								unchecked, frozen services are skipped without unfreezing.
+							</p>
+						</div>
+					)}
 					{action === "delete" &&
+						!panelOnlyRetry &&
 						services.some((s) => s.type === "compose") && (
 							<label
 								htmlFor="bulk-delete-volumes"
@@ -285,6 +439,17 @@ export const BulkActions = ({ services, environmentId, onDone }: Props) => {
 								Also delete the volumes of compose services
 							</label>
 						)}
+					{panelOnlyRetry && (
+						<PanelOnlyDeleteSection
+							id="bulk-panel-only-delete"
+							offered
+							checked={panelOnlyChecked}
+							onCheckedChange={setPanelOnlyChecked}
+							errorMessage={panelOnlyRetry.message}
+							count={panelOnlyRetry.services.length}
+							disabled={pending}
+						/>
+					)}
 					{deploying.length > 0 && (
 						<p className="text-sm text-destructive">
 							Still deploying, wait for them or stop them first:{" "}
@@ -295,17 +460,27 @@ export const BulkActions = ({ services, environmentId, onDone }: Props) => {
 						<Button
 							variant="secondary"
 							disabled={pending}
-							onClick={() => setOpen(false)}
+							onClick={closeDialog}
 						>
 							Cancel
 						</Button>
 						<Button
 							variant={destructive ? "destructive" : "default"}
 							isLoading={pending}
-							disabled={(relocating && !targetId) || deploying.length > 0}
+							disabled={
+								panelOnlyRetry
+									? !panelOnlyChecked
+									: (relocating && !targetId) ||
+										deploying.length > 0 ||
+										(action === "deploy" && allFrozen && !forceFrozen)
+							}
 							onClick={onConfirm}
 						>
-							{label}
+							{panelOnlyRetry
+								? "Remove from panel"
+								: action === "deploy" && hasFrozen && forceFrozen
+									? "Force deploy"
+									: label}
 						</Button>
 					</DialogFooter>
 				</DialogContent>

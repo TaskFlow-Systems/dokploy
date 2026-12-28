@@ -39,6 +39,8 @@ export const UserMenu = ({ collapsed }: { collapsed: boolean }) => {
 	const queryClient = useQueryClient();
 	const { data: user } = api.user.get.useQuery();
 	const { data: isCloud } = api.settings.isCloud.useQuery();
+	const { data: dokployVersionData } =
+		api.settings.getDokployVersionData.useQuery();
 	const { config: whitelabeling } = useWhitelabeling();
 	const fullName =
 		`${user?.user?.firstName ?? ""} ${user?.user?.lastName ?? ""}`.trim();
@@ -148,6 +150,27 @@ export const UserMenu = ({ collapsed }: { collapsed: boolean }) => {
 					<LogOut className="text-muted-foreground" />
 					Log out
 				</DropdownMenuItem>
+				{dokployVersionData && (
+					<>
+						<DropdownMenuSeparator />
+						<div className="px-2 py-1.5 text-[11px] leading-4 text-muted-foreground">
+							<div className="flex items-center justify-between gap-3">
+								<span>Official</span>
+								<span className="truncate font-mono">
+									{dokployVersionData.officialVersion}
+								</span>
+							</div>
+							{dokployVersionData.isFork && (
+								<div className="flex items-center justify-between gap-3">
+									<span>Fork</span>
+									<span className="truncate font-mono">
+										{dokployVersionData.forkVersion}
+									</span>
+								</div>
+							)}
+						</div>
+					</>
+				)}
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);

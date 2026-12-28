@@ -20,6 +20,7 @@ import { Configure2FA } from "~/components/dashboard/settings/profile/configure-
 import { DeleteAccount } from "~/components/dashboard/settings/profile/delete-account";
 import { Enable2FA } from "~/components/dashboard/settings/profile/enable-2fa";
 import { ManagePasskeys } from "~/components/dashboard/settings/profile/manage-passkeys";
+import { AlertBlock } from "~/components/shared/alert-block";
 import { DialogAction } from "~/components/shared/dialog-action";
 import { StatusPill } from "~/components/shared/list-states";
 import { UserAvatar } from "~/components/shared/user-avatar";
@@ -48,6 +49,9 @@ export function ProfileSection() {
 	const { data: isCloud } = api.settings.isCloud.useQuery();
 	const { data } = api.user.get.useQuery();
 	const { data: hasPassword } = api.user.hasPassword.useQuery();
+	const canToggleMcp = isCloud === false && Boolean(data?.isInstanceOwner);
+	const { data: mcpSettings, refetch: refetchMcpSettings } =
+		api.mcp.settings.useQuery(undefined, { enabled: canToggleMcp });
 
 	if (!data) return null;
 
@@ -77,10 +81,10 @@ export function ProfileSection() {
 					<ApiKeysPanel />
 				</Block>
 			)}
-			{permissions?.api.read && (
-				<McpBlock canToggle={isCloud === false && data.isInstanceOwner} />
+			{permissions?.api.read && canToggleMcp && mcpSettings && (
+				<McpBlock data={mcpSettings} onRefetch={refetchMcpSettings} />
 			)}
-			<ConnectedApps />
+			{mcpSettings?.envEnabled && mcpSettings?.enabled && <ConnectedApps />}
 			{data.isInstanceOwner && (
 				<Block
 					title="Ownership"
@@ -494,18 +498,21 @@ function ApiKeysPanel() {
 	);
 }
 
-function McpBlock({ canToggle }: { canToggle: boolean }) {
-	const { data, refetch } = api.mcp.settings.useQuery();
+function McpBlock({
+	data,
+	onRefetch,
+}: {
+	data: { enabled: boolean; envEnabled: boolean; url: string | null };
+	onRefetch: () => Promise<unknown>;
+}) {
 	const { mutateAsync, isPending } = api.mcp.updateSettings.useMutation();
 
-	const url = data?.enabled ? data.url : null;
-
-	if (!data || (!canToggle && !url)) return null;
+	const url = data.envEnabled && data.enabled ? data.url : null;
 
 	const onToggle = async (enabled: boolean) => {
 		try {
 			await mutateAsync({ enabled });
-			await refetch();
+			await onRefetch();
 			toast.success(enabled ? "MCP enabled" : "MCP disabled");
 		} catch (error) {
 			toast.error(
@@ -520,20 +527,29 @@ function McpBlock({ canToggle }: { canToggle: boolean }) {
 			description="Let AI clients like Claude or Cursor manage your services."
 		>
 			<div className={cn(panel, "divide-y divide-border")}>
-				{canToggle && (
-					<Row
-						title="Enable MCP"
-						description="Applies to every user of this instance."
-					>
-						<Switch
-							aria-label="Enable MCP"
-							checked={data.enabled}
-							onCheckedChange={onToggle}
-							disabled={isPending || (!data.url && !data.enabled)}
-						/>
-					</Row>
+				{!data.envEnabled && (
+					<div className="p-4">
+						<AlertBlock type="warning">
+							Built-in MCP is disabled by server policy. Set{" "}
+							<code>DOKPLOY_MCP_ENABLED=true</code> in the panel environment to
+							enable it.
+						</AlertBlock>
+					</div>
 				)}
-				{canToggle && !data.url && (
+				<Row
+					title="Enable MCP"
+					description="Applies to every user of this instance."
+				>
+					<Switch
+						aria-label="Enable MCP"
+						checked={data.enabled}
+						onCheckedChange={onToggle}
+						disabled={
+							isPending || !data.envEnabled || (!data.url && !data.enabled)
+						}
+					/>
+				</Row>
+				{data.envEnabled && !data.url && (
 					<p className="m-0 px-4 py-3 text-xs text-muted-foreground">
 						Requires a domain with HTTPS.{" "}
 						<Link

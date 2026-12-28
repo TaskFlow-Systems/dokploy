@@ -5,6 +5,7 @@ import {
 	ChevronRight,
 	CreditCard,
 	FolderKanban,
+	Globe,
 	type LucideIcon,
 	Plug,
 	Server,
@@ -130,6 +131,7 @@ const WorkspaceItems = ({ collapsed }: { collapsed: boolean }) => {
 		permissions?.domain.read ||
 		permissions?.backup.read ||
 		permissions?.volumeBackup.read;
+	const canSeeDomains = !!permissions?.traefikFiles.read;
 
 	return (
 		<>
@@ -152,6 +154,16 @@ const WorkspaceItems = ({ collapsed }: { collapsed: boolean }) => {
 						{...itemProps(pathname.startsWith("/services"), collapsed)}
 					>
 						<ItemLabel icon={Boxes} label="Services" collapsed={collapsed} />
+					</Link>
+				</ItemTooltip>
+			)}
+			{canSeeDomains && (
+				<ItemTooltip label="Domains" collapsed={collapsed}>
+					<Link
+						to="/domains"
+						{...itemProps(pathname.startsWith("/domains"), collapsed)}
+					>
+						<ItemLabel icon={Globe} label="Domains" collapsed={collapsed} />
 					</Link>
 				</ItemTooltip>
 			)}

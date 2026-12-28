@@ -28,12 +28,27 @@ export const useNodeActions = (environmentId: string) => {
 
 	const [deleting, setDeleting] = useState<CanvasService | null>(null);
 
+	const isFrozenDeploy = (
+		service: CanvasService,
+		action: "deploy" | "start" | "stop",
+	) =>
+		action === "deploy" &&
+		(service.type === "application" || service.type === "compose") &&
+		Boolean(service.deployFreeze);
+
 	const runAction = async (
 		service: CanvasService,
 		action: "deploy" | "start" | "stop",
 	) => {
-		await runServiceAction(action, service)
-			?.then(() => toast.success(`${service.name}: ${action} requested`))
+		const force = isFrozenDeploy(service, action);
+		await runServiceAction(action, service, force ? { force: true } : undefined)
+			?.then(() =>
+				toast.success(
+					force
+						? `${service.name}: force deploy requested`
+						: `${service.name}: ${action} requested`,
+				),
+			)
 			.catch((error: Error) => toast.error(error.message));
 		await Promise.all([
 			utils.environment.one.invalidate({ environmentId }),
@@ -46,6 +61,10 @@ export const useNodeActions = (environmentId: string) => {
 		if (action === "delete") return setDeleting(service);
 		setConfirm({ service, action });
 	};
+
+	const isFrozenConfirm = confirm
+		? isFrozenDeploy(confirm.service, confirm.action)
+		: false;
 
 	const dialog = (
 		<>
@@ -63,13 +82,19 @@ export const useNodeActions = (environmentId: string) => {
 				<AlertDialogContent>
 					<AlertDialogHeader>
 						<AlertDialogTitle>
-							{confirm?.action === "stop" ? "Stop" : "Deploy"}{" "}
+							{confirm?.action === "stop"
+								? "Stop"
+								: isFrozenConfirm
+									? "Force deploy"
+									: "Deploy"}{" "}
 							{confirm?.service.name}?
 						</AlertDialogTitle>
 						<AlertDialogDescription>
 							{confirm?.action === "stop"
 								? "The service will stop serving traffic until it is started again."
-								: "This starts a new deployment of the service."}
+								: isFrozenConfirm
+									? "Deploys are currently frozen — confirming will run a one-off forced deploy without unfreezing."
+									: "This starts a new deployment of the service."}
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
@@ -80,7 +105,11 @@ export const useNodeActions = (environmentId: string) => {
 								confirm && runAction(confirm.service, confirm.action)
 							}
 						>
-							{confirm?.action === "stop" ? "Stop" : "Deploy"}
+							{confirm?.action === "stop"
+								? "Stop"
+								: isFrozenConfirm
+									? "Force deploy"
+									: "Deploy"}
 						</AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>
