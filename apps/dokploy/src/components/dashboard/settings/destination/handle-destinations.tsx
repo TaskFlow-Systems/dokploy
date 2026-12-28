@@ -128,6 +128,15 @@ const createAddDestinationSchema = (keysRequired: boolean) =>
 				}
 			}
 
+			if (data.accessKeyId.trim().startsWith("enc:v1:")) {
+				ctx.addIssue({
+					code: "custom",
+					message:
+						"Stored access key could not be decrypted. Enter a new Access Key ID.",
+					path: ["accessKeyId"],
+				});
+			}
+
 			if (data.provider !== "AWS" && !data.endpoint.trim()) {
 				ctx.addIssue({
 					code: "custom",
@@ -341,6 +350,7 @@ export const HandleDestinations = ({ destinationId }: Props) => {
 		const connectionString = `:s3,${connectionParams.join(",")}:${bucket}`;
 
 		await testConnection({
+			...(destinationId ? { destinationId } : {}),
 			provider,
 			accessKey,
 			bucket,
@@ -463,6 +473,10 @@ export const HandleDestinations = ({ destinationId }: Props) => {
 								"accessKeyId",
 								`Access key ID${canUseKeyless ? " (optional)" : ""}`,
 								"AKIA…",
+								undefined,
+								accessKeyId.trim().startsWith("enc:v1:")
+									? "Stored access key could not be decrypted. Enter a new Access Key ID to test or save."
+									: undefined,
 							)}
 							{textField(
 								"secretAccessKey",
