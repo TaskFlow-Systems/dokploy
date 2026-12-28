@@ -2,6 +2,7 @@ import {
 	BUILD_TOKEN_REGEX,
 	isSafeBuildPath,
 } from "@dokploy/server/db/schema/utils";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { resolveServiceNetworks } from "@dokploy/server/services/network";
 import { findRegistryByIdWithCredentials } from "@dokploy/server/services/registry";
 import { calculateServiceResources } from "@dokploy/server/services/resource-limit-profile";
@@ -344,19 +345,23 @@ export const getAuthConfig = async (application: ApplicationNested) => {
 
 	if (sourceType === "docker") {
 		if (username && password) {
-			return { password, username, serveraddress: registryUrl || "" };
+			return {
+				password: assertDecrypted(password, "Application registry password"),
+				username,
+				serveraddress: registryUrl || "",
+			};
 		}
 	} else if (registry) {
 		const r = await findRegistryByIdWithCredentials(registry.registryId);
 		return {
-			password: r.password,
+			password: assertDecrypted(r.password, "Registry password"),
 			username: r.username,
 			serveraddress: r.registryUrl,
 		};
 	} else if (buildRegistry) {
 		const r = await findRegistryByIdWithCredentials(buildRegistry.registryId);
 		return {
-			password: r.password,
+			password: assertDecrypted(r.password, "Registry password"),
 			username: r.username,
 			serveraddress: r.registryUrl,
 		};

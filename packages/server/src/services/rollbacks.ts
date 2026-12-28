@@ -7,6 +7,7 @@ import {
 	deployments as deploymentsSchema,
 	rollbacks,
 } from "../db/schema";
+import { assertDecrypted } from "../lib/encryption";
 import { waitForApplicationRollout } from "../utils/builders";
 import { getRegistryTag } from "../utils/cluster/upload";
 import { createOrUpdateSwarmService } from "../utils/docker/swarm-service";
@@ -301,7 +302,9 @@ const rollbackApplication = async (
 
 	const settings: CreateServiceOptions = {
 		authconfig: {
-			password: rollbackRegistry?.password || "",
+			password: rollbackRegistry?.password
+				? assertDecrypted(rollbackRegistry.password, "Registry password")
+				: "",
 			username: rollbackRegistry?.username || "",
 			serveraddress: rollbackRegistry?.registryUrl || "",
 		},

@@ -6,12 +6,14 @@ import {
 	type apiCreateCertificate,
 	certificates,
 } from "@dokploy/server/db/schema";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import { removeDirectoryIfExistsContent } from "@dokploy/server/utils/filesystem/directory";
 import { quoteShellArg } from "@dokploy/server/utils/filesystem/safe-path";
 import {
 	buildSecretFileWriteCommand,
 	writeSecretFileSync,
 } from "@dokploy/server/utils/filesystem/secret-file";
+import { secretUpdateValue } from "@dokploy/server/utils/security/redaction";
 import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
 import { stringify } from "yaml";
@@ -129,6 +131,10 @@ export const removeCertificateById = async (certificateId: string) => {
 };
 
 const createCertificateFiles = async (certificate: Certificate) => {
+	const privateKey = assertDecrypted(
+		certificate.privateKey,
+		"Certificate private key",
+	);
 	const certDir = resolveCertificateDir(certificate);
 	const crtPath = path.join(certDir, "chain.crt");
 	const keyPath = path.join(certDir, "privkey.key");
@@ -154,7 +160,7 @@ const createCertificateFiles = async (certificate: Certificate) => {
 		const command = [
 			`mkdir -p ${quoteShellArg(certDir)}`,
 			`printf %s ${quoteShellArg(certificateData)} | base64 -d > ${quoteShellArg(crtPath)}`,
-			buildSecretFileWriteCommand(keyPath, certificate.privateKey),
+			buildSecretFileWriteCommand(keyPath, privateKey),
 			`printf %s ${quoteShellArg(yamlConfig)} > ${quoteShellArg(configFile)}`,
 			getRemoteTraefikReloadCommand(DYNAMIC_TRAEFIK_PATH),
 		].join(" && ");
@@ -166,7 +172,7 @@ const createCertificateFiles = async (certificate: Certificate) => {
 		}
 
 		fs.writeFileSync(crtPath, certificate.certificateData);
-		writeSecretFileSync(keyPath, certificate.privateKey);
+		writeSecretFileSync(keyPath, privateKey);
 
 		fs.writeFileSync(configFile, yamlConfig);
 
@@ -182,11 +188,31 @@ export const updateCertificate = async (
 		privateKey?: string;
 	},
 ) => {
+	const current = await findCertificateById(certificateId);
+	const nextUpdates = Object.fromEntries(
+		Object.entries({
+			...updates,
+			privateKey: secretUpdateValue(updates.privateKey),
+		}).filter(([, value]) => value !== undefined),
+	) as {
+		name?: string;
+		certificateData?: string;
+		privateKey?: string;
+	};
+	if (Object.keys(nextUpdates).length === 0) {
+		return current;
+	}
+	if (nextUpdates.certificateData || nextUpdates.privateKey) {
+		assertDecrypted(
+			nextUpdates.privateKey !== undefined
+				? nextUpdates.privateKey
+				: current.privateKey,
+			"Certificate private key",
+		);
+	}
 	const updated = await db
 		.update(certificates)
-		.set({
-			...updates,
-		})
+		.set(nextUpdates)
 		.where(eq(certificates.certificateId, certificateId))
 		.returning();
 
@@ -200,7 +226,7 @@ export const updateCertificate = async (
 	const cert = updated[0];
 
 	// If cert data or private key changed, rewrite files
-	if (updates.certificateData || updates.privateKey) {
+	if (nextUpdates.certificateData || nextUpdates.privateKey) {
 		await createCertificateFiles(cert);
 	}
 

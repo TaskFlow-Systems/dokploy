@@ -1134,4 +1134,38 @@ describe("panelOnly: true authorization and organization boundary", () => {
 
 		assertZeroWrites();
 	});
+
+	it("preserves PRECONDITION_FAILED from application.reload and keeps INTERNAL_SERVER_ERROR for other errors", async () => {
+		const { reloadApplication } = await import("@dokploy/server");
+		const { checkServicePermissionAndAccess } = await import(
+			"@dokploy/server/services/permission"
+		);
+		vi.mocked(checkServicePermissionAndAccess).mockResolvedValue(undefined);
+		mocks.findApplicationById.mockResolvedValue(baseApplication());
+
+		vi.mocked(reloadApplication).mockRejectedValueOnce(
+			new TRPCError({
+				code: "PRECONDITION_FAILED",
+				message: "Registry password could not be decrypted.",
+			}),
+		);
+		await expect(
+			applicationRouter
+				.createCaller(createContext())
+				.reload({ applicationId: "app-1", appName: "web-abc123" }),
+		).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+			message: "Registry password could not be decrypted.",
+		});
+
+		vi.mocked(reloadApplication).mockRejectedValueOnce(new Error("boom"));
+		await expect(
+			applicationRouter
+				.createCaller(createContext())
+				.reload({ applicationId: "app-1", appName: "web-abc123" }),
+		).rejects.toMatchObject({
+			code: "INTERNAL_SERVER_ERROR",
+			message: "Error reloading application: boom",
+		});
+	});
 });

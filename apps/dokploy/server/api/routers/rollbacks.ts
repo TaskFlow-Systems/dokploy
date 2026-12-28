@@ -60,6 +60,12 @@ export const rollbackRouter = createTRPCRouter({
 				});
 				return result;
 			} catch (error) {
+				if (
+					error instanceof TRPCError &&
+					error.code === "PRECONDITION_FAILED"
+				) {
+					throw error;
+				}
 				console.error(error);
 				throw new TRPCError({
 					code: "BAD_REQUEST",

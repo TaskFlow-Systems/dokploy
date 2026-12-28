@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -209,5 +210,29 @@ describe("rollback full context exposure", () => {
 		});
 		expect(result[0]?.rollback).not.toHaveProperty("fullContext");
 		expectNoSecrets(result);
+	});
+
+	it("preserves PRECONDITION_FAILED from rollback and keeps BAD_REQUEST for other errors", async () => {
+		const precondition = new TRPCError({
+			code: "PRECONDITION_FAILED",
+			message: "Registry password could not be decrypted.",
+		});
+		mocks.rollback.mockRejectedValueOnce(precondition);
+		await expect(
+			rollbackRouter.createCaller(ctx).rollback({ rollbackId: "rollback-1" }),
+		).rejects.toMatchObject({
+			code: "PRECONDITION_FAILED",
+			message: "Registry password could not be decrypted.",
+		});
+
+		const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		mocks.rollback.mockRejectedValueOnce(new Error("boom"));
+		await expect(
+			rollbackRouter.createCaller(ctx).rollback({ rollbackId: "rollback-1" }),
+		).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+			message: "Error input: Rolling back",
+		});
+		errSpy.mockRestore();
 	});
 });

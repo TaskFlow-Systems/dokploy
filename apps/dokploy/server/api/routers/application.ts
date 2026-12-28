@@ -625,6 +625,12 @@ export const applicationRouter = createTRPCRouter({
 				});
 				return true;
 			} catch (error) {
+				if (
+					error instanceof TRPCError &&
+					error.code === "PRECONDITION_FAILED"
+				) {
+					throw error;
+				}
 				throw new TRPCError({
 					code: "INTERNAL_SERVER_ERROR",
 					message:

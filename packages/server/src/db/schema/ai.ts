@@ -4,6 +4,7 @@ import { createInsertSchema } from "drizzle-zod";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { organization } from "./account";
+import { encryptedText, isNotEncryptedPrefix } from "./utils";
 export const ai = pgTable("ai", {
 	aiId: text("aiId")
 		.notNull()
@@ -11,7 +12,7 @@ export const ai = pgTable("ai", {
 		.$defaultFn(() => nanoid()),
 	name: text("name").notNull(),
 	apiUrl: text("apiUrl").notNull(),
-	apiKey: text("apiKey").notNull(),
+	apiKey: encryptedText("apiKey").notNull(),
 	model: text("model").notNull(),
 	isEnabled: boolean("isEnabled").notNull().default(true),
 	organizationId: text("organizationId")
@@ -29,10 +30,14 @@ export const aiRelations = relations(ai, ({ one }) => ({
 	}),
 }));
 
+export const aiApiKeySchema = z
+	.string()
+	.refine(isNotEncryptedPrefix, "Invalid AI API key");
+
 const createSchema = createInsertSchema(ai, {
 	name: z.string().min(1, { message: "Name is required" }),
 	apiUrl: z.string().url({ message: "Please enter a valid URL" }),
-	apiKey: z.string(),
+	apiKey: aiApiKeySchema,
 	model: z.string().min(1, { message: "Model is required" }),
 	isEnabled: z.boolean().optional(),
 });

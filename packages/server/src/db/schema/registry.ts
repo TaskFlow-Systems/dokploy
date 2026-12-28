@@ -5,6 +5,7 @@ import { nanoid } from "nanoid";
 import { z } from "zod";
 import { organization } from "./account";
 import { applications } from "./application";
+import { encryptedText, isNotEncryptedPrefix } from "./utils";
 /**
  * This is an example of how to use the multi-project schema feature of Drizzle ORM. Use the same
  * database instance for multiple projects.
@@ -21,7 +22,7 @@ export const registry = pgTable("registry", {
 	registryName: text("registryName").notNull(),
 	imagePrefix: text("imagePrefix"),
 	username: text("username").notNull(),
-	password: text("password").notNull(),
+	password: encryptedText("password").notNull(),
 	registryUrl: text("registryUrl").notNull().default(""),
 	createdAt: text("createdAt")
 		.notNull()
@@ -61,10 +62,15 @@ const registryUrlSchema = z
 		"Registry URL must be a valid hostname or hostname:port (e.g. registry.example.com or localhost:5000)",
 	);
 
+const registryPasswordSchema = z
+	.string()
+	.min(1)
+	.refine(isNotEncryptedPrefix, "Invalid registry password");
+
 const createSchema = createInsertSchema(registry, {
 	registryName: z.string().min(1),
 	username: registryUsernameSchema,
-	password: z.string().min(1),
+	password: registryPasswordSchema,
 	registryUrl: registryUrlSchema.optional(),
 	organizationId: z.string().min(1),
 	registryId: z.string().min(1).optional(),
@@ -77,7 +83,7 @@ export const apiCreateRegistry = createSchema
 	.extend({
 		registryName: z.string().min(1),
 		username: registryUsernameSchema,
-		password: z.string().min(1),
+		password: registryPasswordSchema,
 		registryUrl: registryUrlSchema,
 		registryType: z.enum(["cloud"]),
 		imagePrefix: z.string().nullable().optional(),
@@ -90,7 +96,7 @@ export const apiCreateRegistry = createSchema
 export const apiTestRegistry = createSchema.pick({}).extend({
 	registryName: z.string().optional(),
 	username: registryUsernameSchema,
-	password: z.string().min(1),
+	password: registryPasswordSchema,
 	registryUrl: registryUrlSchema,
 	registryType: z.enum(["cloud"]),
 	imagePrefix: z.string().nullable().optional(),

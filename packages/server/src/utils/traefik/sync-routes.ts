@@ -3,6 +3,7 @@ import path from "node:path";
 import { paths } from "@dokploy/server/constants";
 import { db } from "@dokploy/server/db";
 import { applications, forwardAuthSettings } from "@dokploy/server/db/schema";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
 import type { Domain } from "@dokploy/server/services/domain";
 import type { Redirect } from "@dokploy/server/services/redirect";
 import * as bcrypt from "bcrypt";
@@ -762,10 +763,10 @@ const buildInlineMiddlewares = async (
 	}
 	if (mwPlan.needsBasicAuth && app.security.length > 0) {
 		const users = await Promise.all(
-			app.security.map(
-				async (entry) =>
-					`${entry.username}:${await bcrypt.hash(entry.password, 10)}`,
-			),
+			app.security.map(async (entry) => {
+				const password = assertDecrypted(entry.password, "Basic auth password");
+				return `${entry.username}:${await bcrypt.hash(password, 10)}`;
+			}),
 		);
 		entries[`auth-${app.appName}`] = {
 			basicAuth: { removeHeader: true, users },

@@ -33,6 +33,7 @@ export * from "./services/docker";
 export * from "./services/docker-image";
 export * from "./services/docker-volume";
 export * from "./services/domain";
+export * from "./services/encrypt-stored-secrets";
 export * from "./services/env-variables";
 export * from "./services/environment";
 export * from "./services/git-provider";

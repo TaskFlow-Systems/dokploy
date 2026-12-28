@@ -32,6 +32,9 @@ export const encryptedText = customType<{ data: string; driverData: string }>({
 	},
 });
 
+export const isNotEncryptedPrefix = (value: string) =>
+	!value.trim().startsWith("enc:v1:");
+
 const alphabet = "abcdefghijklmnopqrstuvwxyz123456789";
 
 const customNanoid = customAlphabet(alphabet, 6);
