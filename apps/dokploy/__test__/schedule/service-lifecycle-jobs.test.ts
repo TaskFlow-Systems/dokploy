@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 	cleanupAll: vi.fn(),
 	sendDockerCleanupNotifications: vi.fn(),
 	removeServiceStrict: vi.fn(),
+	cancelScheduleJobsByOwner: vi.fn(),
 	cancelVolumeBackupJobsByOwner: vi.fn(),
 	audit: vi.fn(),
 }));
@@ -63,6 +64,7 @@ vi.mock("@/server/api/utils/audit", () => ({
 }));
 
 vi.mock("@/server/utils/schedule-jobs", () => ({
+	cancelScheduleJobsByOwner: mocks.cancelScheduleJobsByOwner,
 	cancelVolumeBackupJobsByOwner: mocks.cancelVolumeBackupJobsByOwner,
 }));
 
@@ -165,10 +167,13 @@ describe("service lifecycle jobs", () => {
 	});
 
 	it.each([false, true])(
-		"cancels volume backup jobs before removing a database row (panelOnly=%s)",
+		"cancels schedule and volume backup jobs before removing a database row (panelOnly=%s)",
 		async (panelOnly) => {
 			mocks.removeServiceStrict.mockImplementation(async () => {
 				order.push("removeServiceStrict");
+			});
+			mocks.cancelScheduleJobsByOwner.mockImplementation(async () => {
+				order.push("cancelSchedules");
 			});
 			mocks.cancelVolumeBackupJobsByOwner.mockImplementation(async () => {
 				order.push("cancelVolumeBackups");
@@ -195,15 +200,24 @@ describe("service lifecycle jobs", () => {
 				removeRecord,
 			});
 
+			expect(mocks.cancelScheduleJobsByOwner).toHaveBeenCalledWith({
+				redisId: "redis-id",
+			});
 			expect(mocks.cancelVolumeBackupJobsByOwner).toHaveBeenCalledWith({
 				redisId: "redis-id",
 			});
 			expect(order).toEqual(
 				panelOnly
-					? ["cancelBackups", "cancelVolumeBackups", "removeRecord"]
+					? [
+							"cancelBackups",
+							"cancelSchedules",
+							"cancelVolumeBackups",
+							"removeRecord",
+						]
 					: [
 							"removeServiceStrict",
 							"cancelBackups",
+							"cancelSchedules",
 							"cancelVolumeBackups",
 							"removeRecord",
 						],

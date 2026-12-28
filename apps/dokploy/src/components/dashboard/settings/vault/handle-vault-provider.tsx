@@ -564,7 +564,7 @@ export const HandleVaultProvider = ({ vaultProviderId }: Props) => {
 						<Pencil className="size-3.5" />
 					</Button>
 				) : (
-					<Button size="xs">
+					<Button size="sm">
 						<Plus className="size-3.5" />
 						Add provider
 					</Button>
@@ -1245,7 +1245,7 @@ export const HandleVaultProvider = ({ vaultProviderId }: Props) => {
 									<Button
 										type="button"
 										variant="ghost"
-										size="xs"
+										size="sm"
 										className="text-muted-foreground"
 										onClick={() =>
 											setAssignments(

@@ -18,6 +18,7 @@ import {
 	PopoverTrigger,
 } from "~/components/ui/popover";
 import { cn } from "~/lib/utils";
+import { api } from "~/utils/api";
 
 export interface Tag {
 	id: string;
@@ -39,6 +40,8 @@ export function TagFilter({
 	className,
 }: TagFilterProps) {
 	const [open, setOpen] = React.useState(false);
+	const { data: permissions } = api.user.getPermissions.useQuery();
+	const canCreate = Boolean(permissions?.tag.create);
 
 	const handleTagToggle = (tagId: string) => {
 		if (selectedTags.includes(tagId)) {
@@ -46,11 +49,6 @@ export function TagFilter({
 		} else {
 			onTagsChange([...selectedTags, tagId]);
 		}
-	};
-
-	const handleClearAll = (e: React.MouseEvent) => {
-		e.stopPropagation();
-		onTagsChange([]);
 	};
 
 	return (
@@ -75,31 +73,14 @@ export function TagFilter({
 				</PopoverTrigger>
 				<PopoverContent className="w-64 p-0" align="start">
 					<Command>
-						<div className="flex items-center border-b px-3">
-							<CommandInput
-								placeholder="Search tags..."
-								className="h-9 focus-visible:ring-0"
-							/>
-							{selectedTags.length > 0 && (
-								<Button
-									variant="ghost"
-									size="sm"
-									onClick={handleClearAll}
-									className="h-8 px-2 text-xs"
-								>
-									Clear
-								</Button>
-							)}
-						</div>
+						{tags.length > 0 && <CommandInput placeholder="Search tags..." />}
 						<CommandList>
 							<CommandEmpty>
-								<div className="flex flex-col items-center gap-2 py-1">
-									<span className="text-sm text-muted-foreground">
-										{tags.length === 0
-											? "No tags created yet."
-											: "No tags found."}
-									</span>
-								</div>
+								<span className="text-muted-foreground">
+									{tags.length === 0
+										? "No tags created yet."
+										: "No tags found."}
+								</span>
 							</CommandEmpty>
 							<CommandGroup>
 								{tags.map((tag) => {
@@ -120,10 +101,28 @@ export function TagFilter({
 									);
 								})}
 							</CommandGroup>
-							<div className="flex items-center justify-center p-2 border-t">
-								<HandleTag />
-							</div>
 						</CommandList>
+						{(selectedTags.length > 0 || canCreate) && (
+							<div
+								className={cn(
+									"-mx-1 mt-1 flex items-center border-t px-2 pt-2 pb-1",
+									selectedTags.length > 0 && canCreate
+										? "justify-between"
+										: "justify-center",
+								)}
+							>
+								{selectedTags.length > 0 && (
+									<Button
+										variant="ghost"
+										size="sm"
+										onClick={() => onTagsChange([])}
+									>
+										Clear
+									</Button>
+								)}
+								{canCreate && <HandleTag />}
+							</div>
+						)}
 					</Command>
 				</PopoverContent>
 			</Popover>

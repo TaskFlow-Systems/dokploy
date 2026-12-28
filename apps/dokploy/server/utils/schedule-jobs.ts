@@ -16,6 +16,12 @@ export const cancelScheduleJobsByOwner = async (owner: {
 	applicationId?: string;
 	composeId?: string;
 	serverId?: string;
+	postgresId?: string;
+	mysqlId?: string;
+	mariadbId?: string;
+	mongoId?: string;
+	redisId?: string;
+	libsqlId?: string;
 }) => {
 	await runBestEffort("cancel schedule jobs", async () => {
 		if (!IS_CLOUD) {

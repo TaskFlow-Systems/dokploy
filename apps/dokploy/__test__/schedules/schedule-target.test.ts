@@ -2,6 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
 	schedule: {} as Record<string, unknown>,
+	isCloud: false,
+	removeJob: vi.fn(),
+	removeSignedJob: vi.fn(),
+	signScheduledQueueJob: vi.fn(() =>
+		Promise.resolve({ signed: "removal-job" }),
+	),
 	checkedServices: [] as string[],
 	created: [] as Record<string, unknown>[],
 	updated: [] as Record<string, unknown>[],
@@ -34,6 +40,9 @@ vi.mock("@dokploy/server/services/schedule", async (importOriginal) => ({
 const serverMock = vi.hoisted(
 	() => async (importOriginal: () => Promise<Record<string, unknown>>) => ({
 		...(await importOriginal()),
+		get IS_CLOUD() {
+			return state.isCloud;
+		},
 		removeScheduleJob: vi.fn(),
 		scheduleJob: vi.fn(),
 		runCommand: vi.fn(() =>
@@ -47,8 +56,12 @@ vi.mock("@/server/api/utils/audit", () => ({ audit: vi.fn() }));
 vi.mock("@/server/api/utils/plan-limits", () => ({
 	assertScheduledJobLimit: vi.fn(),
 }));
+vi.mock("@dokploy/server/utils/schedules/signed-job", () => ({
+	signScheduledQueueJob: state.signScheduledQueueJob,
+}));
 vi.mock("@/server/utils/backup", () => ({
-	removeJob: vi.fn(),
+	removeJob: state.removeJob,
+	removeSignedJob: state.removeSignedJob,
 	schedule: vi.fn(),
 	updateJob: vi.fn(),
 }));
@@ -57,8 +70,21 @@ const { scheduleRouter } = await import("@/server/api/routers/schedule");
 
 const caller = scheduleRouter.createCaller({
 	user: { id: "user-1", email: "member@example.com", role: "member" },
-	session: { activeOrganizationId: "org-a" },
+	session: { id: "sess-1", activeOrganizationId: "org-a" },
 } as never);
+
+const createNonBrowserCaller = (authMethod: "api-key" | "oauth") =>
+	scheduleRouter.createCaller({
+		user: { id: "user-1", email: "member@example.com", role: "member" },
+		session: {
+			id: "sess-1",
+			activeOrganizationId: "org-a",
+			authMethod,
+			...(authMethod === "api-key"
+				? { apiKeyId: "key-1" }
+				: { oauthClientId: "oauth-1" }),
+		},
+	} as never);
 
 const base = {
 	name: "job",
@@ -71,6 +97,7 @@ beforeEach(() => {
 	state.checkedServices.length = 0;
 	state.created.length = 0;
 	state.updated.length = 0;
+	state.isCloud = false;
 	state.schedule = {
 		scheduleId: "schedule-1",
 		...base,
@@ -122,6 +149,119 @@ describe("schedule.create target", () => {
 	});
 });
 
+const databaseTypes = [
+	"postgres",
+	"mysql",
+	"mariadb",
+	"mongo",
+	"redis",
+	"libsql",
+] as const;
+
+describe.each(databaseTypes)("%s schedules", (type) => {
+	const idKey = `${type}Id`;
+
+	it("authorizes the database it targets", async () => {
+		await caller.create({ ...base, scheduleType: type, [idKey]: "own-db" });
+		expect(state.checkedServices).toEqual(["own-db"]);
+		expect(state.created[0]).toMatchObject({
+			scheduleType: type,
+			[idKey]: "own-db",
+		});
+	});
+
+	it.each([
+		{},
+		{ applicationId: "own-app" },
+		{ [idKey]: "own-db", applicationId: "own-app" },
+		{ [idKey]: "own-db", serverId: "victim-server" },
+		{ [type === "redis" ? "mysqlId" : "redisId"]: "victim-db" },
+	])("rejects any other target: %o", async (target) => {
+		await expect(
+			caller.create({ ...base, scheduleType: type, ...target }),
+		).rejects.toThrow(`must target exactly one ${type}`);
+		expect(state.created).toHaveLength(0);
+	});
+
+	it("refuses a database id on an application schedule", async () => {
+		await expect(
+			caller.create({
+				...base,
+				scheduleType: "application",
+				applicationId: "own-app",
+				[idKey]: "victim-db",
+			}),
+		).rejects.toThrow("must target exactly one application");
+	});
+
+	it("cannot be moved to another database", async () => {
+		state.schedule = {
+			...state.schedule,
+			scheduleType: type,
+			applicationId: null,
+			[idKey]: "own-db",
+		};
+		await expect(
+			caller.update({
+				...base,
+				scheduleId: "schedule-1",
+				scheduleType: type,
+				[idKey]: "victim-db",
+			}),
+		).rejects.toThrow("Changing schedule service or server binding");
+		expect(state.updated).toHaveLength(0);
+	});
+
+	it.each(["api-key", "oauth"] as const)(
+		"refuses create, update, and runManually for %s sessions",
+		async (authMethod) => {
+			const nonBrowser = createNonBrowserCaller(authMethod);
+			await expect(
+				nonBrowser.create({ ...base, scheduleType: type, [idKey]: "own-db" }),
+			).rejects.toMatchObject({ code: "FORBIDDEN" });
+			expect(state.created).toHaveLength(0);
+
+			state.schedule = {
+				...state.schedule,
+				scheduleType: type,
+				applicationId: null,
+				[idKey]: "own-db",
+			};
+			await expect(
+				nonBrowser.update({
+					...base,
+					scheduleId: "schedule-1",
+					scheduleType: type,
+					[idKey]: "own-db",
+					command: "echo hi",
+				}),
+			).rejects.toMatchObject({ code: "FORBIDDEN" });
+			expect(state.updated).toHaveLength(0);
+
+			await expect(
+				nonBrowser.runManually({ scheduleId: "schedule-1" }),
+			).rejects.toMatchObject({ code: "FORBIDDEN" });
+		},
+	);
+
+	it.each(["api-key", "oauth"] as const)(
+		"refuses updating an application schedule into a database schedule for %s sessions",
+		async (authMethod) => {
+			const nonBrowser = createNonBrowserCaller(authMethod);
+			await expect(
+				nonBrowser.update({
+					...base,
+					scheduleId: "schedule-1",
+					scheduleType: type,
+					applicationId: null,
+					[idKey]: "own-db",
+				}),
+			).rejects.toMatchObject({ code: "FORBIDDEN" });
+			expect(state.updated).toHaveLength(0);
+		},
+	);
+});
+
 describe("schedule.update target", () => {
 	it.each([
 		{ composeId: "victim-compose" },
@@ -168,6 +308,38 @@ describe("schedule.update target", () => {
 			applicationId: "own-app",
 			composeId: null,
 			serverId: null,
+		});
+	});
+});
+
+describe("disabling a schedule in the cloud", () => {
+	it("removes the job under the cron and timezone it was registered with", async () => {
+		state.isCloud = true;
+		state.schedule = { ...state.schedule, enabled: true, timezone: "UTC" };
+		state.signScheduledQueueJob.mockClear();
+		state.removeSignedJob.mockClear();
+		await caller.update({
+			...base,
+			scheduleId: "schedule-1",
+			cronExpression: "0 5 * * *",
+			timezone: "Asia/Kolkata",
+			enabled: false,
+		});
+		expect(state.signScheduledQueueJob).toHaveBeenCalledWith(
+			{
+				type: "schedule",
+				scheduleId: "schedule-1",
+				cronSchedule: "* * * * *",
+				timezone: "UTC",
+			},
+			{
+				operation: "remove",
+				requireEnabled: false,
+				requireActiveServer: false,
+			},
+		);
+		expect(state.removeSignedJob).toHaveBeenCalledWith({
+			signed: "removal-job",
 		});
 	});
 });

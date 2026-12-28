@@ -5,7 +5,7 @@ import {
 	checkServicePermissionAndAccess,
 	type PermissionCtx,
 } from "./permission";
-import { assertHostScheduleAccess } from "./schedule";
+import { assertHostScheduleAccess, getScheduleServiceId } from "./schedule";
 
 type ServiceOwnerFields = {
 	applicationId?: string | null;
@@ -26,13 +26,13 @@ export type DeploymentOwnerCandidate = {
 		applicationId?: string | null;
 	} | null;
 	serverId?: string | null;
-	schedule?: {
-		applicationId?: string | null;
-		composeId?: string | null;
-		organizationId?: string | null;
-		scheduleType?: Schedule["scheduleType"] | null;
-		serverId?: string | null;
-	} | null;
+	schedule?:
+		| (ServiceOwnerFields & {
+				organizationId?: string | null;
+				scheduleType?: Schedule["scheduleType"] | null;
+				serverId?: string | null;
+		  })
+		| null;
 	volumeBackup?: ServiceOwnerFields | null;
 };
 
@@ -61,7 +61,12 @@ const getDeploymentLogServiceId = (deployment: DeploymentOwnerCandidate) => {
 	const scheduleServiceId =
 		schedule?.scheduleType === "server"
 			? null
-			: schedule?.applicationId || schedule?.composeId;
+			: schedule?.scheduleType
+				? getScheduleServiceId({
+						...schedule,
+						scheduleType: schedule.scheduleType,
+					})
+				: getServiceId(schedule);
 	return getDeploymentServiceId(deployment) || scheduleServiceId;
 };
 

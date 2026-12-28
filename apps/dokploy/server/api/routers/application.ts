@@ -1037,6 +1037,7 @@ export const applicationRouter = createTRPCRouter({
 				githubId: input.githubId,
 				watchPaths: input.watchPaths,
 				triggerType: input.triggerType,
+				triggerTags: input.triggerTags,
 				enableSubmodules: input.enableSubmodules,
 			});
 			const application = await findApplicationById(input.applicationId);
@@ -1281,6 +1282,7 @@ export const applicationRouter = createTRPCRouter({
 				buildPath: "/",
 				githubId: null,
 				triggerType: "push",
+				triggerTags: null,
 
 				gitlabRepository: null,
 				gitlabOwner: null,

@@ -8,7 +8,11 @@ import type {
 	createScheduleSchema,
 	updateScheduleSchema,
 } from "../db/schema/schedule";
-import { type Schedule, schedules } from "../db/schema/schedule";
+import {
+	databaseScheduleTypes,
+	type Schedule,
+	schedules,
+} from "../db/schema/schedule";
 import { APP_NAME_REGEX } from "../db/schema/utils";
 import { quoteShellArg } from "../utils/filesystem/safe-path";
 import { buildSecretFileWriteCommand } from "../utils/filesystem/secret-file";
@@ -136,22 +140,39 @@ export const assertHostScheduleAccess = async (
 	}
 };
 
+export const serviceScheduleTypes = [
+	"application",
+	"compose",
+	...databaseScheduleTypes,
+] as const;
+
+type ServiceScheduleType = (typeof serviceScheduleTypes)[number];
+
 type ScheduleTarget = Pick<
 	Partial<Schedule>,
-	"scheduleType" | "applicationId" | "composeId" | "serverId"
+	"scheduleType" | "serverId" | `${ServiceScheduleType}Id`
 >;
 
-export const getScheduleServiceId = (schedule: ScheduleTarget) => {
-	if (schedule.scheduleType === "application") return schedule.applicationId;
-	if (schedule.scheduleType === "compose") return schedule.composeId;
-	return null;
-};
+export const isServiceSchedule = (
+	type: Schedule["scheduleType"] | null | undefined,
+): type is ServiceScheduleType =>
+	serviceScheduleTypes.some((serviceType) => serviceType === type);
+
+export const isDatabaseSchedule = (
+	type: Schedule["scheduleType"] | null | undefined,
+): type is (typeof databaseScheduleTypes)[number] =>
+	databaseScheduleTypes.some((databaseType) => databaseType === type);
+
+export const getScheduleServiceId = (schedule: ScheduleTarget) =>
+	isServiceSchedule(schedule.scheduleType)
+		? schedule[`${schedule.scheduleType}Id`]
+		: null;
 
 // runCommand picks its target from scheduleType, so any other id on the row
 // would be stored unchecked.
 export const assertScheduleTarget = (input: ScheduleTarget) => {
 	const scheduleType = input.scheduleType ?? "application";
-	const named = (["application", "compose", "server"] as const).filter(
+	const named = ([...serviceScheduleTypes, "server"] as const).filter(
 		(type) => input[`${type}Id`],
 	);
 	const expected = scheduleType === "dokploy-server" ? [] : [scheduleType];
@@ -172,7 +193,12 @@ export const createSchedule = async (
 	const { scheduleId, ...rest } = input;
 	const [newSchedule] = await db
 		.insert(schedules)
-		.values(rest as typeof schedules.$inferInsert)
+		.values({
+			...rest,
+			shellType:
+				rest.shellType ??
+				(isDatabaseSchedule(rest.scheduleType) ? "sh" : "bash"),
+		} as typeof schedules.$inferInsert)
 		.returning();
 
 	if (
@@ -185,6 +211,16 @@ export const createSchedule = async (
 
 	return newSchedule;
 };
+
+const databaseScheduleRelation = {
+	columns: { name: true, appName: true, serverId: true },
+	with: {
+		environment: {
+			columns: { environmentId: true },
+			with: { project: { columns: { organizationId: true } } },
+		},
+	},
+} as const;
 
 export const findScheduleById = async (scheduleId: string) => {
 	const schedule = await db.query.schedules.findFirst({
@@ -213,6 +249,12 @@ export const findScheduleById = async (scheduleId: string) => {
 					},
 				},
 			},
+			postgres: databaseScheduleRelation,
+			mysql: databaseScheduleRelation,
+			mariadb: databaseScheduleRelation,
+			mongo: databaseScheduleRelation,
+			redis: databaseScheduleRelation,
+			libsql: databaseScheduleRelation,
 			server: {
 				with: {
 					organization: true,
@@ -242,6 +284,12 @@ export const findSchedulesByOwner = async (owner: {
 	applicationId?: string;
 	composeId?: string;
 	serverId?: string;
+	postgresId?: string;
+	mysqlId?: string;
+	mariadbId?: string;
+	mongoId?: string;
+	redisId?: string;
+	libsqlId?: string;
 }) => {
 	const conditions = [
 		owner.applicationId
@@ -249,6 +297,12 @@ export const findSchedulesByOwner = async (owner: {
 			: undefined,
 		owner.composeId ? eq(schedules.composeId, owner.composeId) : undefined,
 		owner.serverId ? eq(schedules.serverId, owner.serverId) : undefined,
+		owner.postgresId ? eq(schedules.postgresId, owner.postgresId) : undefined,
+		owner.mysqlId ? eq(schedules.mysqlId, owner.mysqlId) : undefined,
+		owner.mariadbId ? eq(schedules.mariadbId, owner.mariadbId) : undefined,
+		owner.mongoId ? eq(schedules.mongoId, owner.mongoId) : undefined,
+		owner.redisId ? eq(schedules.redisId, owner.redisId) : undefined,
+		owner.libsqlId ? eq(schedules.libsqlId, owner.libsqlId) : undefined,
 	].filter((condition) => condition !== undefined);
 	if (conditions.length === 0) {
 		return [];
@@ -258,30 +312,35 @@ export const findSchedulesByOwner = async (owner: {
 	});
 };
 
+export const getScheduleDatabase = (schedule: ScheduleExtended) =>
+	isDatabaseSchedule(schedule.scheduleType)
+		? schedule[schedule.scheduleType]
+		: null;
+
+export const getScheduleServerId = (schedule: ScheduleExtended) =>
+	schedule.serverId ||
+	schedule.server?.serverId ||
+	schedule.application?.serverId ||
+	schedule.compose?.serverId ||
+	getScheduleDatabase(schedule)?.serverId ||
+	null;
+
+export const getScheduleOrganizationId = (schedule: ScheduleExtended) =>
+	schedule.application?.environment?.project?.organizationId ||
+	schedule.compose?.environment?.project?.organizationId ||
+	getScheduleDatabase(schedule)?.environment?.project?.organizationId ||
+	schedule.server?.organization?.id ||
+	schedule.organizationId ||
+	null;
+
 export const findScheduleOrganizationId = async (scheduleId: string) => {
 	const schedule = await findScheduleById(scheduleId);
-
-	if (schedule?.application) {
-		return schedule?.application?.environment?.project?.organizationId;
-	}
-	if (schedule?.compose) {
-		return schedule?.compose?.environment?.project?.organizationId;
-	}
-	if (schedule?.server) {
-		return schedule?.server?.organization?.id;
-	}
-	if (schedule?.organizationId) {
-		return schedule.organizationId;
-	}
-	return null;
+	return getScheduleOrganizationId(schedule);
 };
 
 export const deleteSchedule = async (scheduleId: string) => {
 	const schedule = await findScheduleById(scheduleId);
-	const serverId =
-		schedule?.serverId ||
-		schedule?.application?.serverId ||
-		schedule?.compose?.serverId;
+	const serverId = getScheduleServerId(schedule);
 	const { SCHEDULES_PATH } = paths(!!serverId);
 
 	const command = buildDeleteScheduleCommand(SCHEDULES_PATH, schedule?.appName);

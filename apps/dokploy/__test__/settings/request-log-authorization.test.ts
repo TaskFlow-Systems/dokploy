@@ -54,6 +54,7 @@ const mocks = vi.hoisted(() => ({
 	getLogCleanupStatus: vi.fn(),
 	getUpdateData: vi.fn(),
 	getWebServerSettings: vi.fn(),
+	hasPermission: vi.fn(),
 	parseRawConfig: vi.fn(),
 	paths: vi.fn(),
 	prepareEnvironmentVariables: vi.fn(),
@@ -162,6 +163,7 @@ vi.mock("@dokploy/server/db", () => ({
 
 vi.mock("@dokploy/server/services/permission", () => ({
 	checkPermission: vi.fn(),
+	hasPermission: mocks.hasPermission,
 }));
 
 vi.mock("@dokploy/trpc-openapi", () => ({
@@ -221,6 +223,7 @@ const readStatsLogsInput = {
 describe("settings request log authorization", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mocks.hasPermission.mockResolvedValue(false);
 		mocks.getLogCleanupStatus.mockReturnValue({
 			enabled: true,
 			cronExpression: "0 0 * * *",
@@ -246,7 +249,21 @@ describe("settings request log authorization", () => {
 		expect(mocks.parseRawConfig).not.toHaveBeenCalled();
 	});
 
-	it("redacts host SSH key and agent token from web server settings reads", async () => {
+	it("denies web server settings reads to members without infrastructure or service creation rights", async () => {
+		mocks.hasPermission.mockResolvedValue(false);
+
+		await expect(
+			createCaller("member").getWebServerSettings(),
+		).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+		expect(mocks.getWebServerSettings).not.toHaveBeenCalled();
+	});
+
+	it("redacts host SSH key and agent token from web server settings reads for authorized callers", async () => {
+		mocks.hasPermission.mockImplementation(
+			async (_ctx, permission) =>
+				Array.isArray(permission.server) && permission.server.includes("read"),
+		);
 		mocks.getWebServerSettings.mockResolvedValue({
 			id: "settings-1",
 			serverIp: "203.0.113.10",

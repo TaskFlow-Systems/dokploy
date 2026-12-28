@@ -42,12 +42,6 @@ export const Route = createFileRoute("/dashboard/$")({
 			});
 		}
 		if (parts[0] === "settings" && parts[1]) {
-			if (parts[1] === "server") {
-				throw redirect({
-					to: "/infrastructure/$serverId",
-					params: { serverId: LOCAL_SERVER },
-				});
-			}
 			if (parts[1] === "servers") {
 				throw redirect({ to: "/infrastructure" });
 			}

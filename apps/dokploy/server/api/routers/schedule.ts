@@ -3,7 +3,10 @@ import { db } from "@dokploy/server/db";
 import { deployments } from "@dokploy/server/db/schema/deployment";
 import {
 	createScheduleSchema,
+	databaseScheduleTypes,
+	type ScheduleType,
 	schedules,
+	scheduleType,
 	updateScheduleSchema,
 } from "@dokploy/server/db/schema/schedule";
 import { runCommand } from "@dokploy/server/index";
@@ -19,6 +22,8 @@ import {
 	deleteSchedule,
 	findScheduleById,
 	getScheduleServiceId,
+	isDatabaseSchedule,
+	isServiceSchedule,
 	updateSchedule,
 } from "@dokploy/server/services/schedule";
 import { signScheduledQueueJob } from "@dokploy/server/utils/schedules/signed-job";
@@ -26,6 +31,7 @@ import { redactServiceRelationSecrets } from "@dokploy/server/utils/security/red
 import { TRPCError } from "@trpc/server";
 import { asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
+import { assertBrowserSession } from "@/server/api/utils/api-key-session";
 import { audit } from "@/server/api/utils/audit";
 import { assertTargetServerAccess } from "@/server/api/utils/placement-access";
 import { assertScheduledJobLimit } from "@/server/api/utils/plan-limits";
@@ -46,31 +52,56 @@ const scheduleBindingError = () =>
 const resolveCreateScheduleType = (input: {
 	applicationId?: string | null;
 	composeId?: string | null;
-	scheduleType?: "application" | "compose" | "server" | "dokploy-server";
-}) => {
+	postgresId?: string | null;
+	mysqlId?: string | null;
+	mariadbId?: string | null;
+	mongoId?: string | null;
+	redisId?: string | null;
+	libsqlId?: string | null;
+	scheduleType?: ScheduleType;
+}): ScheduleType => {
 	if (input.applicationId && input.composeId) {
 		throw scheduleBindingError();
 	}
 
 	if (input.applicationId) {
-		if (input.scheduleType && input.scheduleType !== "application") {
+		if (
+			input.scheduleType &&
+			input.scheduleType !== "application" &&
+			!isDatabaseSchedule(input.scheduleType)
+		) {
 			throw scheduleBindingError();
 		}
-		return "application" as const;
+		return input.scheduleType ?? "application";
 	}
 
 	if (input.composeId) {
-		if (input.scheduleType && input.scheduleType !== "compose") {
+		if (
+			input.scheduleType &&
+			input.scheduleType !== "compose" &&
+			!isDatabaseSchedule(input.scheduleType)
+		) {
 			throw scheduleBindingError();
 		}
-		return "compose" as const;
+		return input.scheduleType ?? "compose";
 	}
 
-	if (!input.scheduleType || input.scheduleType === "application") {
-		throw scheduleBindingError();
+	const databaseType = databaseScheduleTypes.find((type) => input[`${type}Id`]);
+	if (databaseType) {
+		if (
+			input.scheduleType === "server" ||
+			input.scheduleType === "dokploy-server"
+		) {
+			throw scheduleBindingError();
+		}
+		return input.scheduleType ?? databaseType;
 	}
 
-	if (input.scheduleType === "compose") {
+	if (
+		!input.scheduleType ||
+		input.scheduleType === "application" ||
+		input.scheduleType === "compose"
+	) {
 		throw scheduleBindingError();
 	}
 
@@ -85,6 +116,12 @@ const assertScheduleBindingUnchanged = (
 		"scheduleType",
 		"applicationId",
 		"composeId",
+		"postgresId",
+		"mysqlId",
+		"mariadbId",
+		"mongoId",
+		"redisId",
+		"libsqlId",
 		"serverId",
 	] as const;
 
@@ -151,6 +188,9 @@ export const scheduleRouter = createTRPCRouter({
 		.mutation(async ({ input, ctx }) => {
 			const scheduleType = resolveCreateScheduleType(input);
 			assertScheduleTarget({ ...input, scheduleType });
+			if (isDatabaseSchedule(scheduleType)) {
+				assertBrowserSession(ctx);
+			}
 			const serviceId = getScheduleServiceId({ ...input, scheduleType });
 			if (serviceId) {
 				await checkServicePermissionAndAccess(ctx, serviceId, {
@@ -159,7 +199,7 @@ export const scheduleRouter = createTRPCRouter({
 				if (IS_CLOUD) {
 					await assertScheduledJobLimit(
 						ctx.session.activeOrganizationId,
-						input.applicationId ? "application" : "compose",
+						isServiceSchedule(scheduleType) ? scheduleType : "application",
 						serviceId,
 					);
 				}
@@ -235,6 +275,12 @@ export const scheduleRouter = createTRPCRouter({
 				applicationId: existingSchedule.applicationId,
 				composeId: existingSchedule.composeId,
 				serverId: existingSchedule.serverId,
+				postgresId: existingSchedule.postgresId,
+				mysqlId: existingSchedule.mysqlId,
+				mariadbId: existingSchedule.mariadbId,
+				mongoId: existingSchedule.mongoId,
+				redisId: existingSchedule.redisId,
+				libsqlId: existingSchedule.libsqlId,
 			};
 			await assertHostScheduleAccess(
 				ctx,
@@ -250,6 +296,12 @@ export const scheduleRouter = createTRPCRouter({
 			} else {
 				await checkPermission(ctx, { schedule: ["update"] });
 				await assertServerLevelScheduleAccess(ctx, existingSchedule);
+			}
+			if (
+				isDatabaseSchedule(existingSchedule.scheduleType) ||
+				isDatabaseSchedule(input.scheduleType)
+			) {
+				assertBrowserSession(ctx);
 			}
 			// After the access checks, so a caller without access cannot probe which
 			// target a schedule has.
@@ -343,19 +395,11 @@ export const scheduleRouter = createTRPCRouter({
 		.input(
 			z.object({
 				id: z.string(),
-				scheduleType: z.enum([
-					"application",
-					"compose",
-					"server",
-					"dokploy-server",
-				]),
+				scheduleType: z.enum(scheduleType.enumValues),
 			}),
 		)
 		.query(async ({ input, ctx }) => {
-			if (
-				input.scheduleType === "application" ||
-				input.scheduleType === "compose"
-			) {
+			if (isServiceSchedule(input.scheduleType)) {
 				await checkServicePermissionAndAccess(ctx, input.id, {
 					schedule: ["read"],
 				});
@@ -380,6 +424,12 @@ export const scheduleRouter = createTRPCRouter({
 			const where = {
 				application: eq(schedules.applicationId, input.id),
 				compose: eq(schedules.composeId, input.id),
+				postgres: eq(schedules.postgresId, input.id),
+				mysql: eq(schedules.mysqlId, input.id),
+				mariadb: eq(schedules.mariadbId, input.id),
+				mongo: eq(schedules.mongoId, input.id),
+				redis: eq(schedules.redisId, input.id),
+				libsql: eq(schedules.libsqlId, input.id),
 				server: eq(schedules.serverId, input.id),
 				"dokploy-server": eq(
 					schedules.organizationId,
@@ -407,6 +457,12 @@ export const scheduleRouter = createTRPCRouter({
 							serverId: true,
 						},
 					},
+					postgres: { columns: { serverId: true } },
+					mysql: { columns: { serverId: true } },
+					mariadb: { columns: { serverId: true } },
+					mongo: { columns: { serverId: true } },
+					redis: { columns: { serverId: true } },
+					libsql: { columns: { serverId: true } },
 					deployments: {
 						orderBy: [desc(deployments.createdAt)],
 					},
@@ -454,6 +510,9 @@ export const scheduleRouter = createTRPCRouter({
 			} else {
 				await checkPermission(ctx, { schedule: ["create"] });
 				await assertServerLevelScheduleAccess(ctx, scheduleItem);
+			}
+			if (isDatabaseSchedule(scheduleItem.scheduleType)) {
+				assertBrowserSession(ctx);
 			}
 			try {
 				const deployment = await runCommand(input.scheduleId);

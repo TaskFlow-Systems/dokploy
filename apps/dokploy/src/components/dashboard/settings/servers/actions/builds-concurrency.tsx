@@ -14,10 +14,15 @@ interface Props {
 
 export const BuildsConcurrency = ({ serverId, label }: Props) => {
 	const { data: isCloud } = api.settings.isCloud.useQuery();
+	const { data: permissions } = api.user.getPermissions.useQuery();
+	const { data: user } = api.user.get.useQuery();
+	const canSave = serverId
+		? Boolean(permissions?.server.update)
+		: user?.role === "owner" || user?.role === "admin";
 
 	const serverQuery = api.server.one.useQuery(
 		{ serverId: serverId ?? "" },
-		{ enabled: !!serverId },
+		{ enabled: !!serverId && !!permissions?.server.read },
 	);
 	const webServerQuery = api.settings.getWebServerSettings.useQuery(undefined, {
 		enabled: !serverId,
@@ -47,6 +52,7 @@ export const BuildsConcurrency = ({ serverId, label }: Props) => {
 	const clamp = (n: number) => Math.min(MAX_CONCURRENCY, Math.max(1, n));
 
 	const handleSave = async () => {
+		if (!canSave) return;
 		const parsed = clamp(Number.parseInt(value, 10) || 1);
 		setValue(String(parsed));
 		try {
@@ -80,20 +86,24 @@ export const BuildsConcurrency = ({ serverId, label }: Props) => {
 						min={1}
 						max={MAX_CONCURRENCY}
 						value={value}
+						readOnly={!canSave}
+						disabled={!canSave}
 						onChange={(e) => setValue(e.target.value)}
 						aria-label={`Concurrent builds for ${name}`}
 						className="h-7 w-16 text-xs"
 					/>
-					<Button
-						type="button"
-						size="xs"
-						variant={hasChanges ? "default" : "outline"}
-						disabled={!hasChanges}
-						onClick={handleSave}
-						isLoading={isPending}
-					>
-						Save
-					</Button>
+					{canSave && (
+						<Button
+							type="button"
+							size="sm"
+							variant={hasChanges ? "default" : "outline"}
+							disabled={!hasChanges}
+							onClick={handleSave}
+							isLoading={isPending}
+						>
+							Save
+						</Button>
+					)}
 				</div>
 			}
 		/>

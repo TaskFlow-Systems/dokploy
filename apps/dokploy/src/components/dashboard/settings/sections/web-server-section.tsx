@@ -1,5 +1,4 @@
 import { ShowBackups } from "~/components/dashboard/database/backups/show-backups";
-import { McpServer } from "~/components/dashboard/settings/mcp-server";
 import { PanelHostStack } from "~/components/dashboard/settings/servers/panel-host-stack";
 import { WebDomain } from "~/components/dashboard/settings/web-domain";
 import { WebServer } from "~/components/dashboard/settings/web-server";
@@ -22,7 +21,6 @@ export function WebServerSection() {
 					</div>
 				</>
 			)}
-			{user?.isInstanceOwner && <McpServer />}
 			<ShowBackups
 				id={user?.userId ?? ""}
 				databaseType="web-server"

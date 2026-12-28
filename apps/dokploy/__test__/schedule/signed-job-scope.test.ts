@@ -21,9 +21,14 @@ vi.mock("@dokploy/server/services/backup", () => ({
 	findBackupById: mocks.findBackupById,
 }));
 
-vi.mock("@dokploy/server/services/schedule", () => ({
-	findScheduleById: mocks.findScheduleById,
-}));
+vi.mock("@dokploy/server/services/schedule", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@dokploy/server/services/schedule")>();
+	return {
+		...actual,
+		findScheduleById: mocks.findScheduleById,
+	};
+});
 
 vi.mock("@dokploy/server/services/server", () => ({
 	findServerById: mocks.findServerById,
@@ -146,6 +151,80 @@ describe("signed scheduled job scope", () => {
 			}),
 		).rejects.toThrow(/timezone/i);
 	});
+
+	it.each([
+		"postgres",
+		"mysql",
+		"mariadb",
+		"mongo",
+		"redis",
+		"libsql",
+	] as const)(
+		"binds server and organization scope for %s database schedules and rejects inactive servers",
+		async (databaseType) => {
+			mocks.findScheduleById.mockResolvedValue({
+				scheduleId: `schedule-${databaseType}`,
+				scheduleType: databaseType,
+				cronExpression: "0 3 * * *",
+				enabled: true,
+				timezone: "UTC",
+				organizationId: null,
+				serverId: null,
+				[databaseType]: {
+					name: `${databaseType}-db`,
+					appName: `${databaseType}-app`,
+					serverId: "server-1",
+					environment: {
+						environmentId: "env-1",
+						project: {
+							organizationId: "org-db-1",
+						},
+					},
+				},
+			});
+
+			const job = {
+				type: "schedule" as const,
+				scheduleId: `schedule-${databaseType}`,
+				cronSchedule: "0 3 * * *",
+				timezone: "UTC",
+			};
+
+			const signed = await signScheduledQueueJob(job, {
+				operation: "create",
+				now: 1000,
+				ttlMs: 60_000,
+			});
+
+			expect(signed.scope).toMatchObject({
+				type: "schedule",
+				objectId: `schedule-${databaseType}`,
+				serverId: "server-1",
+				organizationId: "org-db-1",
+				timezone: "UTC",
+			});
+
+			await expect(
+				assertSignedScheduledQueueJob(signed, {
+					operation: "create",
+					now: 2000,
+				}),
+			).resolves.toEqual(job);
+
+			mocks.findServerById.mockResolvedValueOnce({
+				serverId: "server-1",
+				organizationId: "org-db-1",
+				serverStatus: "inactive",
+			});
+
+			await expect(
+				signScheduledQueueJob(job, {
+					operation: "create",
+					now: 3000,
+				}),
+			).rejects.toThrow(/inactive/i);
+		},
+	);
 
 	it("fails closed without a distinct schedule signing key", async () => {
 		vi.stubEnv("SCHEDULES_SIGNING_KEY", "");

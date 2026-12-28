@@ -151,12 +151,36 @@ const assertServerCloudDestinationAllowed = async (input: {
 	}
 };
 
+const SERVER_LIST_PERMISSIONS: Parameters<typeof hasPermission>[1][] = [
+	{ server: ["read"] },
+	{ docker: ["read"] },
+	{ traefikFiles: ["read"] },
+	{ sandbox: ["read"] },
+	{ service: ["create"] },
+	{ destination: ["read"] },
+	{ destination: ["create"] },
+];
+
+const assertCanListServerOptions = async (
+	ctx: Parameters<typeof hasPermission>[0],
+) => {
+	await findMemberByUserId(ctx.user.id, ctx.session.activeOrganizationId);
+	for (const permission of SERVER_LIST_PERMISSIONS) {
+		if (await hasPermission(ctx, permission)) {
+			return;
+		}
+	}
+	throw new TRPCError({
+		code: "UNAUTHORIZED",
+		message: "You are not authorized to list servers",
+	});
+};
+
 // Users without server.read only get what the server pickers render
 const toServerOptions = async (
 	ctx: Parameters<typeof hasPermission>[0],
 	servers: (typeof server.$inferSelect)[],
 ) => {
-	await findMemberByUserId(ctx.user.id, ctx.session.activeOrganizationId);
 	if (await hasPermission(ctx, { server: ["read"] })) {
 		return servers;
 	}
@@ -421,6 +445,7 @@ export const serverRouter = createTRPCRouter({
 		return servers.length;
 	}),
 	withSSHKey: protectedProcedure.query(async ({ ctx }) => {
+		await assertCanListServerOptions(ctx);
 		const accessibleIds = await getAccessibleServerIds(ctx.session);
 
 		const result = await db.query.server.findMany({
@@ -444,6 +469,7 @@ export const serverRouter = createTRPCRouter({
 		);
 	}),
 	buildServers: protectedProcedure.query(async ({ ctx }) => {
+		await assertCanListServerOptions(ctx);
 		const accessibleIds = await getAccessibleServerIds(ctx.session);
 
 		const result = await db.query.server.findMany({

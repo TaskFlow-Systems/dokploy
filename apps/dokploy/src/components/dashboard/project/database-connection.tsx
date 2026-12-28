@@ -187,7 +187,7 @@ function ConnectionView({
 						))}
 						{canEdit && (
 							<Button
-								size="xs"
+								size="sm"
 								variant={isDirty ? "default" : "outline"}
 								disabled={!isDirty}
 								isLoading={isSaving}
@@ -203,13 +203,23 @@ function ConnectionView({
 						) : (
 							<p className="text-xs text-yellow-600 dark:text-yellow-500">
 								Set the{" "}
-								<Link
-									to="/settings/$section"
-									params={{ section: serverId ? "servers" : "web-server" }}
-									className="underline"
-								>
-									server IP
-								</Link>{" "}
+								{serverId ? (
+									<Link
+										to="/infrastructure/$serverId"
+										params={{ serverId }}
+										className="underline"
+									>
+										server IP
+									</Link>
+								) : (
+									<Link
+										to="/settings/$section"
+										params={{ section: "server" }}
+										className="underline"
+									>
+										server IP
+									</Link>
+								)}{" "}
 								to get the public URL.
 							</p>
 						))}
@@ -234,7 +244,7 @@ function FieldList({
 					className="grid grid-cols-[80px_minmax(0,1fr)_auto] items-center gap-3 border-b border-border px-3 py-2.5 last:border-b-0 sm:grid-cols-[120px_minmax(0,1fr)_auto] sm:px-4"
 				>
 					<span className="text-xs text-muted-foreground">{field.label}</span>
-					<span className="truncate font-mono text-[13px]">{show(field)}</span>
+					<span className="truncate font-mono text-[14px]">{show(field)}</span>
 					<div className="flex items-center gap-0.5">
 						{field.action}
 						{field.copy !== false && (

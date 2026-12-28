@@ -172,6 +172,12 @@ export const updateApplication = async (
 	applicationData: Partial<Application>,
 ) => {
 	const { appName, ...rest } = applicationData;
+	const hasValues = Object.values(rest).some((value) => value !== undefined);
+	if (!hasValues) {
+		return db.query.applications.findFirst({
+			where: eq(applications.applicationId, applicationId),
+		});
+	}
 	const application = await db
 		.update(applications)
 		.set({
@@ -531,7 +537,9 @@ export const deployApplication = async ({
 			if (commitInfo) {
 				await updateDeployment(deployment.deploymentId, {
 					title: commitInfo.message,
-					description: `Commit: ${commitInfo.hash}`,
+					description: descriptionLog.startsWith("Tag: ")
+						? `${descriptionLog}\nCommit: ${commitInfo.hash}`
+						: `Commit: ${commitInfo.hash}`,
 				});
 			}
 		}

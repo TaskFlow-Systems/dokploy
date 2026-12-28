@@ -430,7 +430,7 @@ export const ShowImages = ({ serverId }: Props) => {
 							<div className="flex gap-2">
 								<Button
 									variant="outline"
-									size="xs"
+									size="sm"
 									onClick={() => table.previousPage()}
 									disabled={!table.getCanPreviousPage()}
 								>
@@ -439,7 +439,7 @@ export const ShowImages = ({ serverId }: Props) => {
 								</Button>
 								<Button
 									variant="outline"
-									size="xs"
+									size="sm"
 									onClick={() => table.nextPage()}
 									disabled={!table.getCanNextPage()}
 								>

@@ -10,6 +10,7 @@ import {
 	registry,
 	rollbacks,
 	security,
+	vaultProvider,
 } from "@dokploy/server/db/schema";
 import { isEncrypted } from "@dokploy/server/lib/encryption";
 import { and, eq, getTableColumns, isNotNull, sql } from "drizzle-orm";
@@ -137,6 +138,58 @@ export const encryptStoredRollbackContexts = async () => {
 				),
 			)
 			.returning({ id: rollbacks.rollbackId });
+		if (updated.length > 0) {
+			encrypted += 1;
+		}
+	}
+	return encrypted;
+};
+
+export const encryptStoredVaultProviderConfigs = async () => {
+	let encrypted = 0;
+	const rows = await db
+		.select({ id: vaultProvider.vaultProviderId })
+		.from(vaultProvider)
+		.where(
+			and(
+				isNotNull(vaultProvider.config),
+				sql`${vaultProvider.config}::text NOT LIKE ${ENCRYPTED_JSONB_VALUE_LIKE}`,
+			),
+		);
+	for (const { id } of rows) {
+		const [row] = await db
+			.select({ rawText: sql<string>`${vaultProvider.config}::text` })
+			.from(vaultProvider)
+			.where(
+				and(
+					eq(vaultProvider.vaultProviderId, id),
+					isNotNull(vaultProvider.config),
+					sql`${vaultProvider.config}::text NOT LIKE ${ENCRYPTED_JSONB_VALUE_LIKE}`,
+				),
+			)
+			.limit(1);
+		if (!row?.rawText) {
+			continue;
+		}
+		const parsed = JSON.parse(row.rawText);
+		if (
+			parsed === null ||
+			(typeof parsed === "string" && isEncrypted(parsed))
+		) {
+			continue;
+		}
+		const updated = await db
+			.update(vaultProvider)
+			.set({
+				config: parsed as (typeof vaultProvider.$inferInsert)["config"],
+			})
+			.where(
+				and(
+					eq(vaultProvider.vaultProviderId, id),
+					sql`${vaultProvider.config} = ${row.rawText}::jsonb`,
+				),
+			)
+			.returning({ id: vaultProvider.vaultProviderId });
 		if (updated.length > 0) {
 			encrypted += 1;
 		}

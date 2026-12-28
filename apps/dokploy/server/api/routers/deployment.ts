@@ -9,6 +9,7 @@ import {
 	findComposeById,
 	findComposeDeploymentOperation,
 	findDeploymentById,
+	findLastDeploymentsByEnvironment,
 	findPreviewDeploymentById,
 	findScheduleById,
 	findVolumeBackupById,
@@ -47,6 +48,7 @@ import {
 	apiFindAllByCompose,
 	apiFindAllByServer,
 	apiFindAllByType,
+	apiFindOneEnvironment,
 	apiReconcileDeployment,
 	apiReconcileDeploymentResponse,
 	deployments,
@@ -182,12 +184,7 @@ const assertScheduleRunCancelAccess = async (
 		return;
 	}
 
-	const serviceId =
-		schedule.scheduleType === "application"
-			? schedule.applicationId
-			: schedule.scheduleType === "compose"
-				? schedule.composeId
-				: null;
+	const serviceId = getScheduleServiceId(schedule);
 	if (serviceId) {
 		await checkServicePermissionAndAccess(ctx, serviceId, {
 			deployment: ["cancel"],
@@ -231,6 +228,18 @@ const getScheduleRunServerId = (schedule: ScheduleRunOwner) => {
 			return schedule.application?.serverId;
 		case "compose":
 			return schedule.compose?.serverId;
+		case "postgres":
+			return schedule.postgres?.serverId;
+		case "mysql":
+			return schedule.mysql?.serverId;
+		case "mariadb":
+			return schedule.mariadb?.serverId;
+		case "mongo":
+			return schedule.mongo?.serverId;
+		case "redis":
+			return schedule.redis?.serverId;
+		case "libsql":
+			return schedule.libsql?.serverId;
 		case "server":
 			return schedule.serverId;
 		case "dokploy-server":
@@ -441,6 +450,24 @@ export const deploymentRouter = createTRPCRouter({
 			return findAllDeploymentsCentralized(orgId, accessedServices);
 		},
 	),
+
+	lastByEnvironment: withPermission("deployment", "read")
+		.input(apiFindOneEnvironment)
+		.query(async ({ input, ctx }) => {
+			const orgId = ctx.session.activeOrganizationId;
+			const accessedServices =
+				ctx.user.role !== "owner" && ctx.user.role !== "admin"
+					? (await findMemberByUserId(ctx.user.id, orgId)).accessedServices
+					: null;
+			if (accessedServices !== null && accessedServices.length === 0) {
+				return [];
+			}
+			return findLastDeploymentsByEnvironment(
+				orgId,
+				input.environmentId,
+				accessedServices,
+			);
+		}),
 
 	queueList: withPermission("deployment", "read").query(async ({ ctx }) => {
 		const orgId = ctx.session.activeOrganizationId;

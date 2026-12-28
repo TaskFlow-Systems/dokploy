@@ -3,6 +3,8 @@ import {
 	type VaultProviderConfig,
 	vaultProvider,
 } from "@dokploy/server/db/schema";
+import { assertDecrypted } from "@dokploy/server/lib/encryption";
+import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
 import { awsClient } from "./aws";
 import { awsParameterStoreClient } from "./aws-parameter-store";
@@ -30,6 +32,22 @@ const clients: Record<VaultProviderConfig["providerType"], VaultClient> = {
 export const getVaultClient = (
 	providerType: VaultProviderConfig["providerType"],
 ) => clients[providerType];
+
+export const assertVaultProviderConfigDecrypted = (
+	config: unknown,
+): VaultProviderConfig => {
+	if (typeof config === "string") {
+		assertDecrypted(config, "Vault provider config");
+	}
+	if (!config || typeof config !== "object" || Array.isArray(config)) {
+		throw new TRPCError({
+			code: "PRECONDITION_FAILED",
+			message:
+				"Vault provider config could not be decrypted. Restore the encryption key or re-enter the provider credentials.",
+		});
+	}
+	return config as VaultProviderConfig;
+};
 
 const refKey = (providerName: string, ref: string) => `${providerName}\0${ref}`;
 
@@ -104,8 +122,9 @@ export const resolveVaultReferences = async (
 					`Vault provider "${providerName}" is not enabled for this project/environment. Assign it in Settings -> Secrets Providers.`,
 				);
 			}
+			const config = assertVaultProviderConfigDecrypted(provider.config);
 			const client = clients[provider.providerType];
-			const values = await client.getSecrets(provider.config, [...refs]);
+			const values = await client.getSecrets(config, [...refs]);
 			for (const ref of refs) {
 				const value = values[ref];
 				if (value === undefined) {

@@ -19,10 +19,15 @@ interface Props {
 
 export const BuildTimeout = ({ serverId, label }: Props) => {
 	const { data: isCloud } = api.settings.isCloud.useQuery();
+	const { data: permissions } = api.user.getPermissions.useQuery();
+	const { data: user } = api.user.get.useQuery();
+	const canSave = serverId
+		? Boolean(permissions?.server.update)
+		: user?.role === "owner" || user?.role === "admin";
 
 	const serverQuery = api.server.one.useQuery(
 		{ serverId: serverId ?? "" },
-		{ enabled: !!serverId },
+		{ enabled: !!serverId && !!permissions?.server.read },
 	);
 	const webServerQuery = api.settings.getWebServerSettings.useQuery(undefined, {
 		enabled: !serverId,
@@ -50,6 +55,7 @@ export const BuildTimeout = ({ serverId, label }: Props) => {
 	if (isCloud) return null;
 
 	const handleSave = async () => {
+		if (!canSave) return;
 		const parsed = Math.min(
 			MAX_MINUTES,
 			Math.max(1, Number.parseInt(value, 10) || DEFAULT_MINUTES),
@@ -92,20 +98,24 @@ export const BuildTimeout = ({ serverId, label }: Props) => {
 						min={1}
 						max={MAX_MINUTES}
 						value={value}
+						readOnly={!canSave}
+						disabled={!canSave}
 						onChange={(e) => setValue(e.target.value)}
 						className="w-24"
 						aria-label="Build timeout in minutes"
 					/>
 					<span className="text-sm text-muted-foreground">min</span>
-					<Button
-						type="button"
-						size="sm"
-						onClick={handleSave}
-						isLoading={isPending}
-						disabled={!hasChanges}
-					>
-						Save
-					</Button>
+					{canSave && (
+						<Button
+							type="button"
+							size="sm"
+							onClick={handleSave}
+							isLoading={isPending}
+							disabled={!hasChanges}
+						>
+							Save
+						</Button>
+					)}
 				</div>
 			</div>
 		</div>

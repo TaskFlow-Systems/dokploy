@@ -7,7 +7,10 @@ import {
 	vaultProvider,
 } from "@dokploy/server/db/schema";
 import { assertStoredSecretTargetUnchanged } from "@dokploy/server/utils/security/redaction";
-import { getVaultClient } from "@dokploy/server/utils/vault";
+import {
+	assertVaultProviderConfigDecrypted,
+	getVaultClient,
+} from "@dokploy/server/utils/vault";
 import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
 import type { z } from "zod";
@@ -44,9 +47,18 @@ const SECRET_TARGET_FIELDS: Record<
 
 export const maskVaultProviderConfig = (
 	config: VaultProviderConfig,
+	fallbackProviderType?: VaultProviderConfig["providerType"],
 ): VaultProviderConfig => {
+	if (!config || typeof config !== "object" || Array.isArray(config)) {
+		const providerType = fallbackProviderType ?? "hashicorp";
+		const placeholder: Record<string, unknown> = { providerType };
+		for (const field of SENSITIVE_FIELDS[providerType] ?? []) {
+			placeholder[field] = VAULT_SECRET_MASK;
+		}
+		return placeholder as VaultProviderConfig;
+	}
 	const masked: Record<string, unknown> = { ...config };
-	for (const field of SENSITIVE_FIELDS[config.providerType]) {
+	for (const field of SENSITIVE_FIELDS[config.providerType] ?? []) {
 		if (masked[field]) {
 			masked[field] = VAULT_SECRET_MASK;
 		}
@@ -59,12 +71,18 @@ export const mergeVaultProviderConfig = (
 	existing: VaultProviderConfig,
 ): VaultProviderConfig => {
 	const merged: Record<string, unknown> = { ...incoming };
-	const stored = existing as Record<string, unknown>;
 	const sensitive = SENSITIVE_FIELDS[incoming.providerType];
-	let keepsStoredSecret = false;
+	const keepsAnyStoredSecret = sensitive.some(
+		(field) => merged[field] === VAULT_SECRET_MASK,
+	);
+	if (!keepsAnyStoredSecret) {
+		return merged as VaultProviderConfig;
+	}
+	const decryptedExisting = assertVaultProviderConfigDecrypted(existing);
+	const stored = decryptedExisting as Record<string, unknown>;
 	for (const field of sensitive) {
 		if (merged[field] === VAULT_SECRET_MASK) {
-			if (incoming.providerType !== existing.providerType) {
+			if (incoming.providerType !== decryptedExisting.providerType) {
 				throw new TRPCError({
 					code: "BAD_REQUEST",
 					message:
@@ -72,28 +90,25 @@ export const mergeVaultProviderConfig = (
 				});
 			}
 			merged[field] = stored[field];
-			keepsStoredSecret = true;
 		}
 	}
-	if (keepsStoredSecret) {
-		// Besides where a kept secret goes, every other setting (a mount, a
-		// project, a path) decides what it reads, so any change needs it again.
-		const targetFields = new Set([
-			...SECRET_TARGET_FIELDS[incoming.providerType],
-			...[...Object.keys(merged), ...Object.keys(stored)].filter(
-				(field) => !sensitive.includes(field),
-			),
-		]);
-		assertStoredSecretTargetUnchanged(
-			"vault provider credentials",
-			Object.fromEntries(
-				[...targetFields].map((field) => [
-					field,
-					[merged[field], stored[field]] as const,
-				]),
-			),
-		);
-	}
+	// Besides where a kept secret goes, every other setting (a mount, a
+	// project, a path) decides what it reads, so any change needs it again.
+	const targetFields = new Set([
+		...SECRET_TARGET_FIELDS[incoming.providerType],
+		...[...Object.keys(merged), ...Object.keys(stored)].filter(
+			(field) => !sensitive.includes(field),
+		),
+	]);
+	assertStoredSecretTargetUnchanged(
+		"vault provider credentials",
+		Object.fromEntries(
+			[...targetFields].map((field) => [
+				field,
+				[merged[field], stored[field]] as const,
+			]),
+		),
+	);
 	return merged as VaultProviderConfig;
 };
 
@@ -263,10 +278,14 @@ export const removeVaultProvider = async (vaultProviderId: string) => {
 export const testVaultProviderConnection = async (
 	config: VaultProviderConfig,
 ) => {
-	const client = getVaultClient(config.providerType);
+	const decryptedConfig = assertVaultProviderConfigDecrypted(config);
+	const client = getVaultClient(decryptedConfig.providerType);
 	try {
-		await client.testConnection(config);
+		await client.testConnection(decryptedConfig);
 	} catch (error) {
+		if (error instanceof TRPCError) {
+			throw error;
+		}
 		throw new TRPCError({
 			code: "BAD_REQUEST",
 			message:
@@ -280,12 +299,13 @@ export const testVaultProviderConnection = async (
 export const listVaultProviderSecretNames = async (
 	config: VaultProviderConfig,
 ) => {
-	const client = getVaultClient(config.providerType);
+	const decryptedConfig = assertVaultProviderConfigDecrypted(config);
+	const client = getVaultClient(decryptedConfig.providerType);
 	if (!client.listSecretNames) {
 		return [];
 	}
 	try {
-		return await client.listSecretNames(config);
+		return await client.listSecretNames(decryptedConfig);
 	} catch {
 		return [];
 	}

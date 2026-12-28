@@ -36,7 +36,7 @@ import { trackDeploymentResult } from "@dokploy/server/utils/tracking/posthog";
 import { resolveVolumeBackupServerId } from "@dokploy/server/utils/volume-backups/server-id";
 import { TRPCError } from "@trpc/server";
 import { format } from "date-fns";
-import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, max, or, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { betterAuthSecret } from "../lib/auth-secret";
 import { getComposeEnvRevision } from "../utils/env-upsert";
@@ -57,7 +57,11 @@ import {
 	updatePreviewDeployment,
 } from "./preview-deployment";
 import { removeRollbackById } from "./rollbacks";
-import { findScheduleById, getScheduleDeploymentLogPath } from "./schedule";
+import {
+	findScheduleById,
+	getScheduleDeploymentLogPath,
+	getScheduleServerId,
+} from "./schedule";
 import { findServerById, type Server } from "./server";
 import { findVolumeBackupById } from "./volume-backups";
 
@@ -423,6 +427,12 @@ export const findDeploymentById = async (deploymentId: string) => {
 				with: {
 					application: { columns: { serverId: true } },
 					compose: true,
+					postgres: { columns: { serverId: true } },
+					mysql: { columns: { serverId: true } },
+					mariadb: { columns: { serverId: true } },
+					mongo: { columns: { serverId: true } },
+					redis: { columns: { serverId: true } },
+					libsql: { columns: { serverId: true } },
 				},
 			},
 			volumeBackup: {
@@ -798,10 +808,7 @@ export const createDeploymentSchedule = async (
 ) => {
 	const schedule = await findScheduleById(deployment.scheduleId);
 
-	const serverId =
-		schedule.application?.serverId ||
-		schedule.compose?.serverId ||
-		schedule.server?.serverId;
+	const serverId = getScheduleServerId(schedule);
 	await removeLastTenDeployments(deployment.scheduleId, "schedule", serverId);
 	await db
 		.update(deployments)
@@ -1320,6 +1327,35 @@ export const findAllDeploymentsCentralized = async (
 	});
 };
 
+export const findLastDeploymentsByEnvironment = async (
+	orgId: string,
+	environmentId: string,
+	accessedServices: string[] | null,
+) => {
+	const serviceId = sql<string>`coalesce(${deployments.applicationId}, ${deployments.composeId})`;
+	return db
+		.select({ serviceId, createdAt: max(deployments.createdAt) })
+		.from(deployments)
+		.leftJoin(
+			applications,
+			eq(deployments.applicationId, applications.applicationId),
+		)
+		.leftJoin(compose, eq(deployments.composeId, compose.composeId))
+		.innerJoin(
+			environments,
+			sql`${environments.environmentId} = coalesce(${applications.environmentId}, ${compose.environmentId})`,
+		)
+		.innerJoin(projects, eq(environments.projectId, projects.projectId))
+		.where(
+			and(
+				eq(environments.environmentId, environmentId),
+				eq(projects.organizationId, orgId),
+				accessedServices ? inArray(serviceId, accessedServices) : undefined,
+			),
+		)
+		.groupBy(serviceId);
+};
+
 export const updateDeployment = async (
 	deploymentId: string,
 	deploymentData: Partial<Deployment>,
@@ -1500,6 +1536,12 @@ const deploymentOwnerQuery = {
 				scheduleType: true,
 				applicationId: true,
 				composeId: true,
+				postgresId: true,
+				mysqlId: true,
+				mariadbId: true,
+				mongoId: true,
+				redisId: true,
+				libsqlId: true,
 			},
 			with: { server: { columns: { organizationId: true } } },
 		},

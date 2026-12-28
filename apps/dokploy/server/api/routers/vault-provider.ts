@@ -42,7 +42,10 @@ export const vaultProviderRouter = createTRPCRouter({
 				resourceId: provider.vaultProviderId,
 				resourceName: provider.name,
 			});
-			return { ...provider, config: maskVaultProviderConfig(provider.config) };
+			return {
+				...provider,
+				config: maskVaultProviderConfig(provider.config, provider.providerType),
+			};
 		}),
 
 	update: withPermission("vaultProvider", "update")
@@ -65,7 +68,10 @@ export const vaultProviderRouter = createTRPCRouter({
 				resourceId: updated.vaultProviderId,
 				resourceName: updated.name,
 			});
-			return { ...updated, config: maskVaultProviderConfig(updated.config) };
+			return {
+				...updated,
+				config: maskVaultProviderConfig(updated.config, updated.providerType),
+			};
 		}),
 
 	remove: withPermission("vaultProvider", "delete")
@@ -92,7 +98,7 @@ export const vaultProviderRouter = createTRPCRouter({
 		);
 		return providers.map((provider) => ({
 			...provider,
-			config: maskVaultProviderConfig(provider.config),
+			config: maskVaultProviderConfig(provider.config, provider.providerType),
 		}));
 	}),
 
@@ -103,7 +109,10 @@ export const vaultProviderRouter = createTRPCRouter({
 				input.vaultProviderId,
 				ctx.session.activeOrganizationId,
 			);
-			return { ...provider, config: maskVaultProviderConfig(provider.config) };
+			return {
+				...provider,
+				config: maskVaultProviderConfig(provider.config, provider.providerType),
+			};
 		}),
 
 	testConnection: withPermission("vaultProvider", "create")

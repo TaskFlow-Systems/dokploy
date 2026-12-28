@@ -987,11 +987,13 @@ describe("database routers remove", () => {
 				? [
 						`removeServiceStrict:${entry.appName}`,
 						"cancelJobs",
+						"cancelSchedules",
 						`removeRecord:${entry.name}`,
 						"audit",
 					]
 				: [
 						`removeServiceStrict:${entry.appName}`,
+						"cancelSchedules",
 						`removeRecord:${entry.name}`,
 						"audit",
 					];
