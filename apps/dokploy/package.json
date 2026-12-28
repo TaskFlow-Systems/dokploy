@@ -62,7 +62,7 @@
 		"@octokit/webhooks": "^14.4.0",
 		"@react-email/components": "^1.0.12",
 		"@trpc/server": "^11.37.2",
-		"adm-zip": "^0.6.2",
+		"adm-zip": "^0.6.3",
 		"ai": "^7.1.21",
 		"ai-sdk-ollama": "^4.7.2",
 		"bcrypt": "^6.0.0",
