@@ -43,8 +43,6 @@ export const server = pgTable("server", {
 		.primaryKey()
 		.$defaultFn(() => nanoid()),
 	name: text("name").notNull(),
-	// legacy-v032-drop-in-pr2c
-	description: text("description"),
 	ipAddress: text("ipAddress").notNull(),
 	port: integer("port").notNull(),
 	username: text("username").notNull().default("root"),
@@ -70,53 +68,6 @@ export const server = pgTable("server", {
 	sshKeyId: text("sshKeyId").references(() => sshKeys.sshKeyId, {
 		onDelete: "set null",
 	}),
-	// legacy-v032-drop-in-pr2c
-	metricsConfig: jsonb("metricsConfig")
-		.$type<{
-			server: {
-				type: "Dokploy" | "Remote";
-				refreshRate: number;
-				port: number;
-				token: string;
-				urlCallback: string;
-				retentionDays: number;
-				cronJob: string;
-				thresholds: {
-					cpu: number;
-					memory: number;
-				};
-			};
-			containers: {
-				refreshRate: number;
-				services: {
-					include: string[];
-					exclude: string[];
-				};
-			};
-		}>()
-		.notNull()
-		.default({
-			server: {
-				type: "Remote",
-				refreshRate: 60,
-				port: 4500,
-				token: "",
-				urlCallback: "",
-				cronJob: "",
-				retentionDays: 2,
-				thresholds: {
-					cpu: 0,
-					memory: 0,
-				},
-			},
-			containers: {
-				refreshRate: 60,
-				services: {
-					include: [],
-					exclude: [],
-				},
-			},
-		}),
 	agentConfig: jsonb("agentConfig")
 		.$type<AgentConfig>()
 		.notNull()
@@ -168,7 +119,6 @@ export const serverRelations = relations(server, ({ one, many }) => ({
 const createSchema = createInsertSchema(server, {
 	serverId: z.string().min(1).optional(),
 	name: z.string().min(1),
-	description: z.string().nullable().optional(),
 	serverType: z.enum(["deploy", "build"]).optional(),
 });
 

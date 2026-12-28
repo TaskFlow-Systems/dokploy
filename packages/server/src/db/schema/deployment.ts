@@ -1,7 +1,6 @@
 import { relations } from "drizzle-orm";
 import {
 	type AnyPgColumn,
-	boolean,
 	pgEnum,
 	pgTable,
 	text,
@@ -54,8 +53,6 @@ export const deployments = pgTable("deployment", {
 	serverId: text("serverId").references(() => server.serverId, {
 		onDelete: "cascade",
 	}),
-	// legacy-v032-drop-in-pr2c
-	isPreviewDeployment: boolean("isPreviewDeployment").default(false),
 	previewDeploymentId: text("previewDeploymentId").references(
 		(): AnyPgColumn => previewDeployments.previewDeploymentId,
 		{ onDelete: "cascade" },

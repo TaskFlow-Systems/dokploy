@@ -147,7 +147,7 @@ The dashboard moved from Next.js (`pages/`, `getServerSideProps`, `next.config.m
 
 ## Deferred cleanup after Stage 2 merge
 
-- **PR 2c (22 legacy columns):** Migrations `0236`–`0247` keep 22 upstream-dropped columns across 10 `packages/server/src/db/schema/*.ts` files (marked `// legacy-v032-drop-in-pr2c`, with `user.expirationDate` altered to `DROP NOT NULL` in `0244`) so Swarm can roll back to the previous Next.js build without SQL errors. Remove them in a single migration after the PR 2b rollout has soaked for at least 7 days.
+- Images from before the migration that drops the 22 legacy v0.32.0 columns cannot run on the migrated database, because their queries name the dropped columns; going back needs the dump taken before the update.
 - **Passkey-only 2FA:** Do not enable the passkey-only mandatory 2FA mode until verified on a staging panel whether it terminates existing sessions.
 
 ## Stripe in the browser

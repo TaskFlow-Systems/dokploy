@@ -190,12 +190,6 @@ export const applications = pgTable("application", {
 		.default(false),
 	cpuLimit: text("cpuLimit"),
 	shmSize: text("shmSize"),
-	// legacy-v032-drop-in-pr2c
-	title: text("title"),
-	// legacy-v032-drop-in-pr2c
-	enabled: boolean("enabled"),
-	// legacy-v032-drop-in-pr2c
-	subtitle: text("subtitle"),
 	command: text("command"),
 	args: text("args").array(),
 	icon: text("icon"),
@@ -417,9 +411,6 @@ const createSchema = createInsertSchema(applications, {
 	cpuReservation: z.string().nullable().optional(),
 	cpuLimit: z.string().nullable().optional(),
 	shmSize: optionalShmSizeSchema.nullable(),
-	title: z.string().nullable().optional(),
-	enabled: z.boolean().nullable().optional(),
-	subtitle: z.string().nullable().optional(),
 	dockerImage: z.string().nullable().optional(),
 	username: z.string().nullable().optional(),
 	isPreviewDeploymentsActive: z.boolean().nullable().optional(),

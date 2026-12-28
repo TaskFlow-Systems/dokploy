@@ -52,7 +52,6 @@ const certificateInput = {
 	certificateData:
 		"-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----",
 	privateKey: "-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----",
-	autoRenew: false,
 	organizationId: "org-1",
 	serverId: "server-1",
 };
@@ -159,7 +158,7 @@ describe("certificate router assigned-server boundary", () => {
 		]);
 	});
 
-	it("redacts the assigned server's command and metrics token from all", async () => {
+	it("redacts the assigned server's command and agent token from all", async () => {
 		mocks.certificateFindMany.mockResolvedValue([
 			{
 				certificateId: "certificate-1",
@@ -171,9 +170,11 @@ describe("certificate router assigned-server boundary", () => {
 					serverId: "server-1",
 					name: "remote",
 					command: "curl -H 'Authorization: Bearer server-secret' example.com",
-					metricsConfig: {
-						server: { token: "metrics-token", port: 4500 },
-						containers: { refreshRate: 60 },
+					agentConfig: {
+						token: "agent-token",
+						interval: 60,
+						retentionDays: 7,
+						thresholds: { cpu: 0, memory: 0 },
 					},
 				},
 			},
@@ -184,12 +185,10 @@ describe("certificate router assigned-server boundary", () => {
 		expect(certificate?.server).toMatchObject({
 			name: "remote",
 			command: REDACTED_SECRET_VALUE,
-			metricsConfig: {
-				server: { token: REDACTED_SECRET_VALUE, port: 4500 },
-			},
+			agentConfig: { token: REDACTED_SECRET_VALUE, interval: 60 },
 		});
 		expect(JSON.stringify(certificate)).not.toContain("server-secret");
-		expect(JSON.stringify(certificate)).not.toContain("metrics-token");
+		expect(JSON.stringify(certificate)).not.toContain("agent-token");
 	});
 
 	it("preserves stored certificate private keys when update receives the redacted placeholder", async () => {

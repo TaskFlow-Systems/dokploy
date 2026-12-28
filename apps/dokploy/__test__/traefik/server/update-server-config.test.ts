@@ -45,28 +45,6 @@ const baseSettings: WebServerSettings = {
 		retentionDays: 30,
 		thresholds: { cpu: 0, memory: 0 },
 	},
-	metricsConfig: {
-		containers: {
-			refreshRate: 20,
-			services: {
-				include: [],
-				exclude: [],
-			},
-		},
-		server: {
-			type: "Dokploy",
-			cronJob: "",
-			port: 4500,
-			refreshRate: 20,
-			retentionDays: 2,
-			token: "",
-			thresholds: {
-				cpu: 0,
-				memory: 0,
-			},
-			urlCallback: "",
-		},
-	},
 	whitelabelingConfig: {
 		appName: null,
 		appDescription: null,
@@ -87,9 +65,6 @@ const baseSettings: WebServerSettings = {
 		faviconLightUrl: null,
 		dualModeBranding: false,
 	},
-	cleanupCacheApplications: false,
-	cleanupCacheOnCompose: false,
-	cleanupCacheOnPreviews: false,
 	remoteServersOnly: false,
 	enforceSSO: false,
 	createdAt: null,

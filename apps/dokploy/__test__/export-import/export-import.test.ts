@@ -1,3 +1,4 @@
+import { drizzle } from "drizzle-orm/pg-proxy";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@dokploy/server/db", () => ({ db: {} }));
@@ -524,6 +525,34 @@ describe("importBundle", () => {
 			insertsInto(domains).find((d) => d.host === "stack.example.com")
 				?.serviceName,
 		).toBe("web-abc123");
+	});
+
+	it("ignores dropped legacy v0.32.0 columns carried by an older bundle", async () => {
+		const payload = await exportedPayload();
+		const app = payload.services.find((s) => s.kind === "application");
+		Object.assign(app!, {
+			title: "legacy-title",
+			enabled: true,
+			subtitle: "legacy-subtitle",
+		});
+		const { db, insertsInto } = fakeImportDb({});
+		const result = await importBundle(db, payload, {
+			organizationId: "org-target",
+			serverId: null,
+			assignedTo: "importer",
+		});
+
+		expect(result.projectId).toBe("new-project-1");
+		const insertedApp = insertsInto(applications)[0]!;
+		const query = drizzle(async () => ({ rows: [] }))
+			.insert(applications)
+			.values(insertedApp as never)
+			.toSQL();
+		expect(query.sql).not.toContain('"title"');
+		expect(query.sql).not.toContain('"enabled"');
+		expect(query.sql).not.toContain('"subtitle"');
+		expect(query.params).not.toContain("legacy-title");
+		expect(query.params).not.toContain("legacy-subtitle");
 	});
 
 	it.each(["../../etc/passwd", ".", ""])(

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const REDACTED_SECRET_VALUE = "__DOKPLOY_REDACTED_SECRET__";
 
 const redactWebServerSettings = <
-	T extends { sshPrivateKey?: unknown; metricsConfig?: any } | null,
+	T extends { sshPrivateKey?: unknown; agentConfig?: any } | null,
 >(
 	settings: T,
 ) => {
@@ -16,17 +16,14 @@ const redactWebServerSettings = <
 		sshPrivateKey: settings.sshPrivateKey
 			? REDACTED_SECRET_VALUE
 			: settings.sshPrivateKey,
-		metricsConfig: settings.metricsConfig
+		agentConfig: settings.agentConfig
 			? {
-					...settings.metricsConfig,
-					server: {
-						...settings.metricsConfig.server,
-						token: settings.metricsConfig.server?.token
-							? REDACTED_SECRET_VALUE
-							: settings.metricsConfig.server?.token,
-					},
+					...settings.agentConfig,
+					token: settings.agentConfig.token
+						? REDACTED_SECRET_VALUE
+						: settings.agentConfig.token,
 				}
-			: settings.metricsConfig,
+			: settings.agentConfig,
 	};
 };
 
@@ -249,32 +246,18 @@ describe("settings request log authorization", () => {
 		expect(mocks.parseRawConfig).not.toHaveBeenCalled();
 	});
 
-	it("redacts host SSH key and metrics token from web server settings reads", async () => {
+	it("redacts host SSH key and agent token from web server settings reads", async () => {
 		mocks.getWebServerSettings.mockResolvedValue({
 			id: "settings-1",
 			serverIp: "203.0.113.10",
 			sshPrivateKey: "host-private-key",
-			metricsConfig: {
-				server: {
-					type: "Dokploy",
-					refreshRate: 60,
-					port: 4500,
-					token: "metrics-token",
-					urlCallback:
-						"https://dokploy.example.com/api/trpc/notification.receiveNotification",
-					retentionDays: 7,
-					cronJob: "0 0 * * *",
-					thresholds: {
-						cpu: 80,
-						memory: 80,
-					},
-				},
-				containers: {
-					refreshRate: 60,
-					services: {
-						include: [],
-						exclude: [],
-					},
+			agentConfig: {
+				token: "agent-token",
+				interval: 60,
+				retentionDays: 7,
+				thresholds: {
+					cpu: 80,
+					memory: 80,
 				},
 			},
 		});
@@ -282,7 +265,7 @@ describe("settings request log authorization", () => {
 		const result = await createCaller("member").getWebServerSettings();
 
 		expect(result?.sshPrivateKey).toBe(REDACTED_SECRET_VALUE);
-		expect(result?.metricsConfig?.server.token).toBe(REDACTED_SECRET_VALUE);
+		expect(result?.agentConfig?.token).toBe(REDACTED_SECRET_VALUE);
 		expect(result?.serverIp).toBe("203.0.113.10");
 	});
 

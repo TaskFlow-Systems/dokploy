@@ -44,53 +44,6 @@ export const webServerSettings = pgTable("webServerSettings", {
 		() => organization.id,
 		{ onDelete: "set null" },
 	),
-	// legacy-v032-drop-in-pr2c
-	metricsConfig: jsonb("metricsConfig")
-		.$type<{
-			server: {
-				type: "Dokploy" | "Remote";
-				refreshRate: number;
-				port: number;
-				token: string;
-				urlCallback: string;
-				retentionDays: number;
-				cronJob: string;
-				thresholds: {
-					cpu: number;
-					memory: number;
-				};
-			};
-			containers: {
-				refreshRate: number;
-				services: {
-					include: string[];
-					exclude: string[];
-				};
-			};
-		}>()
-		.notNull()
-		.default({
-			server: {
-				type: "Dokploy",
-				refreshRate: 60,
-				port: 4500,
-				token: "",
-				retentionDays: 2,
-				cronJob: "",
-				urlCallback: "",
-				thresholds: {
-					cpu: 0,
-					memory: 0,
-				},
-			},
-			containers: {
-				refreshRate: 60,
-				services: {
-					include: [],
-					exclude: [],
-				},
-			},
-		}),
 	agentConfig: jsonb("agentConfig")
 		.$type<AgentConfig>()
 		.notNull()
@@ -158,18 +111,6 @@ export const webServerSettings = pgTable("webServerSettings", {
 		onDelete: "set null",
 	}),
 	pendingOwnerExpiresAt: timestamp("pendingOwnerExpiresAt"),
-	// legacy-v032-drop-in-pr2c
-	cleanupCacheApplications: boolean("cleanupCacheApplications")
-		.notNull()
-		.default(false),
-	// legacy-v032-drop-in-pr2c
-	cleanupCacheOnPreviews: boolean("cleanupCacheOnPreviews")
-		.notNull()
-		.default(false),
-	// legacy-v032-drop-in-pr2c
-	cleanupCacheOnCompose: boolean("cleanupCacheOnCompose")
-		.notNull()
-		.default(false),
 	createdAt: timestamp("created_at").defaultNow(),
 	updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
