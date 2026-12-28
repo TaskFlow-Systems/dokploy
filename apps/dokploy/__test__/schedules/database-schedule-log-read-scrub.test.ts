@@ -81,7 +81,8 @@ vi.mock("@/server/api/utils/audit", () => ({
 }));
 
 vi.mock("@/server/wss/connection", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("@/server/wss/connection")>();
+	const actual =
+		await importOriginal<typeof import("@/server/wss/connection")>();
 	return {
 		...actual,
 		onWebSocketConnection: (
@@ -98,9 +99,7 @@ vi.mock("@/server/wss/connection", async (importOriginal) => {
 const { resetKnownSecretCache, getKnownSecretMatcher } = await import(
 	"@dokploy/server/services/known-secrets"
 );
-const { deploymentRouter } = await import(
-	"@/server/api/routers/deployment"
-);
+const { deploymentRouter } = await import("@/server/api/routers/deployment");
 const { setupDeploymentLogsWebSocketServer } = await import(
 	"@/server/wss/listen-deployment"
 );
