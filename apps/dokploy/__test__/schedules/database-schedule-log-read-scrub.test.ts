@@ -4,6 +4,7 @@ import type http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REDACTED_SECRET_VALUE } from "@dokploy/server/utils/security/redaction";
+import { scrubSecretText } from "@dokploy/server/utils/security/secret-scrub";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const DB_SECRETS = {
@@ -96,7 +97,7 @@ vi.mock("@/server/wss/connection", async (importOriginal) => {
 	};
 });
 
-const { resetKnownSecretCache, getKnownSecretMatcher } = await import(
+const { resetKnownSecretMatcherCache, getKnownSecretMatcher } = await import(
 	"@dokploy/server/services/known-secrets"
 );
 const { deploymentRouter } = await import("@/server/api/routers/deployment");
@@ -107,7 +108,7 @@ const { setupDeploymentLogsWebSocketServer } = await import(
 describe("database schedule log reads: API-key scrubbing & WS refusal", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		resetKnownSecretCache();
+		resetKnownSecretMatcherCache();
 		mocks.tableRows.clear();
 		mocks.tableRows.set("postgres", [
 			{ env: null, password: DB_SECRETS.postgres },
@@ -136,7 +137,7 @@ describe("database schedule log reads: API-key scrubbing & WS refusal", () => {
 	it("includes passwords of all six database types in known secrets", async () => {
 		const matcher = await getKnownSecretMatcher();
 		for (const secret of Object.values(DB_SECRETS)) {
-			expect(matcher.scrub(`line with ${secret} inside`)).toBe(
+			expect(scrubSecretText(`line with ${secret} inside`, matcher)).toBe(
 				`line with ${REDACTED_SECRET_VALUE} inside`,
 			);
 		}
